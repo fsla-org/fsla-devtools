@@ -41,11 +41,12 @@ class Reps(unittest.TestCase):
     def test_the_reps_are_warmed_prepared_flushed_and_collected_inside_the_region(self):
         from fsla_devtools.timing.reps import run_reps
 
-        got = run_reps(self.timed(prepare=lambda i: self.log.append(f"prepare {i}"),
+        got = run_reps(self.timed(ready=lambda n: self.log.append(f"ready {n}"),
+                                  prepare=lambda i: self.log.append(f"prepare {i}"),
                                   collect=lambda out: self.log.append(f"collect {out}")),
                        reps=2, warmup=1, flush=True, out="dir")
         self.assertEqual(got, {"reps": 2, "warmup": 1, "flush": "l2"})
-        self.assertEqual(self.log, ["launch", "region", "reset", "prepare 0", "flush", "launch",
+        self.assertEqual(self.log, ["launch", "ready 2", "region", "reset", "prepare 0", "flush", "launch",
                                     "reset", "prepare 1", "flush", "launch", "end", "collect dir"])
 
     def test_a_profiled_run_is_asked_for_no_flush_and_an_entry_without_a_launch_is_refused(self):

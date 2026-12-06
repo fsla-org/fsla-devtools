@@ -1,9 +1,9 @@
 """AN ENTRY'S REPS UNDER AN INSTRUMENT: a timing entry's call run `reps` times through the timing harness's rules -- the entry
 set up as a session sets it up, warmed, before each rep its reset (where a call changed what the next reads), its
-`prepare(i)` and, where asked, an L2 flush (`stopwatch.flush_l2`; a profiler that flushes its own caches is asked for none),
-the reps inside the profiler's region (`cudaProfilerStart` / `Stop`, which an instrument captures), then the entry's
-`collect` into the run's directory. What warpline's session runs under its instruments (Blake, 2026-12-06: its sessions on
-devtools' harness), so an inspected rep is a timed rep's.
+`prepare(i)` (after its `ready(reps)`, once, before the region) and, where asked, an L2 flush (`stopwatch.flush_l2`; a
+profiler that flushes its own caches is asked for none), the reps inside the profiler's region (`cudaProfilerStart` /
+`Stop`, which an instrument captures), then the entry's `collect` into the run's directory. What warpline's session runs
+under its instruments (Blake, 2026-12-06: its sessions on devtools' harness), so an inspected rep is a timed rep's.
 
     python -m fsla_devtools.timing.reps --runfiles DIR --entry ENTRY.json [--cell NAME] --reps N [--warmup W] [--flush]
                                         --out DIR
@@ -44,6 +44,8 @@ def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: s
 
     for _ in range(warmup):
         one(None)
+    if timed.ready is not None:
+        timed.ready(reps)
     torch.cuda.synchronize()
     torch.cuda.profiler.start()
     for i in range(reps):
