@@ -18,7 +18,11 @@ path. A tool that cannot run on what it was handed writes `{"refused": WHY}` and
 stops nothing else. A tool that fails, or exits 0 without its JSON, fails. An instrument that KEEPS A DIRECTORY
 (`keep_dir = True`) hands its tool `--dir DIR` before `--json OUT`, and `<name>.dir` is its second output; one on the device
 that needs `gpu_clock_lock` states the level its worker locks (`clock_mhz`, as a device session's): what the tool
-keeps beside its JSON (a session's runs and merged records); a tool that exits 0 without it fails. Without a device an instrument is an action
+keeps beside its JSON (a session's runs and merged records); a tool that exits 0 without it fails. An instrument OVER A
+TIMING ENTRY (`entry`) has the entry's runfiles laid out in its tree at their runfiles paths, as a diff verdict's sides'
+are, and `$(entry)` in its arguments is the entry's description's path, the tree's root then the entry's runfiles
+directory: its tool runs the entry's worker (`fsla_devtools.timing.reps`, what warpline's sessions run). A device
+instrument's `affinity` is the key of the device actions that share a box (`device_routing`). Without a device an instrument is an action
 (the environment's launcher its tool), its JSON a build output; it sees no device
 and no machine's home. ON THE DEVICE (`instrument(needs = [...], timeout_s = ...)`) it is a [device
 action](../router/gpu-routing.md#device-actions), routed by its needs as a device test is, its JSON a build output keyed on the platform it ran

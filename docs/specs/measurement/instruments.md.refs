@@ -8,3 +8,4 @@
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/instrument.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/record.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/results/store_step.py"}
+{"pinned_at": "4029613d7889", "reviewed": true, "sha256": "", "target": "fsla_devtools/timing/reps.py"}
