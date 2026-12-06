@@ -20,14 +20,35 @@ call) placed in the same window, which says what the host did while the device w
 NOTHING (`[]`): the two events alone, the end-to-end time with no tracing cost and no GPU time or breakdown -- what a
 comparison against another kernel or library reports.
 
+Every timed call runs against a FLUSHED L2 (`flush_l2`, before the call, outside its window and its tracing).
+
 A call that launches no kernel has no GPU time, refused named.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 
-#: the stopwatch's instrument, as the session records it
-INSTRUMENT = "cuda_events+activity"
+#: the stopwatch's instrument, as the session records it: every timed call against a flushed L2
+INSTRUMENT = "cuda_events+activity+l2_flush"
+#: THE L2 FLUSH (Blake, 2026-12-06: "shouldnt a real launch of the kernel be against a flushed l2"): a buffer this many times
+#: the card's L2 is written before every timed call, outside its window and its tracing, so no call reads what the one before
+#: it left in L2 -- as standard benchmarking does
+FLUSH_TIMES_L2 = 2
+_scrub = {}
+
+
+def flush_l2() -> None:
+    """The card's L2 flushed: a buffer `FLUSH_TIMES_L2` times its size written (allocated once a process), then waited for."""
+    import torch
+
+    device = torch.cuda.current_device()
+    if device not in _scrub:
+        size = FLUSH_TIMES_L2 * int(torch.cuda.get_device_properties(device).L2_cache_size)
+        _scrub[device] = torch.empty(size, dtype=torch.uint8, device="cuda")
+    _scrub[device].zero_()
+    torch.cuda.synchronize()
+
+
 #: THE WARM LAUNCH'S KERNEL by its name (torch's `_sleep`): dropped by name, never by position -- the tracer's set-up can miss
 #: the session's first launch, and then the first kernel it records is the call's own
 WARM = "spin_kernel"
@@ -99,6 +120,7 @@ class Traced:
 
         start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
         torch.cuda.synchronize()
+        flush_l2()
         if not self.trace:
             start.record()
             self.call()

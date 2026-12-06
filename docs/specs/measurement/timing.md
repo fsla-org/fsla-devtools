@@ -75,7 +75,10 @@ holds outside the allocator, stored at its own label.
 
 <a id="the-stopwatch"></a><a id="stopwatches"></a>THE STOPWATCH (`fsla_devtools/timing/stopwatch.py`; Blake, 2026-12-05: "one
 time path and accept a small us pertub in our host side time"): every entry, kernel or op, is timed one way, named
-`cuda_events+activity` in its `Timed`'s `instrument`. Each timed call runs under CUDA activity tracing (torch's profiler,
+`cuda_events+activity+l2_flush` in its `Timed`'s `instrument`. Every timed call runs against a FLUSHED L2 (Blake,
+2026-12-06: "shouldnt a real launch of the kernel be against a flushed l2"): a buffer twice the card's L2 is written before
+the call, outside its window and its tracing, as standard benchmarking does; a warm L2 between kernels is the op's `:time`
+to show, never a kernel's. Each timed call runs under CUDA activity tracing (torch's profiler,
 `ProfilerActivity.CUDA`: the device's own start and end of each kernel, its name with it; the host's work is never traced)
 between two CUDA events, and gives three things: its HOST time, the events' span (the call as a caller pays it, the device's
 waits on the host's issuing included, plus the few microseconds the tracing adds to each launch's issue); its GPU time, the
