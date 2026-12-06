@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from unittest import mock
 
 
-def fake_torch(log, spans):
+def fake_torch(log, spans, with_warm=True):
     """A torch whose profiler's events are CUDA kernels over `spans` (microseconds) and one host event."""
     cuda = types.SimpleNamespace(synchronize=lambda: None, _sleep=lambda cycles: log.append("warm"))
 
@@ -28,13 +28,14 @@ def fake_torch(log, spans):
     device = types.SimpleNamespace(CUDA="cuda", CPU="cpu")
 
     def event(kind, a, b, parent=None):
-        return types.SimpleNamespace(name=kind, device_type=kind, time_range=types.SimpleNamespace(start=a, end=b),
+        device = "cuda" if kind not in ("cpu",) else "cpu"
+        return types.SimpleNamespace(name=kind, device_type=device, time_range=types.SimpleNamespace(start=a, end=b),
                                      cpu_parent=parent)
 
     class Profile:
         def events(self):
             outer = event("cpu", -40.0, 18.0)
-            warm = [event("cuda", -100.0, -99.0)] if spans else []
+            warm = [event("at::cuda::(anonymous namespace)::spin_kernel(long)", -100.0, -99.0)] if spans and with_warm else []
             return [outer, event("cpu", -30.0, -20.0, parent=outer)] + warm + [event("cuda", a, b) for a, b in spans]
 
     @contextmanager
@@ -64,8 +65,8 @@ class Stopwatch(unittest.TestCase):
                     sys.modules[k] = v
         self.addCleanup(restore)
 
-    def use(self, spans):
-        sys.modules.update(fake_torch(self.log, spans))
+    def use(self, spans, with_warm=True):
+        sys.modules.update(fake_torch(self.log, spans, with_warm))
 
     def call(self):
         self.log.append("call")
@@ -82,6 +83,15 @@ class Stopwatch(unittest.TestCase):
         self.assertEqual(self.log, ["trace cuda", "warm", "record", "call", "record"])
         # the host window is [0, 250] us; the latest kernel end lands at its end, the others keep their distance from it
         self.assertEqual(ran, [("cuda", 230.0, 235.0), ("cuda", 233.0, 236.0), ("cuda", 246.0, 250.0)])
+
+    def test_the_warm_launch_is_dropped_by_name_even_when_the_tracer_missed_it(self):
+        # the tracer's set-up missed the warm launch: the one kernel it recorded is the call's, kept
+        self.use([(16.0, 20.0)], with_warm=False)
+        from fsla_devtools.timing import stopwatch
+
+        timed, _ = stopwatch.stopwatch(self.call)
+        _, gpu, ran, _ = timed()
+        self.assertEqual((gpu, len(ran)), (0.004, 1))
 
     def test_a_call_that_launches_no_kernel_has_no_gpu_time(self):
         self.use([])

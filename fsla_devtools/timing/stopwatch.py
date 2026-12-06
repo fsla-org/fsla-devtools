@@ -28,6 +28,9 @@ from collections.abc import Callable
 
 #: the stopwatch's instrument, as the session records it
 INSTRUMENT = "cuda_events+activity"
+#: THE WARM LAUNCH'S KERNEL by its name (torch's `_sleep`): dropped by name, never by position -- the tracer's set-up can miss
+#: the session's first launch, and then the first kernel it records is the call's own
+WARM = "spin_kernel"
 #: the variable the session tells its workers what to trace in (`cuda`, or `cuda,cpu`)
 TRACE = "FSLA_TIMING_TRACE"
 #: what may be traced: the kernels always, the host's operations by choice
@@ -115,7 +118,7 @@ class Traced:
             end.record()
             torch.cuda.synchronize()
         events = prof.events()
-        ran = kernels(events)[1:]
+        ran = [k for k in kernels(events) if WARM not in k[0]]
         if not ran:
             raise StopwatchError("the call launched no kernel the activity records saw: it has no GPU time")
         host_ms = start.elapsed_time(end)
