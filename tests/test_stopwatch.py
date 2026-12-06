@@ -44,7 +44,10 @@ def fake_torch(log, spans, with_warm=True):
         def events(self):
             outer = event("cpu", -40.0, 18.0)
             warm = [event("at::cuda::(anonymous namespace)::spin_kernel(long)", -100.0, -99.0)] if spans and with_warm else []
-            return [outer, event("cpu", -30.0, -20.0, parent=outer)] + warm + [event("cuda", a, b) for a, b in spans]
+            #: the SM clock's two stamps, before and after the window: never the call's kernels
+            stamps = [event("fsla_sm_clock_stamps", -98.0, -97.0), event("fsla_sm_clock_stamps", 30.0, 31.0)]
+            calls = [event("cuda", a, b) for a, b in spans]
+            return [outer, event("cpu", -30.0, -20.0, parent=outer)] + warm + stamps[:1] + calls + stamps[1:]
 
     @contextmanager
     def profile(activities):
@@ -62,9 +65,28 @@ def fake_torch(log, spans, with_warm=True):
     return {"torch": torch, "torch.profiler": profiler, "torch.autograd": autograd}
 
 
+class Stamps:
+    """The SM clock's stamps (`sm_clock.driver()`), logged: the call ran at 1.9 GHz of a 1.98 GHz card."""
+
+    default_ghz = 1.98
+
+    def __init__(self, log):
+        self.log = log
+
+    def stamp(self, slot):
+        self.log.append(f"stamp {slot}")
+
+    def clock(self):
+        return 1.9, self.default_ghz
+
+
 class Stopwatch(unittest.TestCase):
     def setUp(self):
         self.log = []
+        from fsla_devtools.timing import sm_clock
+
+        sm_clock._driver = Stamps(self.log)
+        self.addCleanup(setattr, sm_clock, "_driver", None)
         saved = {k: sys.modules.get(k) for k in ("torch", "torch.profiler", "torch.autograd")}
 
         def restore():
@@ -90,11 +112,13 @@ class Stopwatch(unittest.TestCase):
         from fsla_devtools.timing import stopwatch
 
         timed, instrument = stopwatch.stopwatch(self.call)
-        host, gpu, ran, ops = timed()
-        self.assertEqual((host, gpu, instrument, ops), (0.25, 0.010, stopwatch.INSTRUMENT, []))
+        host, gpu, ran, ops, ghz = timed()
+        self.assertEqual((host, gpu, instrument, ops, ghz), (0.25, 0.010, stopwatch.INSTRUMENT, [], (1.9, 1.98)))
         # the warm launch runs inside the tracing before the window opens, and its kernel is not the call's
-        # the L2 flushed first (its buffer twice the L2, made once), outside the tracing and the window
-        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "trace cuda", "warm", "record", "call", "record"])
+        # the L2 flushed first (its buffer twice the L2, made once), outside the tracing and the window; the SM clock's
+        # stamps just outside the window, their kernels not the call's
+        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "trace cuda", "warm", "stamp 0", "record", "call", "record",
+                                    "stamp 1"])
         # the host window is [0, 250] us; the latest kernel end lands at its end, the others keep their distance from it
         self.assertEqual(ran, [("cuda", 230.0, 235.0), ("cuda", 233.0, 236.0), ("cuda", 246.0, 250.0)])
 
@@ -104,7 +128,7 @@ class Stopwatch(unittest.TestCase):
         from fsla_devtools.timing import stopwatch
 
         timed, _ = stopwatch.stopwatch(self.call)
-        _, gpu, ran, _ = timed()
+        _, gpu, ran, _, _ = timed()
         self.assertEqual((gpu, len(ran)), (0.004, 1))
 
     def test_a_call_that_launches_no_kernel_has_no_gpu_time(self):
@@ -121,7 +145,7 @@ class Stopwatch(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {stopwatch.TRACE: "cuda,cpu"}):
             timed, _ = stopwatch.stopwatch(self.call)
-        _, _, ran, ops = timed()
+        _, _, ran, ops, _ = timed()
         # the host's one top-level operation (its child is not its own window), moved by the kernels' shift (230 us)
         self.assertEqual((self.log[2], ops), ("trace cuda+cpu", [("cpu", 190.0, 248.0)]))
         with mock.patch.dict(os.environ, {stopwatch.TRACE: "cpu"}), self.assertRaisesRegex(stopwatch.StopwatchError, "traces"):
@@ -133,8 +157,8 @@ class Stopwatch(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {stopwatch.TRACE: ""}):
             timed, _ = stopwatch.stopwatch(self.call)
-        self.assertEqual(timed(), (0.25, None, [], []))
-        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "record", "call", "record"])
+        self.assertEqual(timed(), (0.25, None, [], [], (1.9, 1.98)))
+        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "stamp 0", "record", "call", "record", "stamp 1"])
 
     def test_busy_counts_overlap_once_and_gaps_not_at_all(self):
         from fsla_devtools.timing import stopwatch
@@ -143,5 +167,16 @@ class Stopwatch(unittest.TestCase):
         self.assertEqual(stopwatch.busy([]), 0)
 
 
+class Throttle(unittest.TestCase):
+    def test_a_call_under_three_quarters_of_the_default_clock_is_throttled(self):
+        from fsla_devtools.timing import sm_clock
+
+        self.assertTrue(sm_clock.throttled(1.4, 1.98))
+        self.assertFalse(sm_clock.throttled(1.5, 1.98))
+        self.assertFalse(sm_clock.throttled(None, 1.98))
+        self.assertFalse(sm_clock.throttled(0.5, None))
+
+
 if __name__ == "__main__":
     unittest.main()
+

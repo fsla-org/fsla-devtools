@@ -74,12 +74,31 @@ from pathlib import Path
 
 from ..locks import clock
 from ..results.store import run_id
-from . import interpreter, stopwatch
+from . import interpreter, sm_clock, stopwatch
 from .pool import EntryWorker, Pool
 from .stopwatch import busy
 
 #: launches of each entry discarded before any is recorded: the first build schedules and warm caches
 WARMUP_FLOOR = 10
+
+#: THE STOPPING CRITERION, NVBench's `stdrel` (Blake, 2026-12-06: the harness aligned with NVBench's methodology, its session
+#: stopping adaptively): past its minimum rounds, a session runs rounds until every live member is SETTLED -- at least
+#: `MIN_CALLS` calls and `MIN_TIME_S` of measured time, and its noise (the relative standard deviation of its times,
+#: Bessel-corrected) at most `MAX_NOISE`, or its noise estimate stable (the last `STABLE_WINDOW` rounds' noise varying under
+#: `STABLE_NOISE` of its mean) -- or until `TIMEOUT_S` of timed calls a member has passed. A split session's actions keep
+#: their fixed rounds (`stopping = "fixed"`).
+STOPPING = ("stdrel", "fixed")
+MAX_NOISE = 0.005
+MIN_CALLS = 10
+MIN_TIME_S = 0.5
+TIMEOUT_S = 15.0
+STABLE_WINDOW = 8
+STABLE_NOISE = 0.05
+#: THE THROTTLE'S RECOVERY (NVBench's `--throttle-recovery-delay`): after a call discarded as throttled (its SM clock under
+#: `sm_clock.THROTTLE` of the card's default) the session sleeps this long before the next; past two discards in a row the
+#: sleep grows by half, up to `RECOVERY_MAX_S`
+RECOVERY_S = 0.05
+RECOVERY_MAX_S = 0.5
 #: the clock a session ran at where its worker locked none: the card's own
 UNLOCKED = "unlocked"
 #: the claim of a session that runs only on a locked clock (its needs name `gpu_clock_lock`)
@@ -115,9 +134,12 @@ SPLIT = ("start", "cell", "warmup", "timed", "reset", "other")
 
 def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, seed: int, env: dict | None = None,
                portable: Callable[[str], str] = str, split: dict | None = None,
-               first_round: int = 0) -> tuple[list[dict], list[str]]:
+               first_round: int = 0, stopping: str = "fixed",
+               sleep: Callable[[float], None] = time.sleep) -> tuple[list[dict], list[str]]:
     """Set every member up in each of its processes behind the barrier, warm each process of it, and time `rounds` x
-    `reps`, each rep in a fresh order drawn from `seed`, a member's call in rep k of round r on its process
+    `reps` (`stopping = "stdrel"`: at least that, then rounds until every member is settled, `settled`), a call whose SM
+    clock ran throttled discarded and the session sleeping its recovery, each rep in a fresh order drawn from `seed`, a
+    member's call in rep k of round r on its process
     (r x reps + k) mod N, r counting from `first_round` (an action of a split session: its first round's index, so the
     processes' shares balance across the session's rounds as they do in one action); returns the samples in the order
     taken and the stopwatches the live members time with, and adds the set-up's, warm-up's, timed calls' and
@@ -168,9 +190,12 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
         if len(instruments) > 1:
             raise Refused(f"one session, one stopwatch: its entries time with {instruments}")
 
+        recovery = {m.record["id"]: [RECOVERY_S, 0] for m in live}
+
         def call(member: Member, process: int, what: str, share: str) -> float | None:
             """One call on one process, or None where the ENTRY failed it: that entry's domain failure, recorded and
-            dropped from the session while the rest are timed (a worker that DIES is the session's)."""
+            dropped from the session while the rest are timed (a worker that DIES is the session's), or where a timed call
+            ran THROTTLED: discarded, counted, and the session sleeping its recovery."""
             began = time.perf_counter()
             reply = member.workers[process].ask({"op": "call", "id": member.at(process), "env": env}, what)
             took = time.perf_counter() - began
@@ -183,15 +208,30 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
             member.record["reset_s"] += reset_s
             split["reset"] += reset_s
             split[share] += took - reset_s
-            return reply["ms"], reply["gpu_ms"], reply["kernels"], reply.get("ops", [])
+            ghz = reply.get("sm_ghz")
+            if share == "timed":
+                delay = recovery[member.record["id"]]
+                if sm_clock.throttled(ghz, reply.get("sm_default_ghz")):
+                    member.record["throttled"] = member.record.get("throttled", 0) + 1
+                    delay[1] += 1
+                    if delay[1] > 2:
+                        delay[0] = min(delay[0] * 1.5, RECOVERY_MAX_S)
+                    sleep(delay[0])
+                    return None
+                delay[1] = 0
+            return reply["ms"], reply["gpu_ms"], reply["kernels"], reply.get("ops", []), ghz
 
         for _ in range(warmup):
             for member in list(live):
                 for process in range(len(member.workers)):
                     if member in live:
                         call(member, process, "warmup", "warmup")
+        if stopping not in STOPPING:
+            raise ValueError(f"a session stops by one of {STOPPING}, not {stopping!r}")
         rng, samples = random.Random(seed), []
-        for rnd in range(first_round, first_round + rounds):
+        noise: dict[str, list[float]] = {m.record["id"]: [] for m in live}
+        began, rnd = time.perf_counter(), first_round
+        while live:
             for rep in range(reps):
                 for position, member in enumerate(rng.sample(live, len(live))):
                     process = (rnd * reps + rep) % len(member.workers)
@@ -199,7 +239,17 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
                     if took is not None:
                         samples.append({"member": member.record["id"], "round": rnd, "rep": rep, "position": position,
                                         "process": process, "ms": took[0], "gpu_ms": took[1], "kernels": took[2],
-                                        "ops": took[3]})
+                                        "ops": took[3], "sm_ghz": took[4]})
+            rnd += 1
+            if rnd - first_round < rounds:
+                continue
+            if stopping == "fixed":
+                break
+            for m in live:
+                noise[m.record["id"]].append(_noise(_times([s for s in samples if s["member"] == m.record["id"]])))
+            if all(settled(_times([s for s in samples if s["member"] == m.record["id"]]), noise[m.record["id"]])
+                   for m in live) or time.perf_counter() - began >= TIMEOUT_S * len(live):
+                break
     finally:
         for member, process in set_up:
             if member.workers[process].alive:
@@ -217,13 +267,54 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
     return samples, instruments
 
 
+def _times(samples: list[dict]) -> list[float]:
+    """A member's measured times, ms: its GPU times where its stopwatch gives them, else its host times."""
+    gpu = [s["gpu_ms"] for s in samples if s.get("gpu_ms") is not None]
+    return gpu if gpu and len(gpu) == len(samples) else [s["ms"] for s in samples]
+
+
+def _noise(times: list[float]) -> float:
+    """The relative standard deviation of `times` (Bessel-corrected, NVBench's noise); infinite under five."""
+    if len(times) < 5 or not statistics.mean(times):
+        return float("inf")
+    return statistics.stdev(times) / statistics.mean(times)
+
+
+def settled(times: list[float], history: list[float]) -> bool:
+    """Whether a member's sampling may stop (NVBench's `stdrel`): `MIN_CALLS` calls and `MIN_TIME_S` measured, and its
+    noise at most `MAX_NOISE` or its last `STABLE_WINDOW` noise estimates stable (their relative spread under
+    `STABLE_NOISE`)."""
+    if len(times) < MIN_CALLS or sum(times) / 1000.0 < MIN_TIME_S:
+        return False
+    if _noise(times) <= MAX_NOISE:
+        return True
+    last = [n for n in history[-STABLE_WINDOW:] if n != float("inf")]
+    return (len(last) == STABLE_WINDOW and statistics.mean(last) > 0
+            and statistics.pstdev(last) < STABLE_NOISE * statistics.mean(last))
+
+
+def _spread(values: list[float]) -> dict:
+    """The mean, the noise and the interquartile range of `values` beside the median."""
+    if not values:
+        return {"mean": None, "noise": None, "iqr": None}
+    q = statistics.quantiles(values, n=4) if len(values) > 1 else [values[0]] * 3
+    n = _noise(values)
+    return {"mean": statistics.mean(values), "noise": None if n == float("inf") else n, "iqr": q[2] - q[0]}
+
+
 def pooled(samples: list[dict], processes: int) -> dict:
     """A MEMBER'S POOLED TIME: the median over its timed calls in every process of its host time (`ms`) and its GPU time
     (`gpu_ms`, the stopwatch's two), each process's median host time (`processes`, in process order) and their spread, the
     largest less the smallest (`spread_ms`), None where fewer than two processes timed it."""
     by = [[s["ms"] for s in samples if s["process"] == process] for process in range(processes)]
     medians = [statistics.median(ms) for ms in by if ms]
-    out = {"breakdown": breakdown(samples)}
+    gpu = [s["gpu_ms"] for s in samples if s.get("gpu_ms") is not None]
+    host, device = _spread([s["ms"] for s in samples]), _spread(gpu)
+    clocks = [s["sm_ghz"] for s in samples if s.get("sm_ghz") is not None]
+    #: beside the median (the headline, Blake 2026-12-06): the mean, the noise and the IQR, host and GPU, and the SM clock
+    out = {"breakdown": breakdown(samples), "mean_ms": host["mean"], "noise": host["noise"], "iqr_ms": host["iqr"],
+           "gpu_mean_ms": device["mean"], "gpu_noise": device["noise"], "gpu_iqr_ms": device["iqr"],
+           "sm_ghz": statistics.median(clocks) if clocks else None}
     return {"ms": statistics.median([s["ms"] for s in samples]) if samples else None,
             "gpu_ms": statistics.median(gpu) if (gpu := [s["gpu_ms"] for s in samples if s.get("gpu_ms") is not None])
             else None, "processes": medians,
@@ -405,7 +496,7 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
             raise Refused(f"CLOCK: the device reads {before} GHz before the session, off the lock at {cfg['ghz']} GHz")
         samples, instruments = interleave(members, rounds=p["rounds"], reps=p["reps"], warmup=p["warmup"], seed=seed,
                                           portable=portable, split=split, first_round=first_round,
-                                          env={stopwatch.TRACE: ",".join(trace)})
+                                          env={stopwatch.TRACE: ",".join(trace)}, stopping=p.get("stopping", "fixed"))
         after = read_clock()
     finally:
         split["start"] = pool.start_s()
@@ -413,8 +504,11 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
     split["wall"] = time.perf_counter() - began
     split["other"] = split["wall"] - sum(split.get(share, 0.0) for share in SPLIT if share != "other")
     records = [m.record for m in members]
+    #: the rounds the session ran: its declared ones, or more where it stopped adaptively
+    ran = len({s["round"] for s in samples}) or p["rounds"]
     session = {"session": p["session"], "run": run, "claim": p["claim"], "instrument": instruments[0] if instruments else None,
-               "rounds": p["rounds"], "reps": p["reps"], "warmup": p["warmup"], "processes_per_bundle": processes,
+               "rounds": ran, "reps": p["reps"], "stopping": p.get("stopping", "fixed"), "warmup": p["warmup"],
+               "processes_per_bundle": processes,
                "first_round": first_round, "trace": trace,
                "seed": seed, "clock": {"declared": cfg["ghz"] if cfg else None, "locked": cfg is not None,
                                        "mhz": cfg["mhz"] if cfg else None, "before": before, "after": after},
@@ -427,6 +521,7 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
     if not clock.within(after, cfg):
         raise Refused(f"CLOCK: the device reads {after} GHz after the session, off the lock at {cfg['ghz']} GHz")
     semantics = {"session": p["session"], "claim": p["claim"], "rounds": p["rounds"], "reps": p["reps"],
+                 "stopping": p.get("stopping", "fixed"),
                  "warmup": p["warmup"], "processes_per_bundle": processes,
                  "clock": LOCKED if cfg is not None else UNLOCKED, "clock_mhz": cfg["mhz"] if cfg else None,
                  "machine": facts, "entries": [_described(e, bundles, cells) for e in entries],

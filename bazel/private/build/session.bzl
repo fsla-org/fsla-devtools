@@ -61,6 +61,7 @@ def _session_program_impl(ctx):
         "rounds": ctx.attr.rounds,
         "first_round": ctx.attr.first_round,
         "reps": ctx.attr.reps,
+        "stopping": ctx.attr.stopping,
         "warmup": ctx.attr.warmup,
         "processes_per_bundle": ctx.attr.processes_per_bundle,
         "trace": ctx.attr.trace,
@@ -80,6 +81,12 @@ _session_program = rule(
         "rounds": attr.int(default = 8),
         "first_round": attr.int(doc = "the index in its session of the first round this action times (`actions` above one)"),
         "reps": attr.int(default = 11, doc = "odd, so a round's median is a sample"),
+        "stopping": attr.string(
+            default = "stdrel",
+            values = ["stdrel", "fixed"],
+            doc = "`stdrel`: past `rounds`, rounds until every member's noise settles (NVBench's criterion); `fixed`: " +
+                  "`rounds` exactly (a split session's actions)",
+        ),
         "warmup": attr.int(default = 10, doc = "calls of each member discarded first; at least the program's floor"),
         "processes_per_bundle": attr.int(default = 1, doc = "the processes of each bundle an entry's calls are spread over"),
         "trace": attr.string_list(
@@ -295,7 +302,8 @@ def device_session(name, entries, needs, venv, workspace = None, clock = None, c
     parts = []
     for i in range(actions):
         part = "%s.action%d" % (name, i)
-        _session_program(name = part + ".program", entries = entries, rounds = each, first_round = i * each, **program)
+        _session_program(name = part + ".program", entries = entries, rounds = each, first_round = i * each,
+                         stopping = "fixed", **program)
         _device_action(name = part, session = ":%s.program" % part, venv = venv, affinity = key, tags = ["manual"], **routing)
         parts.append(":" + part)
     _session_rounds(name = name, rounds = parts, venv = venv, **stored)

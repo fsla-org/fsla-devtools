@@ -8,7 +8,7 @@ The protocol is JSON lines on the process's original stdout; what an executor pr
     {"op": "ping"}                                        ->  {"pong": true}
     {"op": "setup", "id", "executor", "cell", "params", "binds"}
                                      ->  {"ready": {"built", "instrument", "draw", "loaded"}} | {"failed": WHY}
-    {"op": "call", "id"}                                  ->  {"ms", "gpu_ms", "kernels", "ops", "reset_s"} | {"failed": WHY}
+    {"op": "call", "id"}  ->  {"ms", "gpu_ms", "kernels", "ops", "reset_s", "sm_ghz", "sm_default_ghz"} | {"failed": WHY}
     {"op": "drop", "id"}                                  ->  {"dropped": true}
     {"op": "memory", "executor", "cell", "params", "calls"} ->  {"memory": {...}} | {"failed": WHY}
     {"op": "clock", "executor"}                           ->  {"ghz": GHZ | null}
@@ -131,10 +131,14 @@ def serve() -> None:
                         timed.reset()
                         reset_s = time.perf_counter() - began
                     called.add(request["id"])
-                    host_ms, gpu_ms, ran, ops = timed.call()
+                    took = timed.call()
+                    host_ms, gpu_ms, ran, ops = took[:4]
+                    #: the SM clock the call ran at (the stopwatch's stamps), and the card's default it is judged against
+                    ghz, default_ghz = took[4] if len(took) > 4 else (None, None)
                     reply = {"ms": float(host_ms), "gpu_ms": None if gpu_ms is None else float(gpu_ms),
                              "kernels": [list(k) for k in ran],
-                             "ops": [list(o) for o in ops], "reset_s": reset_s}
+                             "ops": [list(o) for o in ops], "reset_s": reset_s,
+                             "sm_ghz": ghz, "sm_default_ghz": default_ghz}
                 except Exception:  # noqa: BLE001 -- the entry's domain failure: this entry stops, the session goes on
                     reply = {"failed": traceback.format_exc()[-3000:]}
             elif op == "drop":
