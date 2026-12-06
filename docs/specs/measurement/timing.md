@@ -91,7 +91,8 @@ idle time). A call that launches no kernel is refused by name.
 
 <a id="reps"></a>AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools/timing/reps.py`; Blake, 2026-12-06: warpline's sessions on devtools'
 harness): `python -m fsla_devtools.timing.reps` runs a timing entry's call `reps` times by the harness's rules in the entry's
-own worker -- set up as a session sets it up, warmed, before each rep its reset, its `prepare(i)` and, where asked, the L2
+own worker -- set up as a session sets it up, warmed, its `ready(reps)` once before the profiler's region (a stamped
+build's rows allocated outside it), before each rep its reset, its `prepare(i)` and, where asked, the L2
 flush (a profiler that flushes its own caches is asked for none), the reps inside the profiler's region, then its
 `collect(dir)` -- and prints the run's conditions. An entry run so exposes its call untimed (`Timed.launch`); a stamped
 build's entry binds its rows in `prepare` and writes its records in `collect`. warpline's session runs it under its
