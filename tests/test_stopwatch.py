@@ -12,7 +12,15 @@ from unittest import mock
 
 def fake_torch(log, spans, with_warm=True):
     """A torch whose profiler's events are CUDA kernels over `spans` (microseconds) and one host event."""
-    cuda = types.SimpleNamespace(synchronize=lambda: None, _sleep=lambda cycles: log.append("warm"))
+    cuda = types.SimpleNamespace(synchronize=lambda: None, _sleep=lambda cycles: log.append("warm"), current_device=lambda: 0,
+                                 get_device_properties=lambda d: types.SimpleNamespace(L2_cache_size=50 << 20))
+
+    class Scrub:
+        def __init__(self, size):
+            log.append(f"scrub {size >> 20} MiB")
+
+        def zero_(self):
+            log.append("flush")
 
     class Event:
         def __init__(self, enable_timing):
@@ -49,6 +57,8 @@ def fake_torch(log, spans, with_warm=True):
     autograd.DeviceType = device
     torch = types.ModuleType("torch")
     torch.cuda, torch.profiler, torch.autograd = cuda, profiler, autograd
+    torch.uint8 = "uint8"
+    torch.empty = lambda size, dtype, device: Scrub(size)
     return {"torch": torch, "torch.profiler": profiler, "torch.autograd": autograd}
 
 
@@ -67,6 +77,9 @@ class Stopwatch(unittest.TestCase):
 
     def use(self, spans, with_warm=True):
         sys.modules.update(fake_torch(self.log, spans, with_warm))
+        from fsla_devtools.timing import stopwatch
+
+        stopwatch._scrub.clear()  #: each test's own card
 
     def call(self):
         self.log.append("call")
@@ -80,7 +93,8 @@ class Stopwatch(unittest.TestCase):
         host, gpu, ran, ops = timed()
         self.assertEqual((host, gpu, instrument, ops), (0.25, 0.010, stopwatch.INSTRUMENT, []))
         # the warm launch runs inside the tracing before the window opens, and its kernel is not the call's
-        self.assertEqual(self.log, ["trace cuda", "warm", "record", "call", "record"])
+        # the L2 flushed first (its buffer twice the L2, made once), outside the tracing and the window
+        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "trace cuda", "warm", "record", "call", "record"])
         # the host window is [0, 250] us; the latest kernel end lands at its end, the others keep their distance from it
         self.assertEqual(ran, [("cuda", 230.0, 235.0), ("cuda", 233.0, 236.0), ("cuda", 246.0, 250.0)])
 
@@ -109,7 +123,7 @@ class Stopwatch(unittest.TestCase):
             timed, _ = stopwatch.stopwatch(self.call)
         _, _, ran, ops = timed()
         # the host's one top-level operation (its child is not its own window), moved by the kernels' shift (230 us)
-        self.assertEqual((self.log[0], ops), ("trace cuda+cpu", [("cpu", 190.0, 248.0)]))
+        self.assertEqual((self.log[2], ops), ("trace cuda+cpu", [("cpu", 190.0, 248.0)]))
         with mock.patch.dict(os.environ, {stopwatch.TRACE: "cpu"}), self.assertRaisesRegex(stopwatch.StopwatchError, "traces"):
             stopwatch.stopwatch(self.call)
 
@@ -120,7 +134,7 @@ class Stopwatch(unittest.TestCase):
         with mock.patch.dict(os.environ, {stopwatch.TRACE: ""}):
             timed, _ = stopwatch.stopwatch(self.call)
         self.assertEqual(timed(), (0.25, None, [], []))
-        self.assertEqual(self.log, ["record", "call", "record"])
+        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "record", "call", "record"])
 
     def test_busy_counts_overlap_once_and_gaps_not_at_all(self):
         from fsla_devtools.timing import stopwatch
