@@ -1,6 +1,6 @@
 """Timing entry executors for the timing system's tests: fixed elapsed times, a time that names its process, a call
 that reads whether its reset ran exactly once since the call before, a set-up that cannot run (everywhere, or past the
-first process), and a clock reader."""
+first process), a call that reports the SM clock it ran at, and a clock reader."""
 from __future__ import annotations
 
 import os
@@ -19,6 +19,19 @@ def fixed(cell, params) -> Timed:
     ms = params["ms"] * cell.tokens
     return Timed(call=lambda: both(ms), built={"ms": ms, "held": os.environ.get("FSLA_GPU_LOCK_HELD"), "pid": os.getpid()},
                  instrument="fixed")
+
+
+def clocked(cell, params) -> Timed:
+    """A call that reports the SM clock it ran at, cycling through `params["ghz"]`, of a card whose default is 2 GHz: a
+    call under 1.5 GHz ran throttled."""
+    state = {"calls": 0}
+
+    def call():
+        ghz = params["ghz"][state["calls"] % len(params["ghz"])]
+        state["calls"] += 1
+        return (*both(params["ms"]), (ghz, 2.0))
+
+    return Timed(call=call, built={}, instrument="fixed")
 
 
 def counted_reset(cell, params) -> Timed:

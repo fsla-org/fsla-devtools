@@ -48,6 +48,12 @@ ROOT = HERE.parent
 STAMP = {"checkout": "tip", "branch": "main", "git_sha": "a" * 40, "diff_sha256": None}
 
 
+def flat(ms, gpu):
+    """A member's spread statistics where every call took the same time: its mean the time, no noise, no IQR, no clock."""
+    return {"mean_ms": ms, "noise": 0.0, "iqr_ms": 0.0, "gpu_mean_ms": gpu, "gpu_noise": 0.0, "gpu_iqr_ms": 0.0,
+            "sm_ghz": None}
+
+
 class SessionCase(unittest.TestCase):
     """The fixtures the session's tests share: a runfiles tree and the stub entries."""
     def setUp(self):
@@ -180,6 +186,25 @@ class Session(SessionCase):
         self.addCleanup(conn.close)
         self.assertEqual(conn.call("status")["connections"], 1, "the session asked the host agent for a lock")
 
+    def test_a_call_that_ran_throttled_is_discarded_and_counted(self):
+        # every third call ran at 1 GHz on a 2 GHz card, under three quarters of it: discarded, the others kept
+        clocked = self.entry("clocked", "clocked", params={"ms": 1.0, "ghz": [2.0, 1.9, 1.0]})
+        doc, _semantics, _provenance = self.measure(self.manifest([clocked]))
+        member = doc["members"][0]
+        self.assertEqual((member["throttled"], len(doc["samples"])), (2, 4))
+        self.assertEqual(sorted(s["sm_ghz"] for s in doc["samples"]), [1.9, 1.9, 2.0, 2.0])
+        self.assertEqual(member["pooled"]["sm_ghz"], 1.95)
+
+    def test_an_adaptive_session_runs_rounds_until_every_member_settles(self):
+        # 50 ms of GPU time a call, no noise: settled at 10 calls and 0.5 s, the fourth round's end (3 calls a round)
+        slow = self.entry("slow", "fixed", params={"ms": 12.5})
+        doc, semantics, _provenance = self.measure({**self.manifest([slow]), "stopping": "stdrel"})
+        self.assertEqual((doc["rounds"], doc["stopping"], semantics["stopping"], len(doc["samples"])),
+                         (4, "stdrel", "stdrel", 12))
+        # a fixed session runs its declared rounds alone
+        doc, _semantics, _provenance = self.measure(self.manifest([slow]), run="run-2")
+        self.assertEqual((doc["rounds"], doc["stopping"], len(doc["samples"])), (2, "fixed", 6))
+
     def test_two_stopwatches_fail_the_session(self):
         with self.assertRaisesRegex(session.Refused, "one stopwatch"):
             self.measure(self.manifest([self.entry("fast", "fixed", params={"ms": 0.5}),
@@ -197,7 +222,7 @@ class Session(SessionCase):
                          {"ms": 1.0, "gpu_ms": 0.5, "processes": [1.0, 1.0], "calls": [3, 3], "spread_ms": 0.0,
                           "breakdown": {"host_us": 1000.0, "kernels": [{"name": "k", "start_us": 500.0, "end_us": 1000.0}],
                                         "calls": 6, "others": 0, "overlap_us": 0.0, "idle_us": 500.0,
-                                        "ops": []}})
+                                        "ops": []}, **flat(1.0, 0.5)})
         self.assertEqual(members["//measure:biased"]["pooled"]["processes"], [1.0, 2.0])
         self.assertEqual(members["//measure:biased"]["pooled"]["spread_ms"], 1.0)
         #: each process its own: the two medians are two process ids
@@ -210,7 +235,7 @@ class Session(SessionCase):
         self.assertEqual(doc["members"][0]["pooled"], {
             "ms": 1.0, "gpu_ms": 0.5, "processes": [1.0], "calls": [6], "spread_ms": None,
             "breakdown": {"host_us": 1000.0, "kernels": [kernel], "calls": 6, "others": 0, "overlap_us": 0.0,
-                          "idle_us": 500.0, "ops": []}})
+                          "idle_us": 500.0, "ops": []}, **flat(1.0, 0.5)})
 
     def test_a_member_that_cannot_set_up_in_one_of_its_processes_is_its_failure_the_process_named(self):
         os.environ["FAKE_BIAS_DIR"] = str(self.tmp)
@@ -292,7 +317,7 @@ class Rounds(SessionCase):
                                           "breakdown": {"host_us": 4000.0, "kernels": [{"name": "k", "start_us": 2000.0,
                                                                                          "end_us": 4000.0}],
                                                         "calls": 9, "others": 0, "overlap_us": 0.0, "idle_us": 2000.0,
-                                                        "ops": []}})
+                                                        "ops": []}, **flat(4.0, 2.0)})
         self.assertEqual([b["ms"] for b in fast["by_round"]], [4.0, 4.0, 4.0])
         self.assertEqual([sum(b["calls"]) for b in fast["by_round"]], [3, 3, 3])
         sample = json.loads((out / "sample.json").read_text())
@@ -550,6 +575,20 @@ class Breakdown(unittest.TestCase):
         self.assertAlmostEqual(b["overlap_us"], 5.0)
         self.assertAlmostEqual(b["idle_us"], 11.0)
         self.assertIsNone(session.breakdown([call(0.1, [])]))
+
+
+class Settled(unittest.TestCase):
+    """NVBench's `stdrel` criterion on a member's times (`session.settled`)."""
+
+    def test_settled_needs_its_calls_and_time_then_low_or_stable_noise(self):
+        quiet = [50.0] * 10
+        self.assertTrue(session.settled(quiet, []))
+        self.assertFalse(session.settled(quiet[:9], []), "under ten calls")
+        self.assertFalse(session.settled([1.0] * 100, []), "under half a second measured")
+        noisy = [50.0, 60.0] * 10
+        self.assertFalse(session.settled(noisy, []), "noise over half a percent, not yet stable")
+        self.assertTrue(session.settled(noisy, [0.09] * session.STABLE_WINDOW), "the noise estimate has stopped moving")
+        self.assertFalse(session.settled(noisy, [0.09, 0.2] * (session.STABLE_WINDOW // 2)), "still moving")
 
 
 if __name__ == "__main__":

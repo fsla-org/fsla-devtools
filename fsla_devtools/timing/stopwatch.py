@@ -110,23 +110,30 @@ def placed(windows: list[tuple[str, float, float]], shift: float) -> list[tuple[
 
 class Traced:
     """`call` timed under activity tracing: each timed call returns (host ms, GPU ms, its kernels' windows and, where the
-    session traces the host, its host operations' windows, both in [0, host] microseconds)."""
+    session traces the host, its host operations' windows, both in [0, host] microseconds, and the SM clock it ran at
+    beside the card's default, GHz: `sm_clock`'s stamps launched before and after the window, outside it, as NVBench
+    measures a trial's clock)."""
 
     def __init__(self, call: Callable[[], object]):
         self.call, self.trace = call, traced()
 
-    def __call__(self) -> tuple[float, float | None, list, list]:
+    def __call__(self) -> tuple[float, float | None, list, list, tuple[float | None, float]]:
         import torch
 
+        from . import sm_clock
+
+        stamps = sm_clock.driver()
         start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
         torch.cuda.synchronize()
         flush_l2()
         if not self.trace:
+            stamps.stamp(0)
             start.record()
             self.call()
             end.record()
+            stamps.stamp(1)
             torch.cuda.synchronize()
-            return start.elapsed_time(end), None, [], []
+            return start.elapsed_time(end), None, [], [], stamps.clock()
         from torch.profiler import ProfilerActivity, profile
 
         activities = [ProfilerActivity.CUDA] + ([ProfilerActivity.CPU] if "cpu" in self.trace else [])
@@ -135,19 +142,21 @@ class Traced:
             #: opens, takes that set-up out of the call's host time (its kernel is the first the records hold, dropped below)
             torch.cuda._sleep(1)
             torch.cuda.synchronize()
+            stamps.stamp(0)
             start.record()
             self.call()
             end.record()
+            stamps.stamp(1)
             torch.cuda.synchronize()
         events = prof.events()
-        ran = [k for k in kernels(events) if WARM not in k[0]]
+        ran = [k for k in kernels(events) if WARM not in k[0] and sm_clock.KERNEL not in k[0]]
         if not ran:
             raise StopwatchError("the call launched no kernel the activity records saw: it has no GPU time")
         host_ms = start.elapsed_time(end)
         #: the end event fires as the last kernel ends: the latest kernel end is the host window's end
         shift = host_ms * 1000.0 - max(end_us for _, _, end_us in ran)
         ops = placed(host_ops(events), shift) if "cpu" in self.trace else []
-        return host_ms, busy([(a, b) for _, a, b in ran]) / 1000.0, placed(ran, shift), ops
+        return host_ms, busy([(a, b) for _, a, b in ran]) / 1000.0, placed(ran, shift), ops, stamps.clock()
 
 
 def stopwatch(call: Callable[[], object]) -> tuple[Traced, str]:

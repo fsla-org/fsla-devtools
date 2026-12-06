@@ -45,7 +45,18 @@ each of its cells in each of them behind a barrier, each worker reporting the di
 and the file each module the entry `binds` was loaded from -- a foreign draw or a module loaded from outside the
 bundle, in any of its processes, is that member's failure; refuses two stopwatches; proves the clock where it is
 locked; warms each member in each process past `WARMUP_FLOOR` calls and times rounds x reps in a fresh order each rep,
-seeded from the run's identity (the seed is stored); reads the clock again. A session in which no member set up
+seeded from the run's identity (the seed is stored); reads the clock again. <a id="nvbench"></a>ITS METHODOLOGY IS
+NVBENCH'S (Blake, 2026-12-06): each call against a flushed L2, its GPU time the device's own; each call's SM CLOCK measured
+as NVBench measures a trial's (`fsla_devtools/timing/sm_clock.py`: a kernel of one block an SM before and after the call,
+outside its window, whose SM 0 block reads the device's nanosecond timer and its cycle counter), and a call whose clock
+fell under three quarters of the card's default discarded as THROTTLED, counted on its member (`throttled`), the session
+sleeping NVBench's recovery (0.05 s, half again past two discards in a row, at most 0.5 s); and the session STOPS
+ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds it runs rounds until every member is
+settled -- 10 calls and 0.5 s of measured time, and its noise (the relative standard deviation, Bessel-corrected) at most
+0.5% or its noise estimate stable over its last 8 rounds -- or until 15 s of timed calls a member have passed; a split
+session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran. The headline stays
+the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of both times and the median SM clock beside it in each
+member's pooled record. A session in which no member set up
 fails, naming the first refusal. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
 output: the semantics are what ran (each entry's executor, parameters, cells, bundle digest and environment, the timing
 parameters, the clock it ran at, the machine's devices), the provenance each bundle's stamp and the host it ran on; the
