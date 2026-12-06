@@ -263,7 +263,18 @@ class Nebius:
                   start_kind="from_image")
         box.phases["watchdog pid"] = arm_watchdog(self.watchdog_script(box), (minutes + 5) * 60,
                                                   Path(self.s["log"]).with_name("watchdog.log"))
-        return self._running(box, started, "running")
+        try:
+            return self._running(box, started, "running")
+        except Preempted:
+            #: it ran and was reclaimed: its caller keeps its record as stopped, and a later start resumes it
+            raise
+        except SystemExit as failed:
+            #: A NEW VM THAT NEVER RAN (STOPPED or in error past its wait, or never RUNNING in it): no state names it yet,
+            #: so it is ended here -- a VM a start made is never left with no owner (2026-12-04: one sat STOPPED for days,
+            #: known to no state, which the router's poll ends no box of)
+            ended = self.destroy(box)
+            raise SystemExit(f"{failed}; the new VM " + ("was ended" if ended else "COULD NOT BE ENDED: `nebius compute "
+                             f"instance delete --id {box.id}` and its boot disk `{name}-boot`")) from failed
 
     #: the start CLI's words for a spot resume refused for want of capacity (a new VM is the way on)
     CAPACITY = ("capacity", "resource exhausted", "resource_exhausted", "quota", "insufficient", "no available",

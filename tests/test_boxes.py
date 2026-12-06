@@ -1734,7 +1734,7 @@ elif verb == "start":
     items[rid()]["status"]["state"] = "RUNNING"
 elif verb == "create":
     name = args[args.index("--name") + 1]
-    items["vm-9"] = {"metadata": {"id": "vm-9", "name": name}, "status": {"state": "RUNNING",
+    items["vm-9"] = {"metadata": {"id": "vm-9", "name": name}, "status": {"state": state.get("created_state", "RUNNING"),
                      "network_interfaces": [{"public_ip_address": {"address": "198.51.100.4/32"}}]}}
     state.setdefault("disk", {})["disk-9"] = {"metadata": {"id": "disk-9", "name": name + "-boot"}}
     print(json.dumps(items["vm-9"]))
@@ -1783,6 +1783,17 @@ class NebiusCli(_Box):
         self.assertEqual((final["instance"], final["disk"]), ({}, {}))
         log = [json.loads(line) for line in (self.root / "api.log").read_text().splitlines()]
         self.assertTrue(all("args" in e and "exit" in e for e in log))
+
+    def test_a_new_vm_that_never_runs_is_ended_by_the_start_that_made_it(self):
+        """2026-12-04: a create left its VM STOPPED, the start failed, and the VM sat for days, named by no state."""
+        self.state({"created_state": "STOPPED"})
+        clock = iter(range(0, 100000, 30))
+        with mock.patch.object(box_nebius, "arm_watchdog", return_value=4242), \
+                mock.patch.object(box_nebius.time, "time", lambda: float(next(clock))), \
+                self.assertRaisesRegex(SystemExit, "did not start: STOPPED.*the new VM was ended"):
+            self.nebius.start("fsla-box", 20)
+        final = json.loads((self.dir / "state.json").read_text())
+        self.assertEqual((final["instance"], final["disk"]), ({}, {}))
 
     def test_a_resume_preempted_during_its_start_says_so(self):
         """2026-12-02: the start CLI exited 62 (`operation was aborted due to vm preemption`) and the router said only

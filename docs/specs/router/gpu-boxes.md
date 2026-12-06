@@ -388,7 +388,10 @@ once STOPPED longer than `stopped_keep_secs` (21600 s, 6 hours), is ended too, b
 ended by it and lives to its lifetime cap. A START NEVER RESUMES A STOPPED BOX WHOSE LIFETIME CANNOT HOLD IT (`gpu.spent`: what is
 left of its making's `minutes` is less than the step the start is for and the end's margin -- a box left stopped past its end
 while no router ran to end it): every step on it would be killed at its end, so the start makes a new box and ends the old one
-once the new one runs, as it does a resume refused for capacity. The number: a stopped Nebius VM bills its 100 GiB disk, $0.02 an hour; a new VM
+once the new one runs, as it does a resume refused for capacity. A NEW VM THAT NEVER RUNS IS ENDED BY THE START THAT MADE IT
+(`box_nebius.Nebius.start`): a create whose VM stays STOPPED or in error past its wait fails the start, and no state names the
+VM yet, so the start destroys it (its VM and boot disk) before it fails, and says so -- the poll ends no box that is no
+state's, so a VM left there would sit unowned (one did, 2026-12-04, for days). The number: a stopped Nebius VM bills its 100 GiB disk, $0.02 an hour; a new VM
 in place of a resume costs about 3 minutes of a running hour ($2.50 at the cap) for its create-to-worker time and its cold
 first action, about $0.12 and the wait, so the disk costs as much as one create's extra after 6 hours. Stopped since its
 `stop` event in the box log, else (its guard powered it off; an image saved from it) since the poll first saw it so. The poll's destroy is `gpu.destroy` with
