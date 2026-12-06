@@ -385,7 +385,10 @@ the newer-created box, so the box holding the freshest copies of the staged inpu
 box is therefore never destroyed for being idle: it stops (a running box lives to its lifetime, `minutes`, 12 hours, and is retired as ever), and the next demand resumes it or creates from the image. A box already stopped and extra (a spare left by a
 burst) is destroyed by the same rule at the router's next poll (`boxpoll.expired`, every 60 s). The provider's last box,
 once STOPPED longer than `stopped_keep_secs` (21600 s, 6 hours), is ended too, by the same destroy; a running box is never
-ended by it and lives to its lifetime cap. The number: a stopped Nebius VM bills its 100 GiB disk, $0.02 an hour; a new VM
+ended by it and lives to its lifetime cap. A START NEVER RESUMES A STOPPED BOX WHOSE LIFETIME CANNOT HOLD IT (`gpu.spent`: what is
+left of its making's `minutes` is less than the step the start is for and the end's margin -- a box left stopped past its end
+while no router ran to end it): every step on it would be killed at its end, so the start makes a new box and ends the old one
+once the new one runs, as it does a resume refused for capacity. The number: a stopped Nebius VM bills its 100 GiB disk, $0.02 an hour; a new VM
 in place of a resume costs about 3 minutes of a running hour ($2.50 at the cap) for its create-to-worker time and its cold
 first action, about $0.12 and the wait, so the disk costs as much as one create's extra after 6 hours. Stopped since its
 `stop` event in the box log, else (its guard powered it off; an image saved from it) since the poll first saw it so. The poll's destroy is `gpu.destroy` with

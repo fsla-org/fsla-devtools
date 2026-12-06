@@ -1388,6 +1388,26 @@ class Lifecycle(_Box):
         self.assertIn(("destroy", "old-1"), self.fake.calls)
         self.assertEqual(gpu.read_state()["box"]["id"], "vm-1")
 
+    def test_a_stopped_box_past_its_lifetime_is_never_resumed_a_new_box_starts_and_it_is_ended(self):
+        # made 13 hours ago under a 12-hour cap: every step on it would be killed at its end
+        state = {"kind": "nebius", "state": "stopped", "tunnel": None, "minutes": 720,
+                 "box": boxes.Box(kind="nebius", id="old-1", name="n", created=time.time() - 13 * 3600).to_json()}
+        gpu.write_state(state)
+        with redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(gpu.start(30), 0)
+        self.assertNotIn(("resume", "old-1"), self.fake.calls)
+        self.assertIn(("start", "fsla-box", 30), self.fake.calls)
+        self.assertIn(("destroy", "old-1"), self.fake.calls)
+        self.assertEqual(gpu.read_state()["box"]["id"], "vm-1")
+        self.assertIn("end of its lifetime", said.getvalue())
+
+    def test_a_stopped_box_whose_life_holds_the_step_is_resumed_and_one_it_cannot_hold_is_not(self):
+        made = time.time() - 11 * 3600
+        state = {"minutes": 720, "box": {"created": made}}
+        self.assertFalse(gpu.spent(state, 720, 1800, time.time()), "an hour left holds a half-hour step")
+        self.assertTrue(gpu.spent(state, 720, 3600, time.time()), "an hour left, less the margin, holds no hour's step")
+        self.assertFalse(gpu.spent({"box": {"created": made}}, 720, None, time.time()), "the start's own minutes")
+
     def test_a_preemption_past_its_retries_exits_the_preempted_status_not_a_fault(self):
         state = {"kind": "nebius", "state": "stopped", "tunnel": None,
                  "box": boxes.Box(kind="nebius", id="vm-1", name="n", created=time.time() - 600).to_json()}
