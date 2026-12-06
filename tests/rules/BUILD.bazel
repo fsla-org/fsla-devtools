@@ -159,6 +159,16 @@ instrument(
     venv = VENV,
 )
 
+#: AN INSTRUMENT OVER A TIMING ENTRY (`entry`): the entry's runfiles laid out in its tree at their runfiles paths, `$(entry)`
+#: its description's path -- what warpline's session runs an entry's reps through
+instrument(
+    name = "probe_entry",
+    arguments = ["$(entry)"],
+    entry = ":fixed",
+    tool = "//tests:fake_entry_instrument.py",
+    venv = VENV,
+)
+
 results_store(
     name = "store_probe",
     python = "@devtools_env//:python",

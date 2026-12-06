@@ -72,6 +72,14 @@ def rlocation(ctx, f):
     """A file's path in a run target's runfiles."""
     return f.short_path[3:] if f.short_path.startswith("../") else ctx.workspace_name + "/" + f.short_path
 
+def runfiles_placed(ctx, runfiles):
+    """Every file of `runfiles` at its path in a runfiles tree, its laid-out files and its root symlinks (a composed
+    environment's files) included: where an instrument's tree holds an entry's runfiles, its tree the runfiles directory."""
+    placed = [(rlocation(ctx, f), f) for f in runfiles.files.to_list()]
+    placed += [(ctx.workspace_name + "/" + s.path, s.target_file) for s in runfiles.symlinks.to_list()]
+    placed += [(s.path, s.target_file) for s in runfiles.root_symlinks.to_list()]
+    return placed
+
 def repository_name(canonical):
     """A repository by its own name, never the canonical name Bazel derives for it (`warpline+`,
     `fsla_devtools++environment+host_gpu`), which moves with Bazel's release and the module graph."""

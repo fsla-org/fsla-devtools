@@ -3,10 +3,15 @@ device action (`instrument(needs = ...)`, `run_instrument`'s `device`: routed by
 way its JSON is a build output, which a gate reads and a store target records.
 """
 
-load(":common.bzl", "VENV_ATTR", "environment", "label_owner", "repository_name")
+load(":common.bzl", "VENV_ATTR", "environment", "label_owner", "repository_name", "rlocation", "runfiles_placed")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":device.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "device_backend", "device_jit", "device_routing")
+load(":timing.bzl", "TimingEntryInfo")
+
+#: THE ENTRY'S TOKEN in an instrument's arguments: replaced by its `entry`'s description, at its path in the tree, whose root
+#: is then the entry's runfiles directory (its bundle, its cells' descriptions at their runfiles paths)
+ENTRY_TOKEN = "$(entry)"
 
 InstrumentInfo = provider(
     doc = "An instrument: the tool, its arguments and the files it reads, and its output where a build makes it.",
@@ -83,9 +88,18 @@ def run_instrument(ctx, tool, args, files, placed, inputs, device = None, jit = 
 def _instrument_impl(ctx):
     targets = [ctx.attr.tool] + ctx.attr.data
     args = [ctx.expand_location(a, targets) for a in ctx.attr.arguments]
+    placed, inputs = [], [(label_owner(t.label), t.files) for t in targets]
+    entry = ctx.attr.entry[TimingEntryInfo] if ctx.attr.entry else None
+    if entry:
+        #: THE ENTRY: its runfiles placed at their runfiles paths in the tree (as a verdict's sides'), its description the
+        #: `$(entry)` token's path
+        placed = {path: f for path, f in runfiles_placed(ctx, entry.runfiles)}.items()
+        inputs.append((entry.owner, entry.runfiles.files))
+        args = [a.replace(ENTRY_TOKEN, rlocation(ctx, entry.description)) for a in args]
+    elif [a for a in args if ENTRY_TOKEN in a]:
+        fail("%s: its arguments name `%s`, and it has no `entry`" % (ctx.label, ENTRY_TOKEN))
     device = hasattr(ctx.attr, "needs")
-    return run_instrument(ctx, ctx.file.tool, args, depset([ctx.file.tool] + ctx.files.data), [],
-                          [(label_owner(t.label), t.files) for t in targets],
+    return run_instrument(ctx, ctx.file.tool, args, depset([ctx.file.tool] + ctx.files.data), placed, inputs,
                           device_backend(ctx) if device else None, device_jit(ctx) if device else None,
                           ctx.attr.keep_dir)
 
@@ -95,6 +109,9 @@ _ATTRS = {
     "arguments": attr.string_list(doc = "its arguments, `$(rootpath ...)` of `tool` and `data` expanded to the tree's " +
                                         "paths"),
     "data": attr.label_list(allow_files = True, doc = "the files it reads, laid out at their paths in its tree"),
+    "entry": attr.label(providers = [TimingEntryInfo], doc = "a timing entry the tool runs: its runfiles placed in the " +
+                                                             "tree at their runfiles paths, `$(entry)` in `arguments` " +
+                                                             "its description's path (the tree's root its runfiles)"),
     "keep_dir": attr.bool(doc = "the tool also keeps a directory, `<name>.dir`: handed to it as `--dir DIR` before " +
                                 "`--json OUT`, a second output"),
     "venv": VENV_ATTR,
@@ -122,12 +139,14 @@ _instrument_device = rule(
     doc = _DOC,
 )
 
-def instrument(name, needs = [], timeout_s = 1800, clock_mhz = None, **kwargs):
+def instrument(name, needs = [], timeout_s = 1800, clock_mhz = None, affinity = None, **kwargs):
     """AN INSTRUMENT: a tool's JSON over the files it reads. One on the device declares its `needs` (gpu.bzl's `NEEDS`)
     and states its `timeout_s`, and is routed as a device test is (device.bzl), its output keyed on the platform it ran
     on; a machine none of whose platforms serves them refuses it by name. Under `gpu_clock_lock`, `clock_mhz` is the clock
-    level its worker locks (none: the card's default lock), as a device session's."""
+    level its worker locks (none: the card's default lock), as a device session's; `affinity` the key of the device
+    actions that share a box (device.bzl's `device_routing`)."""
     if needs:
-        _instrument_device(name = name, needs = needs, **(device_routing(name, needs, timeout_s, clock_mhz) | kwargs))
+        _instrument_device(name = name, needs = needs,
+                           **(device_routing(name, needs, timeout_s, clock_mhz, affinity = affinity) | kwargs))
     else:
         _instrument(name = name, **kwargs)

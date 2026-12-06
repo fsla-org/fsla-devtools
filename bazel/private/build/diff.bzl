@@ -5,7 +5,7 @@ input.
 """
 
 load("@bazel_skylib//lib:shell.bzl", "shell")
-load(":common.bzl", "VENV_ATTR", "environment", "label_owner", "rlocation")
+load(":common.bzl", "VENV_ATTR", "environment", "label_owner", "rlocation", "runfiles_placed")
 load(":device.bzl", "DEVICE_EXEC_GROUPS", "device_backend", "device_routing")
 load(":instrument.bzl", "InstrumentInfo", "run_instrument")
 load(":timing.bzl", "TimingEntryInfo")
@@ -16,14 +16,6 @@ import sys
 from fsla_devtools.diff.verdict import main
 sys.exit(main(sys.argv[1:]))
 """
-
-def _runfiles_placed(ctx, runfiles):
-    """Every file of `runfiles` at its path in a runfiles tree, its laid-out files and its root symlinks (a composed
-    environment's files) included."""
-    placed = [(rlocation(ctx, f), f) for f in runfiles.files.to_list()]
-    placed += [(ctx.workspace_name + "/" + s.path, s.target_file) for s in runfiles.symlinks.to_list()]
-    placed += [(s.path, s.target_file) for s in runfiles.root_symlinks.to_list()]
-    return placed
 
 def _diff_verdict_impl(ctx):
     left, right = ctx.attr.left[TimingEntryInfo], ctx.attr.right[TimingEntryInfo]
@@ -51,7 +43,7 @@ def _diff_verdict_impl(ctx):
         str(ctx.attr.threads),
     ]
     placed = {}
-    for path, f in _runfiles_placed(ctx, left.runfiles) + _runfiles_placed(ctx, right.runfiles):
+    for path, f in runfiles_placed(ctx, left.runfiles) + runfiles_placed(ctx, right.runfiles):
         placed[path] = f
     #: a side on the device makes the verdict a device action, and only then (its rule: `needs`)
     device = hasattr(ctx.attr, "needs")
