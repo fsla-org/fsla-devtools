@@ -89,6 +89,14 @@ the host. A member's pooled record holds the medians of both times and the media
 start and end, over the calls that ran the most common number of kernels; the time two or more ran at once; the device's
 idle time). A call that launches no kernel is refused by name.
 
+<a id="reps"></a>AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools/timing/reps.py`; Blake, 2026-12-06: warpline's sessions on devtools'
+harness): `python -m fsla_devtools.timing.reps` runs a timing entry's call `reps` times by the harness's rules in the entry's
+own worker -- set up as a session sets it up, warmed, before each rep its reset, its `prepare(i)` and, where asked, the L2
+flush (a profiler that flushes its own caches is asked for none), the reps inside the profiler's region, then its
+`collect(dir)` -- and prints the run's conditions. An entry run so exposes its call untimed (`Timed.launch`); a stamped
+build's entry binds its rows in `prepare` and writes its records in `collect`. warpline's session runs it under its
+instruments, so an inspected rep is a timed rep's.
+
 THE ITERATIVE RUN AND ITS STORE (`device_session(split_store = True)`, a timing session of one action; Blake, 2026-12-05: "2
 ok, and the gate runs on the store"): `bazel build :<name>` measures the session as a device action and the build PRINTS its
 times (`fsla_devtools/timing/show.py`: each member's median over its calls, its rounds' spread, the clock and the box), kept as

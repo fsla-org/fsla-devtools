@@ -12,6 +12,8 @@ The protocol is JSON lines on the process's original stdout; what an executor pr
     {"op": "drop", "id"}                                  ->  {"dropped": true}
     {"op": "memory", "executor", "cell", "params", "calls"} ->  {"memory": {...}} | {"failed": WHY}
     {"op": "clock", "executor"}                           ->  {"ghz": GHZ | null}
+    {"op": "reps", "executor", "cell", "params", "binds", "reps", "warmup", "flush", "out"}
+                                     ->  {"conditions": {...}} | {"failed": WHY}  (fsla_devtools.timing.reps)
     {"op": "exit"}
 
 A request's `env` holds variables set for that request alone (the lock-held markers). `ping` answers once the worker
@@ -148,6 +150,19 @@ def serve() -> None:
                 try:
                     timed = load(request["executor"])(_cell(request["cell"]), request["params"])
                     reply = {"memory": _memory(timed, request["calls"], before)}
+                except Exception:  # noqa: BLE001 -- the entry's domain failure
+                    reply = {"failed": traceback.format_exc()[-3000:]}
+                finally:
+                    timed = None
+                    _release()
+            elif op == "reps":
+                from .reps import run_reps
+
+                try:
+                    timed = load(request["executor"])(_cell(request["cell"]), request["params"])
+                    _release()
+                    reply = {"conditions": run_reps(timed, request["reps"], request["warmup"], request["flush"],
+                                                    request["out"])}
                 except Exception:  # noqa: BLE001 -- the entry's domain failure
                     reply = {"failed": traceback.format_exc()[-3000:]}
                 finally:

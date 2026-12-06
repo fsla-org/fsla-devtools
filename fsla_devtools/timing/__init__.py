@@ -34,6 +34,12 @@ class Timed:
     instrument: str
     reset: Callable[[], None] | None = None
     outside_allocator: Callable[[], int] | None = None
+    #: FOR AN INSTRUMENTED RUN OF THE ENTRY'S REPS (`fsla_devtools.timing.reps`, warpline's sessions): the call itself, untimed
+    #: (`call` is the stopwatch over it); what runs before rep `i` (a stamped build's rows bound); what the reps wrote,
+    #: collected into a directory after them (a stamped build's records)
+    launch: Callable[[], object] | None = None
+    prepare: Callable[[int], None] | None = None
+    collect: Callable[[str], None] | None = None
 
 
 __all__ = ["Timed", "interpreter"]
