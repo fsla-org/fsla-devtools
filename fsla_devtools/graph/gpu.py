@@ -1294,6 +1294,14 @@ def worst_minutes(provider: object, settings: dict, book: boxes.Book, minutes: i
 PREEMPT_RETRIES = 3
 
 
+def spent(state: dict, minutes: int, for_secs: int | None, now: float) -> bool:
+    """Whether a box's lifetime cannot hold a start: what is left of it (its making plus its start's `minutes`, the end
+    every step on it is killed before, `boxes.END_FILE`) is less than the step the start is for (`for_secs`; none: any
+    step at all) and the end's margin (`boxes.END_MARGIN_SECS`)."""
+    left = state["box"]["created"] + (state.get("minutes") or minutes) * 60 - now
+    return left < (for_secs or 0) + boxes.END_MARGIN_SECS
+
+
 def start(minutes: int | None, kind: str | None = None, for_secs: int | None = None, command: str | None = None,
           pid: int | None = None, idle_hold: int | None = None) -> int:
     """`_start_once`, a spot preemption under it retried at once (`PREEMPT_RETRIES`); one that outlasts the retries exits
@@ -1374,6 +1382,16 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
                 state["box"] = box.to_json()
                 print(f"gpu: the {kind} box {box.id} stopped itself (its idle guard, or its cap): resuming it",
                       file=sys.stderr)
+        if state and state.get("state") == "stopped" and spent(state, minutes, for_secs, asked):
+            #: A STOPPED BOX WHOSE LIFETIME CANNOT HOLD THIS START (`spent`): never resumed -- every step on it would be
+            #: killed at its end (`boxes.DEADLINE`) -- its record dropped, a new box below, the old one ended once the new
+            #: one runs
+            orphan = boxes.Box.from_json(state["box"])
+            print(f"gpu: the stopped {kind} box {orphan.id} is at the end of its lifetime (made "
+                  f"{round((asked - orphan.created) / 60)} min ago, its cap {state.get('minutes') or minutes} min): a new "
+                  "box starts and it is ended", file=sys.stderr)
+            write_state(None, name)
+            state = None
         if state and state.get("state") == "running":
             resumed = True
             box = boxes.Box.from_json(state["box"])
