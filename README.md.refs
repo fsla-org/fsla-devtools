@@ -7,8 +7,8 @@
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "7de00f74468f251f", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "f34690041c2bdb80", "target": "docs/specs/docs/rules-and-specs.md#the-rules-and-specifications"}
-{"pinned_at": "8446b785194c", "reviewed": true, "sha256": "3844803214126919", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "8446b785194c", "reviewed": true, "sha256": "d0453eb5b3eb9e42", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
+{"pinned_at": "43afd1d0fb65", "reviewed": true, "sha256": "7938258b7989d011", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "43afd1d0fb65", "reviewed": true, "sha256": "e45ec78b7b0e6557", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "20bf2ff0da198c67", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "1a92843c7563", "reviewed": true, "sha256": "ac14e2461e531b68", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
 {"pinned_at": "1a92843c7563", "reviewed": true, "sha256": "cae830f81ad235ef", "target": "docs/specs/router/gpu-boxes.md#the-warm-up"}

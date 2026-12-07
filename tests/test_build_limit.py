@@ -22,7 +22,7 @@ a fake lock table and a fake cgroup tree, never a live slice (a live one is not 
   below the router's MemoryLow, the
   router's units and their MemoryLow, the system's levels' MemoryLow, a router running outside its slice -- red with
   its fix.
-- `dev_slice` refuses under "server", and under "machine" writes the unit even before the user manager answers.
+- `bazel --slice` (`install`) refuses under "server", and under "machine" writes the unit even before the user manager answers.
 `python -m unittest tests.test_build_limit`"""
 from __future__ import annotations
 
@@ -303,14 +303,14 @@ class Checks(Limit):
         self.assertIn(str(bl.DELEGATE), fix)
         self.assertIn("Delegate=cpu", fix)
 
-    def test_a_missing_unit_and_absent_limits_name_dev_slice(self):
+    def test_a_missing_unit_and_absent_limits_name_the_slice_command(self):
         paths = self.machine()
         paths["unit"].unlink()
         for name in ("memory.high", "memory.max", "memory.swap.max", "cpu.max"):
             (paths["sys_cgroup"] / bl.slice_cgroup().lstrip("/") / name).unlink()
         red = self.red(bl.checks(**paths))
         self.assertEqual(len(red), 2)
-        self.assertTrue(all(fix == "bazel run //:dev_slice" for _, fix in red))
+        self.assertTrue(all(fix == "bazel --slice" for _, fix in red))
 
     def test_a_headroom_below_the_routers_memory_low_names_the_key(self):
         paths = self.machine()
@@ -325,13 +325,13 @@ class Checks(Limit):
         self.assertIn("the headroom outside the memory budget (512M) covers the router's MemoryLow", what)
         self.assertIn("machine.memory_headroom_gb at least 1", fix)
 
-    def test_the_router_units_and_their_memory_low_name_dev_slice(self):
+    def test_the_router_units_and_their_memory_low_name_the_slice_command(self):
         paths = self.machine()
         (paths["unit"].parent / bl.ROUTER_SLICE).unlink()
         (paths["sys_cgroup"] / bl.slice_cgroup(name=bl.PARENT).lstrip("/") / "memory.low").write_text("0\n")
         red = self.red(bl.checks(**paths))
         self.assertEqual(len(red), 2)
-        self.assertTrue(all(fix == "bazel run //:dev_slice" for _, fix in red))
+        self.assertTrue(all(fix == "bazel --slice" for _, fix in red))
         self.assertIn(bl.ROUTER_SLICE, red[0][0])
         self.assertIn(f"{bl.PARENT} holds the router's MemoryLow", red[1][0])
 
@@ -380,6 +380,11 @@ class Install(Limit):
         self.assertEqual(bl.unit_path().read_text(), bl.slice_unit(self.b))
         for name, text in bl.router_units().items():
             self.assertEqual(bl.unit_path(name).read_text(), text)
+
+    def test_the_front_door_runs_it_as_a_command(self):
+        with mock.patch.object(bl, "install", return_value=7) as ran:
+            self.assertEqual(front_door.main(["--slice"], self.tmp), 7)
+        ran.assert_called_once_with()
 
 
 if __name__ == "__main__":

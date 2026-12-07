@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "7de00f74468f251f", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
-{"pinned_at": "8446b785194c", "reviewed": true, "sha256": "464fdee95a701b80", "target": "docs/specs/graph/build-graph.md#bazel-run"}
+{"pinned_at": "43afd1d0fb65", "reviewed": true, "sha256": "230edb857eeed7ce", "target": "docs/specs/graph/build-graph.md#bazel-run"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "a7515290ad674a3e", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "04ff93e812199ec5", "target": "docs/specs/machine/disk.md#the-cache-tiers"}
 {"pinned_at": "c9524df6f691", "reviewed": true, "sha256": "813df4282c421024", "target": "docs/specs/machine/disk.md#the-machines-disk"}

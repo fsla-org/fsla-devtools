@@ -28,7 +28,7 @@ pre-push hook, over every commit patch by patch, so a secret added and removed i
 reads HEAD whole. A refusal is a line `TRIPWIRE REFUSED: path:line: the check`.
 
 ```bash
-python -m fsla_devtools.mirror --check       # every tracked path declared
+bazel test //:declarations                   # every tracked path declared
 ```
 
 A workspace gates it with a `declarations_test` (`bazel/defs.bzl`), which runs `fsla_devtools/mirror.py --check` (standard

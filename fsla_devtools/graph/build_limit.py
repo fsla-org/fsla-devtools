@@ -29,7 +29,7 @@ bundle's server (a commit the environment builds) stays up idle after its build.
 
 **"machine"** (a desk, where several checkouts build at once): every server runs inside one systemd user slice,
 `SLICE`, whose `MemoryHigh=`, `MemoryMax=` and `CPUQuota=` are the budget (`slice_unit`, installed and started by
-`bazel run //:dev_slice`, this module's `main`), so the sum over every server is held by the kernel: memory past
+`bazel --slice`, this module's `install`), so the sum over every server is held by the kernel: memory past
 MemoryHigh is throttled and reclaimed, a kill comes only past MemoryMax. Each server is still told the whole budget:
 alone it is the fastest build, and beside others the slice, not a guess at how many there are, keeps the machine safe.
 
@@ -231,7 +231,7 @@ def resources(b: Budget) -> list[str]:
 
 def slice_unit(b: Budget) -> str:
     """The slice's unit file, sized from the budget."""
-    return (f"# written by fsla_devtools.graph.build_limit (bazel run //:dev_slice), sized from this machine; rewritten "
+    return (f"# written by fsla_devtools.graph.build_limit (bazel --slice), sized from this machine; rewritten "
             f"when it changes\n[Unit]\nDescription=The FSLA builds: every Bazel server of the machine's checkouts\n\n"
             f"[Slice]\nMemoryAccounting=yes\nCPUAccounting=yes\nMemoryHigh={b.memory_mb}M\nMemoryMax={b.max_mb}M\n"
             f"MemorySwapMax={b.swap_mb}M\n"
@@ -240,7 +240,7 @@ def slice_unit(b: Budget) -> str:
 
 def router_units() -> dict[str, str]:
     """The router's slice and the slice above both, each holding the router's MemoryLow."""
-    head = "# written by fsla_devtools.graph.build_limit (bazel run //:dev_slice); rewritten when it changes\n[Unit]\n"
+    head = "# written by fsla_devtools.graph.build_limit (bazel --slice); rewritten when it changes\n[Unit]\n"
     body = f"\n[Slice]\nMemoryAccounting=yes\nMemoryLow={ROUTER_LOW_MB}M\n"
     return {PARENT: f"{head}Description=The FSLA slices: the builds' and the router's{body}",
             ROUTER_SLICE: f"{head}Description=The FSLA router: NativeLink and its supervisor, kept from the builds' "
@@ -248,7 +248,7 @@ def router_units() -> dict[str, str]:
 
 
 def units(b: Budget) -> dict[str, str]:
-    """Every unit file `dev_slice` writes, by name."""
+    """Every unit file `bazel --slice` writes, by name."""
     return {SLICE: slice_unit(b), **router_units()}
 
 
@@ -363,8 +363,8 @@ def refuse_busy(workspace: Path, *, proc: Path = Path("/proc"), locks: Path = Pa
     raise SystemExit(
         f"front door: refused -- another Bazel server is building on this machine: {named}. machine.build_limit is "
         f"\"server\", which gives each server the whole machine, so two at once overrun it. Where several checkouts "
-        f"build at once, set \"build_limit\": \"machine\" in {config.file('machine')} and run `bazel run "
-        f"//:dev_slice` (the slice every server joins; `bazel run //:check` names what it needs); or wait for that "
+        f"build at once, set \"build_limit\": \"machine\" in {config.file('machine')} and run `bazel "
+        f"--slice` (the slice every server joins; `bazel run //:check` names what it needs); or wait for that "
         f"build, or {OVERRIDE}=\"<why>\".")
 
 
@@ -504,18 +504,18 @@ def checks(*, sys_cgroup: Path = Path("/sys/fs/cgroup"), run_systemd: Path = Pat
                  f"covers the router's MemoryLow ({ROUTER_LOW_MB}M)", f"machine.memory_headroom_gb at least "
                  f"{ROUTER_LOW_MB / 1024:g} in {config.file('machine')}"))
     current = _read(unit) == slice_unit(b).strip()
-    rows.append((current, f"{SLICE} is installed and sized from this machine ({unit})", "bazel run //:dev_slice"))
+    rows.append((current, f"{SLICE} is installed and sized from this machine ({unit})", "bazel --slice"))
     for name, text in router_units().items():
         path = unit.parent / name
         rows.append((_read(path) == text.strip(), f"{name} is installed with the router's MemoryLow ({path})",
-                     "bazel run //:dev_slice"))
+                     "bazel --slice"))
     group = sys_cgroup / slice_cgroup().lstrip("/")
     limits = {"memory.high": str(b.memory_mb * 1024 * 1024), "memory.max": str(b.max_mb * 1024 * 1024),
               "memory.swap.max": str(b.swap_mb * 1024 * 1024),
               "cpu.max": f"{b.cpus * 100000} 100000"}
     held = {name: _read(group / name) for name in limits}
     rows.append((held == limits, f"{SLICE} holds its limits ({group}: "
-                 + ", ".join(f"{k} {v or 'absent'}" for k, v in held.items()) + ")", "bazel run //:dev_slice"))
+                 + ", ".join(f"{k} {v or 'absent'}" for k, v in held.items()) + ")", "bazel --slice"))
     low = ROUTER_LOW_MB * 1024 * 1024
 
     def protects(cgroup: str) -> tuple[bool, str]:
@@ -528,7 +528,7 @@ def checks(*, sys_cgroup: Path = Path("/sys/fs/cgroup"), run_systemd: Path = Pat
                  f"the owner's one-time step: {ancestor_steps()}"))
     for name in (PARENT, ROUTER_SLICE):
         ok, value = protects(slice_cgroup(name=name))
-        rows.append((ok, f"{name} holds the router's MemoryLow ({ROUTER_LOW_MB}M: {value})", "bazel run //:dev_slice"))
+        rows.append((ok, f"{name} holds the router's MemoryLow ({ROUTER_LOW_MB}M: {value})", "bazel --slice"))
     pid = _router_pid(router_state)
     if pid is not None:
         try:
@@ -549,7 +549,7 @@ def checks(*, sys_cgroup: Path = Path("/sys/fs/cgroup"), run_systemd: Path = Pat
 
 
 def install(b: Budget | None = None) -> int:
-    """`bazel run //:dev_slice`: the slice's unit written from the machine's budget where it differs, the user manager
+    """`bazel --slice`: the slice's unit written from the machine's budget where it differs, the user manager
     reloaded and the slice started -- refused under "server", which uses none."""
     if mode() != "machine":
         print(f"machine.build_limit is \"{mode()}\": no slice is used; set \"build_limit\": \"machine\" in "

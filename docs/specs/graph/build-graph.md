@@ -157,8 +157,11 @@ in its gate. A `pinned` tag fetches a `.tar.gz`, a `.tar.xz`, a wheel or a bare 
 
 **The generic rules** (`bazel/defs.bzl`): a check over the tracked tree (`tree_test`), the stray-file check (`stray_files_test`: every tracked file belongs to a target or to an exemption the workspace declares with its reason, [the ownership rule](../../rules/structure/ownership.md)), a check of the commit
 (`checkout_test`), the doc references ([`docrefs_test`](../docs/doc-references.md#the-doc-references)), a tree tool as a test (`tool_test`) or a
-run target (`tool_run`, on the graph's environment), a package's part of the tree (`tree_part`), the pytest tiers (`pytest_tier`, `device_lane`),
-the Bazel release check (`bazel_version_test`) and the front door stub check (`stub_test`). Each takes the workspace's environment as an
+run target (`tool_run`, on the graph's environment, handed the checkout, the environment's directory, the graph's tools by resolved path and another repository's tree on `PYTHONPATH` where the run needs them), a package's part of the tree (`tree_part`), the pytest tiers (`pytest_tier`, `device_lane`),
+the Bazel release check (`bazel_version_test`) and the front door stub check (`stub_test`). A repository declares its standard checks
+(the Bazel release, the stub, ruff, the declarations, the rules, the doc references, the Starlark layout, the stray files and
+the hermetic check over them and its own targets) and its store command line `//:results` by one `repo_checks` call, from its few
+parameters (`bazel/private/build/checks.bzl`); its tree is the `TRACKED` of its `tree` repository, a package each. Each takes the workspace's environment as an
 argument; a workspace wraps them once with its own. A check over the tree or a tier that reads another repository's
 files names it in `repos` (a label of it -> a variable): its files join the runfiles and its root is exported as that
 variable (`{"@fsla_data//:records": "FSLA_DATA"}`, the pinned data). **The results store's rules**: the records'

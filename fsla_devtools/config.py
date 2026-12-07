@@ -68,7 +68,7 @@ _HOST: dict[str, Key] = {
     "build_limit": Key("str", "server", "how the machine's builds are limited: \"server\", each Bazel server "
                        "sized to the machine (`--local_resources`), one building at a time, no setup; "
                        "\"machine\", every server inside the systemd user slice fsla-build.slice, sized from the "
-                       "machine (`bazel run //:dev_slice`), for a machine where several servers build at once"),
+                       "machine (`bazel --slice`), for a machine where several servers build at once"),
     #: ONE MACHINE MEMORY BUDGET (Blake, 2026-12-02; fsla_devtools.graph.build_limit.split): the machine's memory
     #: less this headroom, split into the desk's one part (`router`'s desk `memory_gb`: Blake, 2026-12-02, the desk
     #: runs one worker, one memory part) and the builds (the rest), so the parts' ceilings sum under the machine's memory
