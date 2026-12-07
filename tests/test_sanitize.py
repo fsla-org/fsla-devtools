@@ -79,9 +79,9 @@ class Asserted(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         (self.root / "k.cu").write_text("a\nflag = 1;\nb\nx = flag;\n")
-        self.decl = sanitize.exceptions_of({"asserted": [{
-            "test": "t", "tool": "racecheck", "kernel": "carry_kernel", "source": "k.cu", "writes": ["flag = 1;"],
-            "reads": ["x = flag;"], "hazard_types": ["RAW"], "proof": "p", "exit_condition": "e"}]}).asserted[("t", "racecheck")]
+        declared = {"test": "t", "tool": "racecheck", "kernel": "carry_kernel", "source": "k.cu", "writes": ["flag = 1;"],
+                    "reads": ["x = flag;"], "hazard_types": ["RAW"], "proof": "p", "exit_condition": "e"}
+        self.decl = sanitize.exceptions_of({"asserted": [declared]}).asserted[("t", "racecheck")]
 
     def hazards(self, race: str) -> str:
         return race + "Potential RAW hazard\n========= RACECHECK SUMMARY: 1 hazards displayed (1 errors, 0 warnings)\n"

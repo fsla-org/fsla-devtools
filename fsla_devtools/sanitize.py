@@ -153,7 +153,8 @@ def adjudicate(decl: AssertedRaces, out: str, root: Path) -> tuple[bool, str]:
     want_w, want_r = decl.lines(decl.writes, root), decl.lines(decl.reads, root)
     types = set(_HAZARD.findall(out))
     if types - decl.hazard_types:
-        return False, f"hazard types {sorted(types - decl.hazard_types)} are not declared (declared: {sorted(decl.hazard_types)})"
+        return False, (f"hazard types {sorted(types - decl.hazard_types)} are not declared "
+                       f"(declared: {sorted(decl.hazard_types)})")
     records, offenders, pending = 0, [], False
     for line in out.splitlines():
         mw = _RACE_WRITE.search(line)
@@ -169,7 +170,8 @@ def adjudicate(decl: AssertedRaces, out: str, root: Path) -> tuple[bool, str]:
                 offenders.append(line.strip())
     if offenders:
         head = "\n".join(f"    {o}" for o in offenders[:10])
-        return False, f"{len(offenders)} racecheck record(s) fall OUTSIDE the declared idiom -- NOT covered by any proof:\n{head}"
+        return False, (f"{len(offenders)} racecheck record(s) fall OUTSIDE the declared idiom -- "
+                       f"NOT covered by any proof:\n{head}")
     if records == 0:
         return False, "racecheck failed but produced no parsable race records -- read the raw output"
     return True, (f"{records} race record(s), every one the DECLARED idiom (writes at {sorted(want_w)} -> reads at "
