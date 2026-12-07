@@ -186,6 +186,12 @@ class Settings(Machine):
         self.assertIn("workspace.worktrees = null  [default]", text)
         self.assertEqual(self.run_quiet(machine.cmd_get, "store.root"), (0, "/r\n"))
 
+    def test_the_venvs_bytecode_prefix_is_read_from_the_machines_file_alone(self):
+        (self.config / "toolchain.json").write_text("{}")
+        self.assertEqual(machine.pycache_prefix(), Path(config.machine("machine.build_cache")) / "pycache")
+        with self.assertRaises(SystemExit):
+            machine.load()
+
     def test_an_undeclared_config_file_is_a_red_check_naming_it(self):
         (self.config / "toolchain.json").write_text("{}")
         code, text = self.run_quiet(machine.cmd_check, self.root)
