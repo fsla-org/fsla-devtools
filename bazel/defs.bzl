@@ -6,7 +6,8 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
 - the composed environment's provider and the wheels' version transition (`PyEnvironmentInfo`, `at_version`):
   `private/python/environment.bzl`
 - the environment by label (`VENV_ATTR`, `environment`, `venv_line`): `private/build/common.bzl`
-- a check over the tree (`tree_test`) and a package's part of it (`tree_part`): `private/build/tree.bzl`
+- a check over the tree (`tree_test`), the stray-file check (`stray_files_test`) and a package's part of the tree
+  (`tree_part`): `private/build/tree.bzl`
 - the checks of the commit (`checkout_test`, `docrefs_test`, `declarations_test`, `rules_test`): `private/build/checkout.bzl`
 - a tree tool as a test or a run target (`tool_test`, `tool_run`): `private/build/tool.bzl`
 - the pytest tiers and device lanes (`pytest_tier`, `device_lane`, `GPU`): `private/build/tier.bzl`
@@ -84,7 +85,12 @@ load(
     _timing_entry = "timing_entry",
 )
 load("//bazel/private/build:tool.bzl", _tool_run = "tool_run", _tool_test = "tool_test")
-load("//bazel/private/build:tree.bzl", _tree_part = "tree_part", _tree_test = "tree_test")
+load(
+    "//bazel/private/build:tree.bzl",
+    _stray_files_test = "stray_files_test",
+    _tree_part = "tree_part",
+    _tree_test = "tree_test",
+)
 load("//bazel/private/python:environment.bzl", _PyEnvironmentInfo = "PyEnvironmentInfo", _at_version = "at_version")
 load(
     "//bazel/private/python:interpreter.bzl",
@@ -103,6 +109,7 @@ VENV_ATTR = _VENV_ATTR
 environment = _environment
 venv_line = _venv_line
 
+stray_files_test = _stray_files_test
 tree_test = _tree_test
 tree_part = _tree_part
 checkout_test = _checkout_test

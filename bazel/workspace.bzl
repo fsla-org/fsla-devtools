@@ -9,6 +9,7 @@ load(
     _hermetic_test = "hermetic_test",
     _rules_test = "rules_test",
     _starlark_layout_test = "starlark_layout_test",
+    _stray_files_test = "stray_files_test",
     _tool_run = "tool_run",
     _tree_part = "tree_part",
     _tree_test = "tree_test",
@@ -18,8 +19,12 @@ def tree_test(**kwargs):
     """A check over the tree's tracked files, the environment's tools on PATH."""
     _tree_test(venv = VENV, **kwargs)
 
+def stray_files_test(**kwargs):
+    """The stray-file check: every tracked file belongs to a target or to an exemption with its reason."""
+    _stray_files_test(venv = VENV, **kwargs)
+
 def tool_run(**kwargs):
-    """A tree tool as a run target, on the environment's interpreter or the checkout's venv."""
+    """A tree tool as a run target, on the environment's interpreter."""
     _tool_run(venv = VENV, **kwargs)
 
 def hermetic_test(**kwargs):

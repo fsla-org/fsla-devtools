@@ -1,0 +1,13 @@
+"""samples/: the dev config's samples, the machine configurations the docs spell out and a test reads."""
+
+load("//bazel:workspace.bzl", "tree_part")
+
+#: the sample configurations (`dev-config/<name>/readers/router.json`), which the tests read and the router's spec cites
+filegroup(
+    name = "dev_config",
+    srcs = glob(["dev-config/**"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+#: this package's part of the tree the checks read
+tree_part()

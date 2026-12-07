@@ -2,7 +2,7 @@
 package's project file and the files its install reads), and this workspace's own checks and gate."""
 
 load("//bazel:defs.bzl", "bazel_version_test", "stub_test")
-load("//bazel:workspace.bzl", "docrefs_test", "hermetic_test", "rules_test", "starlark_layout_test", "tool_run", "tree_part", "tree_test")
+load("//bazel:workspace.bzl", "docrefs_test", "hermetic_test", "rules_test", "starlark_layout_test", "stray_files_test", "tool_run", "tree_part", "tree_test")
 
 exports_files([
     "LICENSE",
@@ -16,7 +16,6 @@ exports_files([
 #: depends on this module names the same target
 tool_run(
     name = "dev_slice",
-    environment = True,
     module = "fsla_devtools.graph.build_limit",
 )
 
@@ -34,6 +33,7 @@ filegroup(
         "//bazel/private/repo:tracked",
         "//pins:tracked",
         "//platforms:tracked",
+        "//samples:tracked",
         "//fsla_devtools:tracked",
         "//fsla_devtools/agent:tracked",
         "//fsla_devtools/cells:tracked",
@@ -142,6 +142,30 @@ starlark_layout_test(
     ],
 )
 
+#: THE STRAY-FILE CHECK (docs/rules/structure/ownership.md, fsla_devtools.stray_files): every tracked file belongs to a target or to
+#: an exemption below, each with its reason
+stray_files_test(
+    name = "stray_files",
+    size = "small",
+    data = [":tree"],
+    exempt = {
+        ".bazeliskrc": "the root's configuration",
+        ".bazelrc": "the root's configuration",
+        ".bazelversion": "the root's configuration",
+        ".gitignore": "the root's configuration",
+        "pyproject.toml": "the root's configuration",
+        "requirements.*": "the root's configuration",
+        "LICENSE": "the licenses",
+        "**/README.md": "the READMEs",
+        "**/*.refs": "the doc references' pins, read by the docrefs check",
+        "docs/**": "docs/ is the repository's documentation",
+        "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
+        ".claude/**": "the agent files, read by Claude Code",
+        ".githooks/*": "the git hooks the front door wires into each checkout",
+        ".github/**": "CI's workflows and actions, read by GitHub",
+    },
+)
+
 #: THE HERMETIC CHECK (bazel/private/build/hermetic.bzl, fsla_devtools.hermetic): the gate's checks and the measurement rules' own
 #: targets read whole, the lockfile, the settings and the repository rules, against the default allowlist; and the hermetic sandbox
 #: `.bazelrc` turns on: its flags, its mounts, every opt-out
@@ -160,6 +184,7 @@ hermetic_test(
         ":rules",
         ":rules_checkout",
         ":starlark_layout",
+        ":stray_files",
         ":stub",
         ":tests",
         ":dev_slice",

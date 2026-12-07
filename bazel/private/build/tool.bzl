@@ -42,20 +42,11 @@ tool_test = rule(
 
 _TOOL_RUN = """\
 #!/bin/bash
-# a tree tool as a run target (fsla_devtools' tool_run): in the checkout, on the checkout's own venv (`fsla.venv`, the
-# git config key its venv writer records), so it imports the checkout, its siblings and the environment -- or, for a
-# tool that needs only the environment, on the environment's own interpreter
+# a tree tool as a run target (fsla_devtools' tool_run): in the checkout, on the graph's environment's interpreter
 set -euo pipefail
 checkout="${{BUILD_WORKSPACE_DIRECTORY:?run through bazel run}}"
 {venv}cd "$checkout"
 exec "$venv/bin/python" {what} "$@"
-"""
-
-_CHECKOUT_VENV = """venv="$(git -C "$checkout" config --get fsla.venv || true)"
-if [ ! -x "$venv/bin/python" ]; then
-  echo "$checkout has no venv of its own (git config fsla.venv)" >&2
-  exit 1
-fi
 """
 
 def _tool_run_impl(ctx):
@@ -63,10 +54,9 @@ def _tool_run_impl(ctx):
         fail("%s: a tool run names its script (`tool`) or its module (`module`): exactly one" % ctx.label)
     what = shell.quote(ctx.attr.tool) if ctx.attr.tool else "-m " + shell.quote(ctx.attr.module)
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    env = environment(ctx) if ctx.attr.environment else None
-    venv = venv_line(env) if env else _CHECKOUT_VENV
-    ctx.actions.write(script, _TOOL_RUN.format(venv = venv, what = what), is_executable = True)
-    return [DefaultInfo(executable = script, runfiles = env.runfiles if env else ctx.runfiles())]
+    env = environment(ctx)
+    ctx.actions.write(script, _TOOL_RUN.format(venv = venv_line(env), what = what), is_executable = True)
+    return [DefaultInfo(executable = script, runfiles = env.runfiles)]
 
 tool_run = rule(
     implementation = _tool_run_impl,
@@ -74,10 +64,8 @@ tool_run = rule(
     attrs = {
         "tool": attr.string(doc = "the tool's script, from the checkout's root (`tools/lab.py`)"),
         "module": attr.string(doc = "or the module it runs (`fsla_devtools.results`)"),
-        "environment": attr.bool(doc = "run on the environment's interpreter, for a tool that imports nothing of the " +
-                                       "checkout's siblings (CI has no venv)"),
         "venv": VENV_ATTR,
     },
-    doc = "A tree tool run by `bazel run` in the checkout, on its own venv or the environment's interpreter: its " +
-          "arguments follow `--`.",
+    doc = "A tree tool run by `bazel run` in the checkout on the graph's environment's interpreter: its arguments " +
+          "follow `--`.",
 )

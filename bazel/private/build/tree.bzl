@@ -1,4 +1,5 @@
-"""A CHECK OVER THE TREE'S TRACKED FILES (`tree_test`) and a package's part of the tree (`tree_part`).
+"""A CHECK OVER THE TREE'S TRACKED FILES (`tree_test`), the stray-file check (`stray_files_test`) and a package's part of
+the tree (`tree_part`).
 """
 
 load("@bazel_skylib//lib:shell.bzl", "shell")
@@ -76,6 +77,18 @@ def tree_test(name, needs = [], tags = [], **kwargs):
     _device_tree_test(name = name, needs = needs, tags = tags + [GPU],
                       exec_group_compatible_with = {"test": needs_constraints(name, needs)},
                       target_compatible_with = needs_compatibility(needs), **kwargs)
+
+def stray_files_test(name, exempt, data, **kwargs):
+    """THE STRAY-FILE CHECK (fsla_devtools.stray_files): every tracked file belongs to a target the repository's build
+    files name, or to an exemption. `exempt` is the repository's declaration, each path pattern (`*` within a directory, `**`
+    across them) with the reason its file needs no target; `data` is the tree."""
+    tree_test(
+        name = name,
+        cmd = ["python3", "-m", "fsla_devtools.stray_files", "--exempt", json.encode(exempt)],
+        data = data,
+        git = True,
+        **kwargs
+    )
 
 def tree_part(tracked, parts = {}):
     """This package's part of the tree (`tracked`, the tree repository's TRACKED): `tracked`, every tracked file it

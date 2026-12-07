@@ -24,7 +24,6 @@ filegroup(
 #: systemd; its arguments follow `--` (`bazel run //fsla_devtools/graph:limit_trial -- start`)
 tool_run(
     name = "limit_trial",
-    environment = True,
     module = "fsla_devtools.graph.limit_trial",
 )
 
