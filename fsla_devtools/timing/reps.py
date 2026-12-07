@@ -1,8 +1,9 @@
 """AN ENTRY'S REPS UNDER AN INSTRUMENT: a timing entry's call run `reps` times through the timing harness's rules -- the entry
 set up as a session sets it up, warmed, before each rep its reset (where a call changed what the next reads), its
-`prepare(i)` (after its `ready(reps)`, once, before the region) and, where asked, an L2 flush (`stopwatch.flush_l2`; a
-profiler that flushes its own caches is asked for none), the reps inside the profiler's region (`cudaProfilerStart` /
-`Stop`, which an instrument captures), then the entry's `collect` into the run's directory. What warpline's session runs
+`prepare(i)` (after its `ready(reps)`, once) and, where asked, an L2 flush (`stopwatch.flush_l2`; a profiler that flushes
+its own caches is asked for none), then THE CALL ALONE INSIDE THE PROFILER'S REGION (`cudaProfilerStart` / `Stop`, a range
+a rep, which an instrument captures: a reset's or a flush's own kernels are no part of what it profiles), then the entry's
+`collect` into the run's directory. What warpline's session runs
 under its instruments (Blake, 2026-12-06: its sessions on devtools' harness), so an inspected rep is a timed rep's.
 
     python -m fsla_devtools.timing.reps --runfiles DIR --entry ENTRY.json [--cell NAME] --reps N [--warmup W] [--flush]
@@ -22,7 +23,8 @@ WARMUP = 3
 
 
 def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: str | None = None) -> dict:
-    """`timed`'s launch run `reps` times by the harness's rules, inside the profiler's region; its conditions."""
+    """`timed`'s launch run `reps` times by the harness's rules, each call alone inside the profiler's region; its
+    conditions."""
     import torch
 
     from .stopwatch import flush_l2
@@ -39,19 +41,23 @@ def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: s
             timed.prepare(i)
         if i is not None and flush:
             flush_l2()
-        timed.launch()
+        if i is None:
+            timed.launch()
+        else:
+            #: the profiler's region is the call: what restores, binds or flushes before it is done, and not profiled
+            torch.cuda.synchronize()
+            torch.cuda.profiler.start()
+            timed.launch()
+            torch.cuda.synchronize()
+            torch.cuda.profiler.stop()
         calls += 1
 
     for _ in range(warmup):
         one(None)
     if timed.ready is not None:
         timed.ready(reps)
-    torch.cuda.synchronize()
-    torch.cuda.profiler.start()
     for i in range(reps):
         one(i)
-    torch.cuda.synchronize()
-    torch.cuda.profiler.stop()
     if out is not None and timed.collect is not None:
         timed.collect(out)
     return {"reps": reps, "warmup": warmup, "flush": "l2" if flush else None}
