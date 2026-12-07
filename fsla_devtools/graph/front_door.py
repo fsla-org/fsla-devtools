@@ -58,6 +58,12 @@ niced, and under "machine" inside the build's slice, so its memory is the builds
 It installs THE BUILD'S SLICE (`bazel --slice`: `fsla_devtools.graph.build_limit`), the systemd user slice every server joins
 where `machine.build_limit` is "machine".
 
+It runs THE MACHINE'S COMMANDS (`bazel --machine init|check|show|get|clock`: `fsla_devtools.machine`), the machine's setup, its
+check and its clock lock, for the checkout it is run in and its `.github/machine.json` declaration.
+
+It reads THE NIGHTLY REPRODUCIBILITY BUILD (`bazel --repro digests EXEC_LOG.json OUT.json`, `bazel --repro compare A.json
+B.json`: `fsla_devtools.graph.repro`), which the reusable `repro.yml` workflow runs on a fresh runner.
+
 It records THE WORKSPACE'S PINNED ARCHIVES (`fsla_devtools.graph.warmup.record`): the
 archives its locks and pins name, by URL and digest, in the build cache's `warm/` when its locks change, which a
 provider's start fetches and unpacks on the provider itself (its warm-up).
@@ -502,7 +508,9 @@ def main(argv: list[str], workspace: Path) -> int:
     (`fsla_devtools.disk.worktrees`); `--router ...`, the router's status, start and stop
     (`fsla_devtools.graph.router`); `--gpu ...`, the GPU box's (`fsla_devtools.graph.gpu`); `--agent ...`, the host
     agent's (`fsla_devtools.agent`); `--heavy ...`, a heavy command that is no Bazel action, in the build's slice
-    (`heavy`); `--slice`, the build's slice written from the machine and started (`build_limit.install`);
+    (`heavy`); `--slice`, the build's slice written from the machine and started (`build_limit.install`); `--machine ...`,
+    the machine's setup commands `init`, `check`, `show`, `get` and `clock` (`fsla_devtools.machine`);
+    `--repro digests|compare`, the nightly reproducibility build's reading of an execution log (`fsla_devtools.graph.repro`);
     `--tripwire ...`, the hooks' content checks (`fsla_devtools.tripwire`) in the current repository; `--bootstrap ...`,
     the machine's one step before `bazel` exists (`fsla_devtools.pinned`), run by the machine's `python3`."""
     if argv[:1] == ["--bootstrap"]:
@@ -531,6 +539,14 @@ def main(argv: list[str], workspace: Path) -> int:
         return heavy(argv[1:])
     if argv[:1] == ["--slice"]:
         return build_limit.install()
+    if argv[:1] == ["--repro"]:
+        from fsla_devtools.graph import repro
+
+        return repro.main(argv[1:])
+    if argv[:1] == ["--machine"]:
+        from fsla_devtools import machine
+
+        return machine.main(argv[1:], workspace)
     if argv[:1] == ["--bundle"]:
         floor.hold("build", workspace)
         return bundle.main(argv[1:], workspace, bundles(), config.machine("front_door.bundles_max_gb"))

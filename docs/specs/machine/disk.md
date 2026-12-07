@@ -98,7 +98,7 @@ hold, and the servers; it ends when they do.
 (`disk.stale`) each Bazel output base under `front_door.bazel_output_roots` whose `DO_NOT_BUILD_HERE` names a workspace
 folder that is gone and whose `server/server.pid.txt` names no running process (a base without the marker is left), and
 each build-cache entry no code of the four repositories reads or writes any more (`stale.RETIRED`: `keys`, the keyed
-engine's results; not `pycache`, which fsla's `tools/dev.py` points `sys.pycache_prefix` at), and prints a line for each.
+engine's results; not `pycache`, which `bazel run //:dev_env` (`fsla_devtools/machine.py`) points `sys.pycache_prefix` at), and prints a line for each.
 
 <a id="the-cache-tiers"></a>**Where the caches live** (Blake, 2026-12-02: "the whole point of our system is NOT to couple our code to the persons
 machine, thats why we work so hard for hermetic bazel, for isolation, containers, one time small setup"; "we make our own

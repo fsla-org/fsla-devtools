@@ -22,10 +22,20 @@ a default. <a id="unknown-keys-refuse"></a>AN OLDER DEVTOOLS REFUSES THE MACHINE
 machine's devices (`devices`, the `host_gpu` identity's one input and `local`'s `gpu_devices`) and the grants its own platform offers (`device_grants`: [GPU routing](../router/gpu-routing.md#gpu-routing)), the build's limit ([below](../../guides/build-limit.md#the-builds-limit)), niceness, the caches (each cache's location and bound, generic and never coupled to a machine: [where the caches live](disk.md#the-cache-tiers)) and the disk's bounds: [the machine's disk](disk.md#the-machines-disk), the remote executor: [remote execution](../graph/remote.md#remote), the build path and the router (`remote`, `router`, `buildbuddy_key_file`): [the router](../router/router.md#the-router), the remote GPU platforms (`gpu_platforms`): [GPU routing](../router/gpu-routing.md#gpu-routing), the time value of a GPU step's wait (`gpu_time_value_dph`): [placement](../router/placement.md#placement), the pinned tools' folder and `bazel`'s link: [the bootstrap](../../guides/bootstrap.md#the-bootstrap), the host agent's directory and idle bound:
 [the host agent](host-agent.md#the-host-agent)), `clock` (`levels`: each card model's default SM clock lock; `ghz`, `lock` and
 `unlock` are an older fsla-devtools' keys, read by none here, kept so one dev config serves a checkout pinned before the
-host agent) and `store` (`root`, the data repository's checkout the results store writes) -- and
+host agent), `workspace` (`devtools`: the checkout every front door runs in place of its pin; `worktrees`: the folder every worktree and its
+venv live in; `hook_roots`: the folders the action-hook dispatcher runs under) and `store` (`root`, the data repository's checkout the results store writes) -- and
 `machine("agent.agent_dir")` reads one value.
-A repository with sections of its own (fsla's toolchain and workspace) reads its whole schema with
+A repository with sections of its own reads its whole schema with
 `read(schema, owns_directory=True)`, which also refuses a file no section declares.
+<a id="the-machine-commands"></a>THE MACHINE'S COMMANDS are the front door's, for every repository (`bazel --machine init|check|show|get|clock`,
+`fsla_devtools/machine.py`): `init` writes the machine's detected settings, installs the developer's pinned tools, wires each
+checkout's commit hooks and the action-hook dispatcher and links `fsla_devtools` into each checkout's venv; `check` holds the machine to
+every setting, pin, lock and limit; `show` and `get` print the resolved settings and the file each came from; `clock` registers the
+scheduled tasks the host agent requires, locks the SM clock once, proves the round trip and records it. A repository's own part is its
+declaration, `machine.json` in its `.github` folder (`hooks`: where its commit hooks are, `tools`, `toolkit`, `built`, `checkout_packages`,
+`env_packages`), which `fsla_devtools/machine.py::declared` reads strictly; a step whose key is left out is skipped. The checkout's
+venv (`dev-env`) needs the graph's interpreter and `uv`, so the repository runs it as a `tool_run` of the module
+(`//:dev_env`).
 
 THE WORKER ENFORCES EACH ACTION'S DECLARED NEEDS, IN ONE PLACE (Blake, 2026-11-29): the GPU, quiet and clock locks
 are the host agent's, one of each a machine, and NO ACTION TAKES ONE -- not a timing session, a lab row, the sanitizer

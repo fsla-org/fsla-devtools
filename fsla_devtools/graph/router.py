@@ -1383,7 +1383,7 @@ def _problems(router: dict, boxes: bool = True) -> list[tuple[bool, str, str]]:
 
 
 def checks() -> list[tuple[bool, str, str]]:
-    """The machine check's rows (`(ok, what, fix)`, fsla's `bazel run //:check`): the build path, each tier's directory,
+    """The machine check's rows (`(ok, what, fix)`, `bazel --machine check`): the build path, each tier's directory,
     each key file by existence and mode, the executors and their routes against the machine's platforms, the desk's
     workers, the pinned release and whether NativeLink runs."""
     where = config.file("router")

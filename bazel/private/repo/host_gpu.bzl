@@ -13,7 +13,7 @@ def _host_gpu_impl(rctx):
     if not devices:
         #: only a target on the device reads this repository, and one on a machine that names no device refuses
         fail("machine.devices names no device: a target on the device is keyed on the machine's devices -- set them in the " +
-             "dev config's machine.json (`bazel run //:check` prints the line from nvidia-smi), or run one that needs none")
+             "dev config's machine.json (`bazel --machine check` prints the line from nvidia-smi), or run one that needs none")
     lines = ["%d, %s, %s, %s, %s, %d MiB\n" % (i, d["name"], d["uuid"], d["driver"], d["compute_cap"], d["memory_mib"])
              for i, d in enumerate(devices)]
     rctx.file("identity.txt", "# THE MACHINE'S DEVICES, an input of every target on the device\n" + "".join(lines))

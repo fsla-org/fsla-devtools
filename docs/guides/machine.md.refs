@@ -1,0 +1,8 @@
+{"python": "3.11"}
+{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "docs/guides/bootstrap.md"}
+{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "d9b0e2f1fb4d5c8a", "target": "docs/guides/machine.md#action-hooks"}
+{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "4659d0f0530178ff", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
+{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "518d33c14e32376a", "target": "fsla_devtools/agent/__init__.py::checks"}
+{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "fsla_devtools/hooks/dispatcher.py"}
+{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "fsla_devtools/machine.py"}
+{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "804d9ad29e96b796", "target": "fsla_devtools/pinned.py::ensure"}

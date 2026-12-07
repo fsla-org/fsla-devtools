@@ -53,7 +53,7 @@ the slice (a slice with children holds no process of its own), so a server start
 server found running outside its scope -- started before the slice, or by a command whose startup options differ -- is
 shut down and started again into it, which the front door says.
 
-The machine check (fsla's `bazel run //:check`) runs `checks`: the machine's memory budget and its split (each part
+The machine check (`bazel --machine check`) runs `checks`: the machine's memory budget and its split (each part
 at least its floor), the mode, and under "machine" systemd, the headroom covering the router's MemoryLow, the user
 manager, the slice, the memory and cpu controllers delegated to the user manager and every live server inside its
 scope, the router's slice and its MemoryLow down from the machine's root to the running router, each failure with its
@@ -364,7 +364,7 @@ def refuse_busy(workspace: Path, *, proc: Path = Path("/proc"), locks: Path = Pa
         f"front door: refused -- another Bazel server is building on this machine: {named}. machine.build_limit is "
         f"\"server\", which gives each server the whole machine, so two at once overrun it. Where several checkouts "
         f"build at once, set \"build_limit\": \"machine\" in {config.file('machine')} and run `bazel "
-        f"--slice` (the slice every server joins; `bazel run //:check` names what it needs); or wait for that "
+        f"--slice` (the slice every server joins; `bazel --machine check` names what it needs); or wait for that "
         f"build, or {OVERRIDE}=\"<why>\".")
 
 

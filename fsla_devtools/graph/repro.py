@@ -1,9 +1,9 @@
-"""THE REPRODUCIBILITY CHECK, every FSLA repository's nightly (`.github/workflows/nightly-repro.yml`): the same targets
+"""THE REPRODUCIBILITY CHECK, every FSLA repository's nightly (the reusable `.github/workflows/repro.yml`): the same targets
 built twice, each on a fresh output base with no disk or remote cache, and every executed spawn's outputs compared by
 path and digest. A difference names the mnemonic and the path; any difference fails.
 
-    python -m fsla_devtools.graph.repro digests EXEC_LOG.json OUT.json   # one build's executed outputs, by path
-    python -m fsla_devtools.graph.repro compare A.json B.json            # the two builds' outputs, compared
+    bazel --repro digests EXEC_LOG.json OUT.json   # one build's executed outputs, by path (the front door's command)
+    bazel --repro compare A.json B.json            # the two builds' outputs, compared
 
 `digests` reads Bazel's JSON execution log (`--execution_log_json_file`, a stream of spawn objects) and keeps, for each
 spawn that ran (no cache hit), each output's path, digest and the spawn's mnemonic: a few megabytes, so the build's

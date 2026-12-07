@@ -83,7 +83,7 @@ sudo systemctl set-property user@$(id -u).service MemoryLow=1024M
 Then `"build_limit": "machine"` in the dev config's `machine.json` and `bazel --slice` in any repository: it writes
 `~/.config/systemd/user/fsla-build.slice` sized from the machine, and `fsla.slice` and `fsla-router.slice` holding the
 router's MemoryLow, reloads the user's manager and starts the slices (rewritten when the machine changes). The machine
-check (fsla's `bazel run //:check`) holds it: the memory budget's split (each part at least its floor: the builds a
+check (`bazel --machine check`) holds it: the memory budget's split (each part at least its floor: the builds a
 MemoryHigh of 4 GiB, a desk worker 1 GiB), systemd running, the user manager answering, the cpu and memory
 controllers delegated, the slice installed and its limits in force, every live server inside its scope, the headroom
 covering the router's MemoryLow, the router's slices and the system's levels holding it, and the running router inside

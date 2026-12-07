@@ -59,7 +59,7 @@ drops its clock hold; the last clock holder's end resets the clock at once. An a
 no `-i` every card, so a holder naming a card counts on that card's clock and one naming none on every card's);
 `windows-task` (THE MACHINE'S ONE CLOCK: its tasks run `nvidia-smi -lgc M,M` / `-rgc` with no `-i`, every card of the
 Windows host at once, so a card named is the machine's clock; WSL, whose driver refuses a lock from Linux: the elevated scheduled tasks
-`gpu-lock`/`gpu-unlock` fsla's `bazel run //:clock -- --mhz N` registers, which lock at the one level the task's launcher
+`gpu-lock`/`gpu-unlock`, which `bazel --machine clock --mhz N` registers, lock at the one level the task's launcher
 names, so a step asking another is refused naming the re-registration); none (the agent then offers no `lock_clock`).
 The level a step asks none for is its card's default, `clock.levels` by the model nvidia-smi names (handed to the agent
 as `--level`: the RTX 3080 Ti at 1665 MHz, the H100 SXM at 1980 MHz). **A platform grants `gpu_clock_lock` exactly when
@@ -88,7 +88,7 @@ bazel --agent stop     # retire it, where nothing is held
 bazel --agent rule     # the sudoers rule and the install, which the machine's owner runs once as root
 ```
 
-The machine check's row is `fsla_devtools.agent.checks()` (a repository's `bazel run //:check`), on every machine: the
+The machine check's row is `fsla_devtools.agent.checks()` (a repository's `bazel --machine check`), on every machine: the
 agent answers (started where none does), what it offers, whether its installed root copy is the machine's pinned agent, and
 a card the agent offers the clock lock for with no default level.
 
