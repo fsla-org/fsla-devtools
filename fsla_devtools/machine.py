@@ -446,6 +446,12 @@ def cmd_clock(mhz: int) -> int:
     return 0
 
 
+def pycache_prefix() -> Path:
+    """Where a venv's bytecode goes (`machine.build_cache`'s `pycache`): read from the machine's own file alone, so a venv is
+    written where a file of the directory that no section declares would refuse `check` and `show`."""
+    return Path(config.machine("machine.build_cache")) / "pycache"
+
+
 def cmd_dev_env(checkout: Path, env: Path, python: str, uv: str) -> int:
     """THIS CHECKOUT'S VENV OVER THE GRAPH'S ENVIRONMENT (`bazel run //:dev_env`): `venv-<checkout>` beside the checkout on
     the environment's interpreter. Its site names the checkout, the built output, the fsla-devtools checkout its front door
@@ -466,7 +472,7 @@ def cmd_dev_env(checkout: Path, env: Path, python: str, uv: str) -> int:
         (site / f"ab_fsla_{checkout.name}_built.pth").write_text(f"{checkout / setup['built']}\n")
     (site / DEVTOOLS_PTH).write_text(f"{devtools(checkout)}\n")
     (site / ENV_PTH).write_text(f"{site_packages(Path(env))}\n")
-    prefix = Path(get("machine.build_cache")) / "pycache"
+    prefix = pycache_prefix()
     (site / "zz_fsla_pycache.pth").write_text(f"import sys; sys.pycache_prefix = {str(prefix)!r}\n")
 
     #: the environment's commands (ruff, pytest, ast-grep, ...) on the venv's own bin, run by its interpreter: a Python entry
