@@ -24,7 +24,7 @@ price under a pricing policy's cap, stopped when preempted and never restarted a
 a router executor entry ([the router](router.md#the-router)), none ranked over another: which runs a step is the router's at
 dispatch ([placement](placement.md#placement)), from each provider's `price()` and `billed()` (its source of truth where it has one)
 and its book. A need set Modal cannot serve is the box's alone (`gpu_clock_lock`: Modal's GPUs lock no clock, and its
-VM runtime takes no GPU). Every provider's entry may also name `price_dph` (its price in place of its own) and `card`
+VM runtime takes no GPU; `gpu_counters`: its sandbox delivers no driver activity records). Every provider's entry may also name `price_dph` (its price in place of its own) and `card`
 (the card model its boxes hold). A Nebius entry's settings,
 which the router holds to the provider's schema (`box_nebius.SETTINGS`; `samples/dev-config/box/readers/router.json`):
 
@@ -286,7 +286,8 @@ the desk mid-session (its minder and tunnels killed) powered itself off at its h
 last action, the guest's own power-off and the provider's STOPPING then 4 minutes more; a Modal sandbox ended itself
 at its hold of 94 s and the margin. `bazel --gpu prepare` starts the guard on the box it prepares, not only from its
 next boot. Modal offers
-no `gpu_clock_lock` (`withholds`): a Modal entry serving a platform that grants it is refused.
+neither `gpu_clock_lock` nor `gpu_counters` (`withholds`: its gVisor sandbox delivers no driver activity records): a Modal entry
+serving a platform that grants either is refused.
 
 **The lifetime** (`fsla_devtools.graph.gpu`, one box a provider entry, the router's first unless `--provider KIND`
 names one; the router's placement starts a box on demand, `start --for-secs`):

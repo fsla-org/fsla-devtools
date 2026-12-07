@@ -31,7 +31,7 @@ CLOCKED = {"name": "h100_clock", "arch": "sm_90a", "backend": "executor", "grant
            "exec_properties": {"gpu_slots": "4"}}
 QUIETED = {"name": "h100_quiet", "arch": "sm_90a", "backend": "executor", "grants": ["host_quiet"],
            "exec_properties": {"gpu_slots": "4"}}
-WHOLE = {"name": "h100_whole", "arch": "sm_90a", "backend": "executor", "grants": ["gpu_counters", "gpu_exclusive"],
+WHOLE = {"name": "h100_whole", "arch": "sm_90a", "backend": "executor", "grants": ["gpu_exclusive"],
          "exec_properties": {"gpu_slots": "4"}}
 #: Modal's sandbox and a Nebius box, as their settings price them: $5.28 and $2.52 a running hour
 MODAL_DPH, NEBIUS_DPH = 3.95 + 4 * 0.1419 + 32 * 0.024, 2.52
@@ -806,11 +806,11 @@ class Command(_Placement):
     def test_each_place_is_logged_with_its_command_pid_needs_and_hold(self):
         self.place(headers={placement.COMMAND_HEADER: "abc123", placement.PID_HEADER: "4242",
                             placement.IDLE_HOLD_HEADER: "0"},
-                   properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_counters": "granted"})
+                   properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_exclusive": "granted"})
         rows = [json.loads(x) for x in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
         placed = next(r for r in rows if r["op"] == "place")
         self.assertEqual((placed["command"], placed["pid"], placed["needs"], placed["box"], placed["idle_hold_s"]),
-                         ("abc123", "4242", ["gpu_counters"], "modal", 0))
+                         ("abc123", "4242", ["gpu_exclusive"], "modal", 0))
 
     def test_the_idle_hold_flag_is_a_header_in_seconds_and_refused_out_of_range(self):
         self.assertEqual(placement.idle_hold_flags(["//a", "--gpu_idle_hold=2.5", "--x"]),
@@ -826,12 +826,12 @@ class Command(_Placement):
 
     def test_a_start_on_demand_is_logged_for_its_command_with_its_need(self):
         self.place(headers={placement.COMMAND_HEADER: "abc123"},
-                   properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_counters": "granted"})
+                   properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_exclusive": "granted"})
         rows = [json.loads(x) for x in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
         start = next(r for r in rows if r["op"] == "start")
         self.assertEqual((start["command"], start["needs"], start["box"]),
-                         ("abc123", ["gpu_counters"], "fsla-box-modal-<time>-abc123"))
-        self.assertIn("gpu_counters", front_door.announcement(start))
+                         ("abc123", ["gpu_exclusive"], "fsla-box-modal-<time>-abc123"))
+        self.assertIn("gpu_exclusive", front_door.announcement(start))
         self.assertIn(start["provider"], front_door.announcement(start))
 
 
