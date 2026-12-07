@@ -552,6 +552,18 @@ tree_test(
 )
 
 tree_test(
+    name = "test_sanitize",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_sanitize.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_sanitize.py",
+    ],
+    git = True,
+)
+
+tree_test(
     name = "test_session",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_session.py"],
@@ -771,6 +783,7 @@ test_suite(
         ":test_router",
         ":test_rpm_root",
         ":test_rules",
+        ":test_sanitize",
         ":test_session",
         ":test_siblings",
         ":test_starlark_layout",

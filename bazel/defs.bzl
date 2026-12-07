@@ -10,7 +10,7 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
   (`tree_part`): `private/build/tree.bzl`
 - the checks of the commit (`checkout_test`, `docrefs_test`, `declarations_test`, `rules_test`): `private/build/checkout.bzl`
 - a tree tool as a test or a run target (`tool_test`, `tool_run`): `private/build/tool.bzl`
-- the pytest tiers and device lanes (`pytest_tier`, `device_lane`, `GPU`): `private/build/tier.bzl`
+- the pytest tiers, device lanes and a kernel's sanitizer lane (`pytest_tier`, `device_lane`, `device_sanitize`, `GPU`): `private/build/tier.bzl`
 - a device action, a build action routed by its needs (`NEEDS`, `DEVICE`, `DEVICE_EXEC_GROUPS`, `device_routing`,
   `device_backend`): `private/build/device.bzl`
 - the store step, the one action that writes into the store (`STORE`, `STORE_EXEC_GROUPS`, `STORE_ATTRS`, `RECORDS`,
@@ -74,7 +74,13 @@ load(
     _store_samples = "store_samples",
 )
 load("//bazel/private/build:stub.bzl", _stub_test = "stub_test")
-load("//bazel/private/build:tier.bzl", _GPU = "GPU", _device_lane = "device_lane", _pytest_tier = "pytest_tier")
+load(
+    "//bazel/private/build:tier.bzl",
+    _GPU = "GPU",
+    _device_lane = "device_lane",
+    _device_sanitize = "device_sanitize",
+    _pytest_tier = "pytest_tier",
+)
 load(
     "//bazel/private/build:timing.bzl",
     _TimingBundleInfo = "TimingBundleInfo",
@@ -121,6 +127,7 @@ tool_run = _tool_run
 GPU = _GPU
 pytest_tier = _pytest_tier
 device_lane = _device_lane
+device_sanitize = _device_sanitize
 
 NEEDS = _NEEDS
 DEVICE = _DEVICE
