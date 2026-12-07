@@ -7,8 +7,6 @@ load("//bazel:workspace.bzl", "tool_run", "tree_part")
 exports_files([
     "bundle.py",
     "elf_needs.py",
-    "host_toolchain_check.py",
-    "host_toolchain_probe.cpp",
     "rpm_root.py",
 ])
 

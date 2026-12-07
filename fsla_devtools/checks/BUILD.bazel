@@ -1,0 +1,26 @@
+"""fsla_devtools/checks/: the scripts a workspace's rules run (`committed_file`'s test, `host_toolchain_test`'s check and its probe).
+This package loads nothing of this repository's own graph, so a workspace's targets can name its files."""
+
+exports_files(
+    glob(
+        ["*"],
+        exclude = ["BUILD.bazel"],
+    ),
+)
+
+#: this directory's files, which a test that imports or reads them takes
+filegroup(
+    name = "files",
+    srcs = glob(
+        ["*"],
+        exclude = ["BUILD.bazel"],
+    ) + ["BUILD.bazel"],
+    visibility = ["//visibility:public"],
+)
+
+#: this package's part of the tree (`tree_part`'s `tracked`, as a glob: that macro needs this repository's own graph)
+filegroup(
+    name = "tracked",
+    srcs = glob(["*"]),
+    visibility = ["//visibility:public"],
+)

@@ -93,5 +93,5 @@ def committed_file(name, committed, generated, python):
         ],
         data = [committed, generated],
         python = python,
-        tool = Label("//fsla_devtools:committed_file.py"),
+        tool = Label("//fsla_devtools/checks:committed_file.py"),
     )
