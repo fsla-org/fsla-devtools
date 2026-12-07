@@ -55,6 +55,9 @@ It runs HEAVY WORK THAT IS NO BAZEL ACTION (`heavy`): `bazel --heavy [-C DIR] --
 -- a cargo build of the NativeLink fork, which builds outside Bazel -- as an action runs: the quiet lock shared,
 niced, and under "machine" inside the build's slice, so its memory is the builds' budget's.
 
+It installs THE BUILD'S SLICE (`bazel --slice`: `fsla_devtools.graph.build_limit`), the systemd user slice every server joins
+where `machine.build_limit` is "machine".
+
 It records THE WORKSPACE'S PINNED ARCHIVES (`fsla_devtools.graph.warmup.record`): the
 archives its locks and pins name, by URL and digest, in the build cache's `warm/` when its locks change, which a
 provider's start fetches and unpacks on the provider itself (its warm-up).
@@ -499,9 +502,9 @@ def main(argv: list[str], workspace: Path) -> int:
     (`fsla_devtools.disk.worktrees`); `--router ...`, the router's status, start and stop
     (`fsla_devtools.graph.router`); `--gpu ...`, the GPU box's (`fsla_devtools.graph.gpu`); `--agent ...`, the host
     agent's (`fsla_devtools.agent`); `--heavy ...`, a heavy command that is no Bazel action, in the build's slice
-    (`heavy`); `--tripwire ...`, the hooks' content checks (`fsla_devtools.tripwire`) in the
-    current repository; `--bootstrap ...`, the machine's one step before `bazel` exists (`fsla_devtools.pinned`), run by
-    the machine's `python3`."""
+    (`heavy`); `--slice`, the build's slice written from the machine and started (`build_limit.install`);
+    `--tripwire ...`, the hooks' content checks (`fsla_devtools.tripwire`) in the current repository; `--bootstrap ...`,
+    the machine's one step before `bazel` exists (`fsla_devtools.pinned`), run by the machine's `python3`."""
     if argv[:1] == ["--bootstrap"]:
         return pinned.main(argv[1:])
     if argv[:1] == ["--tripwire"]:
@@ -526,6 +529,8 @@ def main(argv: list[str], workspace: Path) -> int:
         return agent.main(argv[1:])
     if argv[:1] == ["--heavy"]:
         return heavy(argv[1:])
+    if argv[:1] == ["--slice"]:
+        return build_limit.install()
     if argv[:1] == ["--bundle"]:
         floor.hold("build", workspace)
         return bundle.main(argv[1:], workspace, bundles(), config.machine("front_door.bundles_max_gb"))

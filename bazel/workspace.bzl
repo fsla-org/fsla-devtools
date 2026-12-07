@@ -7,6 +7,7 @@ load(
     ":defs.bzl",
     _docrefs_test = "docrefs_test",
     _hermetic_test = "hermetic_test",
+    _repo_checks = "repo_checks",
     _rules_test = "rules_test",
     _starlark_layout_test = "starlark_layout_test",
     _stray_files_test = "stray_files_test",
@@ -49,3 +50,9 @@ def rules_test(**kwargs):
 def tree_part(parts = {}):
     """This package's part of the tree: `tracked` and `tracked_python`."""
     _tree_part(TRACKED, parts)
+
+def repo_checks(docrefs, **kwargs):
+    """The standard checks (`bazel/private/build/checks.bzl`) on this workspace's environment, its doc references on the
+    interpreter, tool and anchor of its own."""
+    _repo_checks(venv = VENV, docrefs = {"python": Label("@devtools_env//:python"), "tool": Label("//fsla_devtools:docrefs.py"),
+                                          "anchor": Label("//:MODULE.bazel")} | docrefs, **kwargs)

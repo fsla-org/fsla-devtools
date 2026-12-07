@@ -10,6 +10,7 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
   (`tree_part`): `private/build/tree.bzl`
 - the checks of the commit (`checkout_test`, `docrefs_test`, `declarations_test`, `rules_test`): `private/build/checkout.bzl`
 - a tree tool as a test or a run target (`tool_test`, `tool_run`): `private/build/tool.bzl`
+- a repository's standard checks and its `//:results`, declared once (`repo_checks`): `private/build/checks.bzl`
 - the pytest tiers, device lanes and a kernel's sanitizer lane (`pytest_tier`, `device_lane`, `device_sanitize`, `GPU`): `private/build/tier.bzl`
 - a device action, a build action routed by its needs (`NEEDS`, `DEVICE`, `DEVICE_EXEC_GROUPS`, `device_routing`,
   `device_backend`): `private/build/device.bzl`
@@ -38,6 +39,7 @@ load(
     _docrefs_test = "docrefs_test",
     _rules_test = "rules_test",
 )
+load("//bazel/private/build:checks.bzl", _repo_checks = "repo_checks")
 load("//bazel/private/build:committed.bzl", _committed_file = "committed_file", _lock_update = "lock_update")
 load("//bazel/private/build:common.bzl", _VENV_ATTR = "VENV_ATTR", _environment = "environment", _venv_line = "venv_line")
 load("//bazel/private/build:diff.bzl", _diff_test = "diff_test", _diff_verdict = "diff_verdict")
@@ -126,6 +128,7 @@ VENV_ATTR = _VENV_ATTR
 environment = _environment
 venv_line = _venv_line
 
+repo_checks = _repo_checks
 stray_files_test = _stray_files_test
 ratchet_test = _ratchet_test
 graph_only_test = _graph_only_test

@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/hermetic.json::mounts"}
-{"pinned_at": "8446b785194c", "reviewed": true, "sha256": "3844803214126919", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "43afd1d0fb65", "reviewed": true, "sha256": "7938258b7989d011", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "20bf2ff0da198c67", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "596929e5572090c4", "target": "docs/specs/measurement/instruments.md#the-store-step"}
 {"pinned_at": "96be9ec4f2d9", "reviewed": true, "sha256": "fbbcfdf50ee41b6d", "target": "docs/specs/router/placement.md#placement"}

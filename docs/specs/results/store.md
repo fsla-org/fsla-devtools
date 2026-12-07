@@ -81,14 +81,17 @@ repository's own index is a build output (`results_index`, `bazel/defs.bzl`), ne
 | `diff_cells` | every diff's samples (an output with `cells`, at its target's label) | cell and quantity of a stored diff: the claim and whether it `held`, the cell's status (`ok`, `unusable`, `refused`) and why, and the quantity's verdict with why it differs and its worst slot |
 | `cells` | rented-box and local grids | stored grid cell: bench, config, cell, image or local checkouts, row |
 
+`//:results` (`repo_checks`' run target, in every repository, on the graph's environment) is the store's command line, its
+arguments after `--`:
+
 ```bash
-python -m fsla_devtools.results [--root RECORDS] check   # the default root: store.root's records/
-python -m fsla_devtools.results show [LABEL]
-python -m fsla_devtools.results index [--db FILE]
-python -m fsla_devtools.results sql "SELECT ..."
-python -m fsla_devtools.results history|latest LABEL [--where PATH=VALUE]
-python -m fsla_devtools.results verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A]
-python -m fsla_devtools.results dashboard --out suite.html [--reference LABEL] [--run RUN]
+bazel run //:results -- [--root RECORDS] check   # the default root: store.root's records/
+bazel run //:results -- show [LABEL]
+bazel run //:results -- index [--db FILE]
+bazel run //:results -- sql "SELECT ..."
+bazel run //:results -- history|latest LABEL [--where PATH=VALUE]
+bazel run //:results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A]
+bazel run //:results -- dashboard --out suite.html [--reference LABEL] [--run RUN]
 ```
 
 **The verdict** (`fsla_devtools.results.verdict`) is a query, never a stored row. Timing is comparable only within the

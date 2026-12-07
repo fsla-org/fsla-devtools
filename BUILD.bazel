@@ -1,8 +1,8 @@
 """fsla-devtools' root package: the files the module's environment extension reads of this checkout (the Python
 package's project file and the files its install reads), and this workspace's own checks and gate."""
 
-load("//bazel:defs.bzl", "bazel_version_test", "stub_test")
-load("//bazel:workspace.bzl", "docrefs_test", "hermetic_test", "rules_test", "starlark_layout_test", "stray_files_test", "tool_run", "tree_part", "tree_test")
+load("@devtools_tree//:tree.bzl", "TRACKED")
+load("//bazel:workspace.bzl", "repo_checks", "rules_test", "tree_part")
 
 exports_files([
     "LICENSE",
@@ -11,71 +11,13 @@ exports_files([
     "requirements.lock",
 ])
 
-#: THE BUILD'S SLICE (fsla_devtools.graph.build_limit): `bazel run //:dev_slice` writes fsla-build.slice sized from the
-#: machine, reloads the user's systemd manager and starts it, where `host.build_limit` is "machine"; every workspace that
-#: depends on this module names the same target
-tool_run(
-    name = "dev_slice",
-    module = "fsla_devtools.graph.build_limit",
-)
-
 #: this package's part of the tree, and the whole tree: every package's tracked files
 tree_part()
 
 filegroup(
     name = "tree",
     visibility = ["//tests:__pkg__"],
-    srcs = [
-        ":tracked",
-        "//bazel:tracked",
-        "//bazel/private/build:tracked",
-        "//bazel/private/python:tracked",
-        "//bazel/private/repo:tracked",
-        "//pins:tracked",
-        "//platforms:tracked",
-        "//samples:tracked",
-        "//fsla_devtools:tracked",
-        "//fsla_devtools/agent:tracked",
-        "//fsla_devtools/cells:tracked",
-        "//fsla_devtools/checks:tracked",
-        "//fsla_devtools/diff:tracked",
-        "//fsla_devtools/disk:tracked",
-        "//fsla_devtools/graph:tracked",
-        "//fsla_devtools/hooks:tracked",
-        "//fsla_devtools/locks:tracked",
-        "//fsla_devtools/results:tracked",
-        "//fsla_devtools/results/views:tracked",
-        "//fsla_devtools/rules:tracked",
-        "//fsla_devtools/rules/shared/agent:tracked",
-        "//fsla_devtools/rules/shared/documentation:tracked",
-        "//fsla_devtools/rules/shared/structure:tracked",
-        "//fsla_devtools/timing:tracked",
-        "//tests:tracked",
-        "//tests/rules:tracked",
-    ],
-)
-
-#: this workspace's Bazel release is the one the shared pins are tested with (`pins/bazel_version`, which a workspace's own
-#: `bazel_version_test` of its gate holds its `.bazelversion` to)
-bazel_version_test(
-    name = "bazelversion",
-    size = "small",
-    version = ".bazelversion",
-)
-
-#: THE STUB (`bazel/bazel`, every repository's copy of which holds `stub_test`): this workspace's is the module's own file
-stub_test(
-    name = "stub",
-    size = "small",
-    stub = "//bazel:bazel",
-)
-
-#: ONE RUFF RUN, configured in `pyproject.toml`: the selected rules, the 127-column limit and the blank-line family
-tree_test(
-    name = "ruff",
-    size = "small",
-    cmd = ["ruff", "check", "fsla_devtools", "tests"],
-    data = [":tree"],
+    srcs = ["//%s:tracked" % package for package in TRACKED],
 )
 
 #: THE UNIT TESTS, a target a test file of `//tests` (each over the directories it imports; `bazel test //tests:test_agent` runs one): `:tests` is the suite of every
@@ -92,25 +34,6 @@ test_suite(
     tests = ["//tests:device"],
 )
 
-tree_test(
-    name = "declarations",
-    size = "small",
-    cmd = ["python3", "-m", "fsla_devtools.mirror", "--check"],
-    data = [":tree"],
-    git = True,
-)
-
-#: THE RULES' CHECK (fsla_devtools.rules check): every rule and spec under docs/rules/ and docs/specs/ and every shared rule in
-#: form, in its folder, its id its own, its guide held and each of the repository's own globs matching a tracked file; every
-#: workspace's gate holds the same target
-tree_test(
-    name = "rules",
-    size = "small",
-    cmd = ["python3", "-m", "fsla_devtools.rules", "check"],
-    data = [":tree"],
-    git = True,
-)
-
 #: the same check as a workspace with no environment of this module's runs it (`rules_test`, the `rules` repository's copy of the code,
 #: in the checkout)
 rules_test(
@@ -118,30 +41,16 @@ rules_test(
     size = "small",
 )
 
-#: every citation the README makes of the tree pinned and read (fsla_devtools.docrefs, this workspace's own)
-docrefs_test(
-    name = "docrefs",
-    size = "small",
-    packages = {"fsla_devtools": "", "tests": ""},
-)
-
-#: THE STARLARK LAYOUT LINT (bazel/private/build/layout.bzl, fsla_devtools.starlark_layout): the tree's and the module's
-#: Starlark keep the standard layout
-starlark_layout_test(
-    name = "starlark_layout",
-    size = "small",
-    srcs = [
-        ":tree",
-        "//bazel:starlark",
-    ],
-)
-
-#: THE STRAY-FILE CHECK (docs/rules/structure/ownership.md, fsla_devtools.stray_files): every tracked file belongs to a target or to
-#: an exemption below, each with its reason
-stray_files_test(
-    name = "stray_files",
-    size = "small",
-    data = [":tree"],
+#: THE STANDARD CHECKS (bazel/private/build/checks.bzl, `repo_checks`): the Bazel release, the front door stub, ruff (one run, configured
+#: in `pyproject.toml`), the declarations, the rules, the doc references (fsla_devtools.docrefs, this workspace's own), the Starlark
+#: layout (the tree's and the module's), the stray files (docs/rules/structure/ownership.md: every tracked file belongs to a target or
+#: to an exemption below, each with its reason), `//:results` and the hermetic check over them and the workspace's own targets
+#: (the measurement rules' own targets read whole, the lockfile, the settings and the repository rules, against the default
+#: allowlist; and the hermetic sandbox `.bazelrc` turns on: its flags, its mounts, every opt-out)
+repo_checks(
+    docrefs = {"packages": {"fsla_devtools": "", "tests": ""}},
+    ruff = ["fsla_devtools", "tests"],
+    starlark = {"srcs": [":tree", "//bazel:starlark"]},
     exempt = {
         ".bazeliskrc": "the root's configuration",
         ".bazelrc": "the root's configuration",
@@ -158,29 +67,11 @@ stray_files_test(
         ".githooks/*": "the git hooks the front door wires into each checkout",
         ".github/**": "CI's workflows and actions, read by GitHub",
     },
-)
-
-#: THE HERMETIC CHECK (bazel/private/build/hermetic.bzl, fsla_devtools.hermetic): the gate's checks and the measurement rules' own
-#: targets read whole, the lockfile, the settings and the repository rules, against the default allowlist; and the hermetic sandbox
-#: `.bazelrc` turns on: its flags, its mounts, every opt-out
-hermetic_test(
-    name = "hermetic",
-    size = "small",
-    allowlist = ":hermetic.json",
-    sandbox = True,
+    hermetic = {"allowlist": ":hermetic.json", "sandbox": True},
     targets = [
-        ":bazelversion",
-        ":declarations",
         ":device_tests",
-        ":docrefs",
-        ":ruff",
-        ":rules",
         ":rules_checkout",
-        ":starlark_layout",
-        ":stray_files",
-        ":stub",
         ":tests",
-        ":dev_slice",
         "//tests/rules:memory.program",
         "//tests/rules:pooled.program",
         "//tests/rules:planted_test",
