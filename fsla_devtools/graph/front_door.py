@@ -36,7 +36,9 @@ It holds the machine's disk (`fsla_devtools.disk`): a build, test or run is refu
 filesystem is under the free-space floor (`disk.floor`), and `bazel --worktree ...` is the worktree tool (`disk.worktrees`:
 the cap, the census, a removal that takes the output base with it), which starts no Bazel build; and every Bazel
 command first trims the repository cache's downloads unused for `front_door.downloads_max_age_days`, at most once a day
-(`disk.downloads`); a build first caps the repo contents cache at `front_door.repo_contents_max_gb` (`disk.contents`).
+(`disk.downloads`); a build first caps the repo contents cache at `front_door.repo_contents_max_gb` (`disk.contents`, saying
+what the live servers keep it over by) and removes the output bases whose workspace is gone and the build-cache entries no code
+uses (`disk.stale`).
 
 It runs THE ROUTER (`fsla_devtools.graph.router`), the one build path: before a command that may reach a remote,
 NativeLink on this machine, started from the pinned release and configured from `router.router` where it is not running,
@@ -90,7 +92,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from fsla_devtools import agent, config, pinned
-from fsla_devtools.disk import contents, downloads, floor, worktrees
+from fsla_devtools.disk import contents, downloads, floor, stale, worktrees
 from fsla_devtools.graph import build_limit, bundle, devices, epochs, placement, platforms, router, warmup
 
 #: the commands whose whole run is a build, and those whose build comes before a phase that holds no lock
@@ -343,6 +345,9 @@ class Announcer(threading.Thread):
     def poll(self) -> None:
         try:
             with open(self.log, "rb") as f:
+                #: a journal rotated since (`router.rotate`) is a new, shorter file: read it from its start
+                if os.fstat(f.fileno()).st_size < self.at:
+                    self.at = 0
                 f.seek(self.at)
                 data = f.read()
         except OSError:
@@ -552,6 +557,7 @@ def main(argv: list[str], workspace: Path) -> int:
         worktrees.sweep(workspace)
         floor.hold(command, workspace)
         contents.trim_if_due()
+        stale.trim_if_due()
     dev_config_link(workspace)
     #: THE HOST AGENT before the rc, on every machine: this machine's platforms' lock grants are its offers, every
     #: worker's container mounts its directory, and the connection kept through the command (inherited by the Bazel it

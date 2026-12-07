@@ -43,7 +43,7 @@ under `machine.tools_dir` by
   so no build waits on a start's metadata scan but the first. `bazel --router status|start|stop` reads (the machine
   check's rows), starts or stops it by hand.
 
-`router.router` is `{"cache": [...], "desk": {...}, "executors": [...], "port": 50051, "copy_mb_s": {...}}`
+`router.router` is `{"cache": [...], "desk": {...}, "executors": [...], "port": 50051, "copy_mb_s": {...}, "log_mb": 256}`
 (`router.invalid` refuses any other shape):
 
 | key | what it is |
@@ -53,6 +53,7 @@ under `machine.tools_dir` by
 | `executors` | the upstreams the router routes actions to, each one kind with its settings and the execution platforms it serves (`"host"`, Bazel's own, or a `router.gpu_platforms` name): at most one `{"buildbuddy": {"key_file"}, "platforms": ["host", ...]}`, the default, whose platforms are its pools' alone, and one entry a provider kind, `{"modal": {"key_file", ...its settings}, "platforms": ["h100"]}` or `{"nebius": {...}, "platforms": ["host", "h100", "h100_clock"]}` -- each provider's settings may name its `sandbox` features (`router.PROVIDER_SANDBOX`: Nebius `["filesystem", "network"]`, Modal `[]`) -- which may serve the same need sets as another provider and Bazel's `"host"` platform (CPU work on a box already up, only where `router.remote_exec_properties`' `container-image` is the box image, so a CPU result is one wherever it ran: `router.host_image_refused`) -- the router places each step ([placement](placement.md#placement)). BuildBuddy's entry may name its plan's prices, `price_dph` (a running hour) and `transfer_usd_per_gb` (its cache's transfer: 0 under the plan's monthly cap, the Team plan's price past it), each 0 by default. Each entry declares the tiers it `reads` and `writes` ([the reach table](#the-reach-table)). With no BuildBuddy entry the router refuses an action no route takes, naming its properties. A BuildBuddy executor reads its inputs from BuildBuddy's CAS, so it needs the BuildBuddy tier. Empty: a cache-only router |
 | `port` | the router's port on 127.0.0.1 (default 50051) |
 | `copy_mb_s` | a tier's name to the megabytes a second a copy into or out of it moves, placement's data-movement rate (`cache_reach.copy_rate`; by default a local disk 500, BuildBuddy 10, a placeholder for the home link: set the machine's) |
+| `log_mb` | the megabytes each of the router's logs holds, NativeLink's `nativelink.log` and the placer's `placements.jsonl` (default 256): at the bound the file is renamed `<name>.1`, the one before it dropped, and a new one begun, so each is under twice the bound |
 | (`devtools`) | the router's owner, the fsla-devtools commit whose code runs the router, is no key of this value since T406: it is the `devtools` key of the machine file, [the router's owner](#the-routers-owner) |
 
 **<a id="the-routers-owner"></a>The router's owner** (T52, 2026-11-29: one router config for every repository; T337, Blake,

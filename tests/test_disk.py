@@ -18,7 +18,7 @@ from unittest import mock
 import fake_agent
 
 from fsla_devtools import config
-from fsla_devtools.disk import contents, downloads, floor, worktrees
+from fsla_devtools.disk import contents, downloads, floor, stale, worktrees
 from fsla_devtools.graph import front_door
 
 GIB = 1024**3
@@ -611,7 +611,7 @@ class Contents(unittest.TestCase):
         old, mid, new = self.entry("a", 9), self.entry("b", 5), self.entry("c", 1)
         each = contents.entries(self.contents)[0][2]
         self.assertEqual([e.name for _w, e, _s in contents.entries(self.contents)], ["ua", "ub", "uc"])
-        count, freed, left = contents.trim(self.contents, (each * 1.5) / GIB, [])
+        count, freed, left, *_ = contents.trim(self.contents, (each * 1.5) / GIB, [])
         self.assertEqual((count, freed), (2, 2 * each))
         self.assertFalse(old.exists() or mid.exists() or old.parent.exists())
         self.assertTrue(new.exists())
@@ -623,7 +623,7 @@ class Contents(unittest.TestCase):
         self.base("dead", [mid], 2**22 + 12345)
         live = contents.live_bases([self.outputs])
         self.assertEqual([b.name for b in live], ["live"])
-        count, _freed, _left = contents.trim(self.contents, 0, live)
+        count, *_ = contents.trim(self.contents, 0, live)
         self.assertEqual(count, 2)
         self.assertTrue(old.exists())
         self.assertFalse(mid.exists() or new.exists())
@@ -662,6 +662,110 @@ class Contents(unittest.TestCase):
         later = self.entry("b", 1)
         contents.trim_if_due(self.NOW + 60)
         self.assertTrue(later.exists(), "a cap within the hour is not due")
+
+    def test_a_cache_the_live_servers_hold_over_its_cap_is_said_so_with_what_they_hold(self):
+        held = [self.entry("a", 9), self.entry("b", 5)]
+        self.entry("c", 1)
+        self.base("live", held, os.getpid())
+        self.write_host({"repo_contents_max_gb": 0})
+        err = io.StringIO()
+        with redirect_stderr(err):
+            contents.trim_if_due(self.NOW)
+        said = err.getvalue()
+        self.assertIn("over its cap of 0 GiB and nothing more can be deleted", said)
+        self.assertIn("2 repositories", said)
+        self.assertIn("1 running Bazel servers", said)
+        self.assertTrue(all(h.exists() for h in held))
+
+    def test_a_cache_the_cap_holds_says_nothing_of_it(self):
+        self.entry("a", 9)
+        self.write_host({"repo_contents_max_gb": 1})
+        err = io.StringIO()
+        with redirect_stderr(err):
+            contents.trim_if_due(self.NOW)
+        self.assertEqual(err.getvalue(), "")
+
+
+class Stale(unittest.TestCase):
+    """What nothing uses: the output bases whose workspace is gone and whose server is not running, and the retired
+    build-cache entries."""
+
+    NOW = 1_700_000_000.0
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        self.outputs = self.root / "outputs"
+        self.outputs.mkdir()
+        self.build = self.root / "cache"
+        (self.build / "bazel").mkdir(parents=True)
+        (self.root / "config").mkdir()
+        self._saved = os.environ.get(config.POINTER)
+        os.environ[config.POINTER] = str(self.root / "config")
+        config.write({"build_cache": str(self.build), "bazel_output_roots": [str(self.outputs)]}, self.root / "config")
+        config.reload()
+
+    def tearDown(self):
+        if self._saved is None:
+            os.environ.pop(config.POINTER, None)
+        else:
+            os.environ[config.POINTER] = self._saved
+        config.reload()
+        self._tmp.cleanup()
+
+    def base(self, name: str, workspace: Path | None, pid: int | None = None) -> Path:
+        base = self.outputs / name
+        (base / "external" / "r").mkdir(parents=True)
+        (base / "external" / "r" / "f").write_text("x")
+        os.chmod(base / "external" / "r" / "f", 0o444)
+        os.chmod(base / "external" / "r", 0o555)
+        if workspace is not None:
+            (base / worktrees.MARKER).write_text(str(workspace) + "\n")
+        if pid is not None:
+            (base / "server").mkdir()
+            (base / "server" / "server.pid.txt").write_text(str(pid))
+        return base
+
+    def test_a_base_whose_workspace_is_gone_and_whose_server_is_not_running_is_removed_the_rest_stay(self):
+        here = self.root / "here"
+        here.mkdir()
+        gone = self.root / "gone"
+        orphan = self.base("orphan", gone)
+        dead = self.base("dead", gone, 2**22 + 12345)
+        live = self.base("live", gone, os.getpid())
+        kept = self.base("kept", here)
+        unmarked = self.base("unmarked", None)
+        self.assertEqual(sorted(b.name for b in stale.orphaned_bases([self.outputs])), ["dead", "orphan"])
+        bases, size, retired, _freed = stale.trim([self.outputs], self.build)
+        self.assertEqual((bases, retired), (2, 0))
+        self.assertGreater(size, 0)
+        self.assertFalse(orphan.exists() or dead.exists())
+        self.assertTrue(live.exists() and kept.exists() and unmarked.exists())
+
+    def test_the_retired_keys_go_and_the_bytecode_prefix_stays(self):
+        (self.build / "keys" / "k1" / "files").mkdir(parents=True)
+        (self.build / "keys" / "k1" / "output.json").write_text("{}")
+        (self.build / "pycache" / "home").mkdir(parents=True)
+        (self.build / "bundles").mkdir()
+        _bases, _size, retired, freed = stale.trim([self.outputs], self.build)
+        self.assertEqual(retired, 1)
+        self.assertGreater(freed, 0)
+        self.assertFalse((self.build / "keys").exists())
+        self.assertTrue((self.build / "pycache" / "home").exists() and (self.build / "bundles").exists())
+
+    def test_the_front_door_trims_once_an_hour_and_says_what_it_removed(self):
+        self.base("orphan", self.root / "gone")
+        (self.build / "keys").mkdir()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            stale.trim_if_due(self.NOW)
+        self.assertIn("1 Bazel output bases whose workspace is gone", err.getvalue())
+        self.assertIn("build-cache entries no code uses any more (keys)", err.getvalue())
+        later = self.base("later", self.root / "gone")
+        stale.trim_if_due(self.NOW + 60)
+        self.assertTrue(later.exists(), "within the hour is not due")
+        stale.trim_if_due(self.NOW + 3601)
+        self.assertFalse(later.exists())
 
 
 class PathsKind(unittest.TestCase):

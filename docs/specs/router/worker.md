@@ -61,7 +61,8 @@ per REAPI `Directory` digest under `<state>/directory_cache` (the work directory
 into each action's directory, its CAS files not looked up, fetched and linked one by one each action;
 `experimental_subtree_caching` keys every subdirectory by its own digest, so a changed input leaves the venv's subtrees
 reused. Bounded by size, least recently used evicted first, at most `DIRECTORY_CACHE_ENTRIES` entries: half the worker's
-CAS bound, the desk's `work_gb // 2` (at least 1 GiB) and a box's `BOX_CAS_GB // 2` (20 GiB). A cached file is a hardlink
+CAS bound, the desk's `work_gb // 2` (at least 1 GiB) and a box's `BOX_CAS_GB // 2` (20 GiB), on the disk: NativeLink bounds the
+bytes of the files' sizes, which a venv's small files and directories take 1.6 times over on the disk, 1.7 allowed (`worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE`, measured 7.93 GiB by NativeLink's records, 12.73 GiB by `du`), so the bound handed to NativeLink is the disk bound over that. A cached file is a hardlink
 of the CAS file, so the bound is the most it pins beyond the CAS's own (an entry in use is pinned past it until its action
 ends). The cache is rebuilt at a worker's start (NativeLink sweeps it), so a resumed box's first action does not gain from
 it. Not `experimental_readonly_input_mounts` (it needs NativeLink's own mount namespaces; each action's are linux-sandbox's).

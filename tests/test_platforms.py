@@ -562,6 +562,20 @@ class UnservedHint(_Config):
 
 
 class Announced(unittest.TestCase):
+    def test_a_rotated_journal_is_read_from_its_start(self):
+        import io
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "placements.jsonl"
+            log.write_text(json.dumps({"op": "place", "command": "x", "pad": "p" * 300}) + "\n")
+            out = io.BytesIO()
+            note = front_door.Announcer("mine", out, log)
+            log.write_text(json.dumps({"op": "start", "command": "mine", "provider": "nebius"}) + "\n")
+            note.poll()
+            self.assertEqual(out.getvalue().decode().count("gpu: starting"), 1)
+
     def test_a_box_started_for_the_command_is_printed_on_its_output_and_another_command_s_is_not(self):
         import io
         import json

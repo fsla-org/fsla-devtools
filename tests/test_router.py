@@ -28,7 +28,7 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config, pinned
-from fsla_devtools.graph import cache_reach, front_door, gpu, placement, platforms, router
+from fsla_devtools.graph import cache_reach, front_door, gpu, placement, platforms, router, worker
 
 KEY = "dummy-router-key-0123456789"
 #: a provider's platform (every grant, its pool and a resource) and a BuildBuddy pool's
@@ -189,6 +189,57 @@ class Schema(Machine):
         with self.assertRaises(SystemExit) as refused:
             config.machine("router.remote")
         self.assertIn("undeclared key(s) ['remote_executor']", str(refused.exception))
+
+
+class Disk(Machine):
+    """The router's disk: what it holds on the disk stays within the bounds it is configured with."""
+
+    def test_the_directory_cache_s_bound_is_the_disk_s_not_the_file_bytes(self):
+        """T485: NativeLink counts file sizes only, and a cache at its bound held 1.6 times that on the disk (7.93 GiB by its
+        records, 12.73 GiB by `du`, against a bound of 8): what it is handed, taken at the measured ratio, fits the bound."""
+        gib = 1024**3
+        for bound in (1, 8, 20):
+            handed = worker.directory_cache("/r", bound)["max_size_bytes"]
+            self.assertLessEqual(handed * 12.73 / 7.93, bound * gib)
+        self.assertEqual(worker.directory_cache("/r", 0)["max_size_bytes"], worker.directory_cache("/r", 1)["max_size_bytes"])
+
+    def test_a_tree_of_small_files_takes_more_of_the_disk_than_its_file_sizes_and_the_bound_allows_for_it(self):
+        """The measured fact itself, on a throwaway tree shaped like a venv (many small files in many directories): its disk
+        bytes are at least the file bytes by the ratio the bound allows for, at 4 KiB blocks."""
+        with tempfile.TemporaryDirectory() as tmp:
+            file_bytes = 0
+            for d in range(40):
+                folder = Path(tmp) / f"d{d}"
+                folder.mkdir()
+                for f in range(20):
+                    data = b"x" * (700 + f * 13)
+                    (folder / f"f{f}").write_bytes(data)
+                    file_bytes += len(data)
+            disk = int(__import__("subprocess").run(["du", "-s", "--block-size=1", tmp], capture_output=True, text=True,
+                                                    check=True).stdout.split()[0])
+        self.assertGreaterEqual(disk / file_bytes, worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE)
+
+    def test_the_logs_bound_is_a_setting_with_a_default_and_a_wrong_one_is_refused(self):
+        self.assertEqual(router.settings()["log_mb"], router.LOG_MB)
+        self.assertEqual(router.log_cap({"log_mb": 3}), 3 * 1024**2)
+        for bad in (0, -1, 1.5, True, "9"):
+            self.assertIn("log_mb", router.invalid({**self.routed(), "log_mb": bad}) or "", bad)
+        self.assertIsNone(router.invalid({**self.routed(), "log_mb": 5}))
+        self.assertEqual(router.expanded({**self.routed(), "log_mb": 5})["log_mb"], 5)
+
+    def test_a_log_at_its_bound_is_renamed_for_the_one_before_and_one_under_it_is_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "nativelink.log"
+            log.write_text("a" * 10)
+            self.assertFalse(router.rotate(log, 11))
+            self.assertEqual(log.read_text(), "a" * 10)
+            self.assertTrue(router.rotate(log, 10))
+            self.assertFalse(log.exists())
+            self.assertEqual((Path(tmp) / "nativelink.log.1").read_text(), "a" * 10)
+            log.write_text("b" * 12)
+            self.assertTrue(router.rotate(log, 10))
+            self.assertEqual((Path(tmp) / "nativelink.log.1").read_text(), "b" * 12, "the one before it is dropped")
+            self.assertFalse(router.rotate(Path(tmp) / "absent", 1))
 
 
 class Reach(Machine):
@@ -828,7 +879,8 @@ class Executors(Machine):
         #: T157: the directory cache, subtree-keyed, beside the work directory, bounded at half the store's work_gb
         gib = 1024**3
         self.assertEqual(local["directory_cache"], {
-            "max_entries": 20000, "max_size_bytes": router.settings()["desk"]["work_gb"] // 2 * gib,
+            "max_entries": 20000, "max_size_bytes": int(
+                router.settings()["desk"]["work_gb"] // 2 * gib / worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
             "cache_root": f"{router.WORKER_STATE}/directory_cache", "experimental_subtree_caching": True})
         self.assertEqual(os.path.dirname(local["directory_cache"]["cache_root"]), os.path.dirname(local["work_directory"]))
         #: its server: the worker API, the desk's CAS and the router's AC, which the worker dials through its relay

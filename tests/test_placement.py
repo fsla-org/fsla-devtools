@@ -231,6 +231,19 @@ class Affinity(_Placement):
         return self.place(operation=operation, properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "box_affinity": key},
                           **more)
 
+    def test_the_journal_is_rotated_at_the_logs_bound_and_keeps_each_record_whole(self):
+        """T485: `placements.jsonl` grew to 0.34 GB with no bound: at `router.router.log_mb` it is `placements.jsonl.1`."""
+        folder = self.root / "router"
+        with mock.patch.object(router, "log_cap", return_value=400):
+            for i in range(30):
+                self.placer._log("probe", {"i": i})
+        both = [json.loads(line) for name in ("placements.jsonl.1", "placements.jsonl")
+                for line in (folder / name).read_text().splitlines()]
+        self.assertTrue((folder / "placements.jsonl.1").exists())
+        self.assertLess((folder / "placements.jsonl").stat().st_size, 400 + 100)
+        self.assertLess((folder / "placements.jsonl.1").stat().st_size, 400 + 100)
+        self.assertEqual([r["i"] for r in both if r["op"] == "probe"][-1], 29)
+
     def lost_log(self) -> list[dict]:
         lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
         return [r for r in map(json.loads, lines) if r["op"] == "affinity_lost"]

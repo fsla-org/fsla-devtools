@@ -90,7 +90,15 @@ deleted. An entry is `contents/<hash>/<uuid>` with its `<uuid>.recorded_inputs`,
 it on each use) is its last use. An entry a live server's output base links to is never deleted: the trim reads each
 output base's `external/` symlinks (under `front_door.bazel_output_roots`) for each whose `server/server.pid.txt` names a
 running process. A deleted entry is extracted again when a fetch needs it. Null `front_door.repo_contents_max_gb` trims
-nothing.
+nothing. Where the cache is still over the cap after the trim, because the running servers' bases link the surplus, the
+trim says so (2026-12-08: 38 GB against 20, and not a line said): how far over, the repositories and bytes those servers
+hold, and the servers; it ends when they do.
+
+<a id="the-stale-trim"></a>**What nothing uses** (2026-12-08). At most once an hour, under a lock, the front door also removes
+(`disk.stale`) each Bazel output base under `front_door.bazel_output_roots` whose `DO_NOT_BUILD_HERE` names a workspace
+folder that is gone and whose `server/server.pid.txt` names no running process (a base without the marker is left), and
+each build-cache entry no code of the four repositories reads or writes any more (`stale.RETIRED`: `keys`, the keyed
+engine's results; not `pycache`, which fsla's `tools/dev.py` points `sys.pycache_prefix` at), and prints a line for each.
 
 <a id="the-cache-tiers"></a>**Where the caches live** (Blake, 2026-12-02: "the whole point of our system is NOT to couple our code to the persons
 machine, thats why we work so hard for hermetic bazel, for isolation, containers, one time small setup"; "we make our own

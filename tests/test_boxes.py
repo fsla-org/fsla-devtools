@@ -29,6 +29,7 @@ from fake_reach import declared
 
 from fsla_devtools import config, pinned
 from fsla_devtools.graph import box_nebius, box_sandbox, boxes, boxlog, gpu, platforms, router
+from fsla_devtools.graph import worker as worker_module
 
 IDENT = "NVIDIA H100 80GB HBM3 / 580"
 SHARED = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [],
@@ -404,7 +405,8 @@ class Configs(_Box):
         #: T157: the box's directory cache, beside its work directory on the same disk, half the CAS's bound
         local = out["workers"][0]["local"]
         self.assertEqual(local["directory_cache"], {
-            "max_entries": 20000, "max_size_bytes": gpu.BOX_CAS_GB // 2 * 1024**3,
+            "max_entries": 20000, "max_size_bytes": int(
+                gpu.BOX_CAS_GB // 2 * 1024**3 / worker_module.DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
             "cache_root": f"{gpu.BOX_ROOT}/directory_cache", "experimental_subtree_caching": True})
         port = entry["worker_port"]
         #: the router serves exactly that port: the worker API and its own CAS and AC
@@ -1986,6 +1988,13 @@ class Poll(unittest.TestCase):
                 self.assertEqual([(e["box"], e["by"], e["estimated"]) for e in events], [("lost", "poll", True)])
                 self.assertEqual(boxlog.current(boxlog.read(log), time.time()), [])
                 self.assertEqual(poll.once(), [])
+
+    def test_a_rotated_log_s_box_events_are_read_from_both_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "placements.jsonl"
+            (Path(tmp) / "placements.jsonl.1").write_text(json.dumps({"op": "box", "event": "start", "box": "old"}) + "\n")
+            log.write_text(json.dumps({"op": "box", "event": "start", "box": "new"}) + "\n")
+            self.assertEqual([r["box"] for r in boxlog.read(log)], ["old", "new"])
 
     def test_the_poll_asks_each_provider_to_reconcile_its_own_resources_and_a_failure_fails_nothing(self):
         from fsla_devtools.graph import boxpoll

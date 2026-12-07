@@ -70,16 +70,19 @@ def event(what: str, provider: str, box: str, name: str = "", **record) -> None:
 def read(where: Path | None = None) -> list[dict]:
     """The box events of the log, in order (the placer's own lines are skipped unparsed)."""
     out = []
-    try:
-        with open(where or path(), "rb") as f:
-            for line in f:
-                if b'"op": "box"' in line:
-                    try:
-                        out.append(json.loads(line))
-                    except ValueError:
-                        continue
-    except OSError:
-        pass
+    here = where or path()
+    #: the log is rotated at its size bound (`router.rotate`): the one before it, `<name>.1`, is read first
+    for part in (here.with_name(here.name + ".1"), here):
+        try:
+            with open(part, "rb") as f:
+                for line in f:
+                    if b'"op": "box"' in line:
+                        try:
+                            out.append(json.loads(line))
+                        except ValueError:
+                            continue
+        except OSError:
+            pass
     return out
 
 
@@ -108,6 +111,9 @@ class HoldWatch:
     def poll(self) -> None:
         try:
             with open(self.where or path(), "rb") as f:
+                #: a log rotated since is a new, shorter file: read from its start
+                if os.fstat(f.fileno()).st_size < self.at:
+                    self.at = 0
                 f.seek(self.at)
                 data = f.read()
         except OSError:
