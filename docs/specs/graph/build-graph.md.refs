@@ -2,7 +2,7 @@
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/hermetic.json"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/status.sh"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "7de00f74468f251f", "target": "docs/guides/bootstrap.md#the-bootstrap"}
-{"pinned_at": "d71a558ee498", "reviewed": true, "sha256": "51c5ddaae33943ed", "target": "docs/guides/build-limit.md#the-builds-limit"}
+{"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "737b241116a5", "reviewed": true, "sha256": "631a92a0e874d64e", "target": "docs/specs/docs/doc-references.md#the-doc-references"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "3844803214126919", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}

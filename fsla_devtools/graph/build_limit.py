@@ -105,7 +105,7 @@ MAX_ABOVE_MB = 1024
 #: measured), so the builds never take all of it -- they are throttled at MemoryHigh, and only a build is killed, at
 #: MemoryMax with its swap full
 SWAP = 1 / 3
-#: THE ROUTER'S MemoryLow, measured (fsla_devtools.graph.limit_trial `start`, 2026-11-30): NativeLink on a store
+#: THE ROUTER'S MemoryLow, measured (by a live trial on a spare port, 2026-11-30; the trial is shelved): NativeLink on a store
 #: of 128,000 files (the desk's tiers hold ~132,000) holds 300 MB after its start -- its scan's dentries and inodes
 #: 175 MB, the directories' pages 47 MB, its own 70 MB -- and the live router's NativeLink is 261 MB resident, with the
 #: supervisor, the placer and the relays 110 MB beside it. A GiB covers the tiers' growth to twice their files. What it

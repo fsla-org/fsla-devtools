@@ -47,7 +47,7 @@ MemoryHigh they are throttled, and only a build is killed, past MemoryMax with i
   in a scope of `fsla-router.slice`, which with its scope and `fsla.slice` above holds the router's MemoryLow
   (`ROUTER_LOW_MB`, 1 GiB: NativeLink's resident set and its scan's dentries and inodes, measured), so a reclaim takes
   the builds' memory first and a start (after a moved pin or a crash) reads its files' metadata from memory. Measured on a spare
-  port (`bazel run //fsla_devtools/graph:limit_trial -- start`): under a load that filled a 2.5 GB parent standing for the
+  port by a live trial (the trial tool was shelved; the numbers stay here): under a load that filled a 2.5 GB parent standing for the
   machine, the router's scan metadata (175 MB at 128,000 files) went to 7-43 MB unprotected; with MemoryLow alone it
   stayed while the load could swap and went once the swap was full (the start 17.3 s against 1.6 s warm: the kernel
   breaks a MemoryLow rather than kill); with the builds held below their part it stayed in both (the start 1.65-1.9

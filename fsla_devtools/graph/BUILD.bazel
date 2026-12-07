@@ -20,12 +20,5 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-#: THE BUILD LIMIT'S LIVE TRIAL (limit_trial.py): run by a person on a quiet machine, never a test -- it touches the user's
-#: systemd; its arguments follow `--` (`bazel run //fsla_devtools/graph:limit_trial -- start`)
-tool_run(
-    name = "limit_trial",
-    module = "fsla_devtools.graph.limit_trial",
-)
-
 tree_part()
 
