@@ -206,3 +206,26 @@ def device_lane(name, cmd, needs, tags = [], memory_gb = None, **kwargs):
     """A device lane: a command over the tree on a device, as a device tier runs (routed by its `needs`, the GPU, keyed on
     its platform, its memory need `memory_gb` as a tier's), never part of a suite a commit runs (`manual`)."""
     _device_test(name, needs, tags + ["manual"], memory_gb, cmd = cmd, **kwargs)
+
+def device_sanitize(name, tests, needs, sanitizer, pin, exceptions = {}, tool_names = [], **kwargs):
+    """A kernel's sanitizer lane: compute-sanitizer, the toolkit's own (`sanitizer`, its label), over each of `tests` (pytest
+    node ids, each a test of the kernel) under each tool, by `fsla_devtools.sanitize`, which reads the whole report and holds
+    the binary to the toolkit pin's (`pin`, its label) version text. `exceptions` is the kernel's declared exceptions beside
+    it (`allowed_api`, `asserted`: `fsla_devtools.sanitize.exceptions_of`), `tool_names` narrows the tools (its default
+    memcheck, synccheck and initcheck). Run as a `device_lane` is, by a person when a kernel's stage completes: never part of
+    a suite a commit runs. `kwargs` are `device_lane`'s (`venv`, `data`: the library under test and what the tests read)."""
+    cmd = ["python3", "-m", "fsla_devtools.sanitize", "--sanitizer", "{compute-sanitizer}", "--pin", "{toolkit_pin.json}"]
+    for test in tests:
+        cmd += ["--test", test]
+    for tool in tool_names:
+        cmd += ["--tool", tool]
+    if exceptions:
+        cmd += ["--exceptions", json.encode(exceptions)]
+    device_lane(
+        name = name,
+        cmd = cmd,
+        needs = needs,
+        timeout = "eternal",
+        tools = {sanitizer: "compute-sanitizer", pin: "toolkit_pin.json"},
+        **kwargs
+    )
