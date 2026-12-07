@@ -335,6 +335,81 @@ tree_test(
 )
 
 tree_test(
+    name = "test_committed_file",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_committed_file.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_committed_file.py",
+    ],
+    git = True,
+)
+
+tree_test(
+    name = "test_graph_only",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_graph_only.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//fsla_devtools/hooks:files",
+        "//tests:test_graph_only.py",
+    ],
+    git = True,
+)
+
+tree_test(
+    name = "test_hooks",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_hooks.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//fsla_devtools/hooks:files",
+        "//tests:test_hooks.py",
+    ],
+    git = True,
+)
+
+tree_test(
+    name = "test_host_toolchain_check",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_host_toolchain_check.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//pins:files",
+        "//tests:test_host_toolchain_check.py",
+    ],
+    git = True,
+)
+
+tree_test(
+    name = "test_py_targets",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_py_targets.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_py_targets.py",
+    ],
+    git = True,
+)
+
+tree_test(
+    name = "test_ratchet",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_ratchet.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_ratchet.py",
+    ],
+    git = True,
+)
+
+tree_test(
     name = "test_mirror",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_mirror.py"],
@@ -758,6 +833,7 @@ test_suite(
         ":test_bundle",
         ":test_cells",
         ":test_central_cells",
+        ":test_committed_file",
         ":test_config_split",
         ":test_devices",
         ":test_diff",
@@ -765,8 +841,11 @@ test_suite(
         ":test_docrefs",
         ":test_elf_needs",
         ":test_graph",
+        ":test_graph_only",
         ":test_heavy",
         ":test_hermetic",
+        ":test_hooks",
+        ":test_host_toolchain_check",
         ":test_layout",
         ":test_locks",
         ":test_mirror",
@@ -775,6 +854,8 @@ test_suite(
         ":test_placement",
         ":test_platforms",
         ":test_process",
+        ":test_py_targets",
+        ":test_ratchet",
         ":test_record",
         ":test_repro",
         ":test_results_dashboard",

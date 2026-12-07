@@ -15,6 +15,9 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
   `device_backend`): `private/build/device.bzl`
 - the store step, the one action that writes into the store (`STORE`, `STORE_EXEC_GROUPS`, `STORE_ATTRS`, `RECORDS`,
   `store_action`, `store_routing`, `store_samples`): `private/build/store.bzl`
+- the lints a repository declares (`ratchet_test`, `graph_only_test`, `py_targets_test`): `private/build/lints.bzl`
+- a committed file the graph writes and the lock's update (`committed_file`, `lock_update`): `private/build/committed.bzl`
+- the host toolchain held to its pin (`host_toolchain_test`): `private/build/host.bzl`
 - a workspace's Bazel release (`bazel_version_test`): `private/build/bazel_version.bzl`
 - a workspace's front door stub (`stub_test`): `private/build/stub.bzl`
 - the hermetic check (`hermetic_test`): `private/build/hermetic.bzl`
@@ -35,6 +38,7 @@ load(
     _docrefs_test = "docrefs_test",
     _rules_test = "rules_test",
 )
+load("//bazel/private/build:committed.bzl", _committed_file = "committed_file", _lock_update = "lock_update")
 load("//bazel/private/build:common.bzl", _VENV_ATTR = "VENV_ATTR", _environment = "environment", _venv_line = "venv_line")
 load("//bazel/private/build:diff.bzl", _diff_test = "diff_test", _diff_verdict = "diff_verdict")
 load(
@@ -43,8 +47,15 @@ load(
     _hermetic_actions = "hermetic_actions",
     _hermetic_test = "hermetic_test",
 )
+load("//bazel/private/build:host.bzl", _host_toolchain_test = "host_toolchain_test")
 load("//bazel/private/build:instrument.bzl", _InstrumentInfo = "InstrumentInfo", _instrument = "instrument")
 load("//bazel/private/build:layout.bzl", _starlark_layout_test = "starlark_layout_test")
+load(
+    "//bazel/private/build:lints.bzl",
+    _graph_only_test = "graph_only_test",
+    _py_targets_test = "py_targets_test",
+    _ratchet_test = "ratchet_test",
+)
 load(
     "//bazel/private/build:results.bzl",
     _results_index = "results_index",
@@ -116,6 +127,12 @@ environment = _environment
 venv_line = _venv_line
 
 stray_files_test = _stray_files_test
+ratchet_test = _ratchet_test
+graph_only_test = _graph_only_test
+py_targets_test = _py_targets_test
+committed_file = _committed_file
+lock_update = _lock_update
+host_toolchain_test = _host_toolchain_test
 tree_test = _tree_test
 tree_part = _tree_part
 checkout_test = _checkout_test

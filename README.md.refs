@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": ".claude/action-hooks.json"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": ".github/declarations.json"}
 {"pinned_at": "2aecf0db7f63", "reviewed": true, "sha256": "", "target": ".github/workflows/gate.yml"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "bazel"}
@@ -18,6 +19,7 @@
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "92dd52e75d33bcaf", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "7c72ab658f9e", "reviewed": true, "sha256": "", "target": "fsla_devtools/agent/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/__init__.py"}
+{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/committed_file.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/config.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/diff/__init__.py"}
 {"pinned_at": "6bc741919b34", "reviewed": true, "sha256": "", "target": "fsla_devtools/disk/__init__.py"}
@@ -25,12 +27,17 @@
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/__init__.py"}
 {"pinned_at": "03b0f5536c41", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/container.py"}
 {"pinned_at": "03b0f5536c41", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/worker.py"}
+{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph_only.py"}
+{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph_policy.py"}
 {"pinned_at": "eb83074961e5", "reviewed": true, "sha256": "", "target": "fsla_devtools/hermetic.py"}
+{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/hooks/__init__.py"}
 {"pinned_at": "b25ada8eec4e", "reviewed": true, "sha256": "", "target": "fsla_devtools/instrument.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/locks/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/mirror.py"}
 {"pinned_at": "130cb197f0f7", "reviewed": true, "sha256": "", "target": "fsla_devtools/pinned.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/process.py"}
+{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/py_targets.py"}
+{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/ratchet.py"}
 {"pinned_at": "b25ada8eec4e", "reviewed": true, "sha256": "", "target": "fsla_devtools/record.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/results/__init__.py"}
 {"pinned_at": "32326dcfdf59", "reviewed": true, "sha256": "", "target": "fsla_devtools/rules/__init__.py"}

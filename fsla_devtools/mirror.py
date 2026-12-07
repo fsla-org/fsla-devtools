@@ -2,7 +2,8 @@
 private-shaped content its files may carry) and the shapes the tripwire (`fsla_devtools.tripwire`) refuses in a public
 repository.
 
-    python -m fsla_devtools.mirror --check      every tracked path is declared; exit 1 naming the ones that are not
+    python -m fsla_devtools.mirror --check      every tracked path is declared and no agent file names a machine's path;
+                                                exit 1 naming the ones that are not
 
 Run from inside the repository; see this package's README.
 """
@@ -21,6 +22,11 @@ DECLARATIONS = Path(".github") / "declarations.json"
 #: declarations keep them private (`agent_files`, on by default: the paper keeps it on); `SCRATCHPAD.md` is always refused
 AGENT_FILES = re.compile(r"(^|/)(\.claude/|CLAUDE\.md$)")
 SCRATCH_FILES = re.compile(r"(^|/)SCRATCHPAD\.md$")
+#: a machine's own location: a home directory, a WSL or macOS mount, a root-owned path, a Windows drive. A repository that
+#: ships its agent files keeps them portable: a hook resolves through `$CLAUDE_PROJECT_DIR`, a guide cites repo-relative
+#: paths, a site's own locations come from the dev config or the environment, so a clone or a worktree anywhere runs the same
+#: agent setup. Spelled so that this file's own text does not match it
+MACHINE_PATH = re.compile(r"(?<![\w$])(/[h]ome/[^/\s]+|/[U]sers/[^/\s]+|/[m]nt/[a-z]/|/[r]oot/|[A-Za-z]:[\\])")
 #: private-shaped strings. Each is spelled so that this file's own text does not match it: the tool is scanned with
 #: everything else.
 _OCTET = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
@@ -88,7 +94,7 @@ def scan(name: str, lines: list[tuple[int, str]], decl: dict) -> list[str]:
     allow, at its first line."""
     if SCRATCH_FILES.search(name) or (decl["agent_files"] and AGENT_FILES.search(name)):
         return [f"{name}: an agent file"]
-    findings = []
+    findings = machine_paths(name, lines)
     for shape, pattern in PRIVATE_SHAPES.items():
         if shape in decl["allow"]:
             continue
@@ -97,6 +103,14 @@ def scan(name: str, lines: list[tuple[int, str]], decl: dict) -> list[str]:
                 findings.append(f"{name}:{number}: {shape}")
                 break
     return findings
+
+
+def machine_paths(name: str, lines: list[tuple[int, str]]) -> list[str]:
+    """The agent file `name`'s lines that name a machine's own path, each a finding; none for any other file."""
+    if not AGENT_FILES.search(name):
+        return []
+    return [f"{name}:{number}: `{m.group(1)}` is a machine's path in an agent file" for number, line in lines
+            if (m := MACHINE_PATH.search(line))]
 
 
 def _allowed(shape: str, found: str, decl: dict) -> bool:
@@ -151,8 +165,13 @@ def range_diff(revisions: list[str]) -> str:
 def main(argv: list[str]) -> int:
     decl = declarations()
     if argv == ["--check"]:
-        refusals = [f"{p}: tracked but under no `ships` entry"
-                    for p in undeclared([p for p in _git("ls-files", "-z").decode().split("\0") if p], decl)]
+        tracked = [p for p in _git("ls-files", "-z").decode().split("\0") if p]
+        refusals = [f"{p}: tracked but under no `ships` entry" for p in undeclared(tracked, decl)]
+        for p in tracked if not decl["agent_files"] else []:
+            try:
+                refusals += machine_paths(p, whole((root() / p).read_text()))
+            except (UnicodeDecodeError, OSError):
+                continue
     else:
         raise SystemExit(__doc__)
     for refusal in refusals:

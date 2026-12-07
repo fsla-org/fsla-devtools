@@ -28,6 +28,10 @@ include = ["fsla_devtools*"]
 [tool.ruff]
 line-length = 127
 target-version = "py310"
+#: preview only for the blank-line family below: `explicit-preview-rules` leaves every other preview rule off
+preview = true
 
 [tool.ruff.lint]
-select = ["E", "F", "UP", "B", "SIM", "I", "C4"]
+explicit-preview-rules = true
+#: E501 (the 127-column limit above) and, by exact code, pycodestyle's blank-line family (E301-E306, preview-gated in ruff)
+select = ["E", "F", "UP", "B", "SIM", "I", "C4", "E301", "E302", "E303", "E304", "E305", "E306"]
