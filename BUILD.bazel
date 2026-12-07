@@ -37,6 +37,7 @@ filegroup(
         "//fsla_devtools:tracked",
         "//fsla_devtools/agent:tracked",
         "//fsla_devtools/cells:tracked",
+        "//fsla_devtools/checks:tracked",
         "//fsla_devtools/diff:tracked",
         "//fsla_devtools/disk:tracked",
         "//fsla_devtools/graph:tracked",

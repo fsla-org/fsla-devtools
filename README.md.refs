@@ -19,7 +19,7 @@
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "92dd52e75d33bcaf", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "7c72ab658f9e", "reviewed": true, "sha256": "", "target": "fsla_devtools/agent/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/__init__.py"}
-{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/committed_file.py"}
+{"pinned_at": "247bad65e5e6", "reviewed": true, "sha256": "", "target": "fsla_devtools/checks/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/config.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/diff/__init__.py"}
 {"pinned_at": "6bc741919b34", "reviewed": true, "sha256": "", "target": "fsla_devtools/disk/__init__.py"}

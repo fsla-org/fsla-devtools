@@ -1,4 +1,4 @@
-// THE HOST TOOLCHAIN'S PROBE (`host_toolchain_test`, fsla_devtools/graph/host_toolchain_check.py): the compiler, the C library and the C++ library the
+// THE HOST TOOLCHAIN'S PROBE (`host_toolchain_test`, fsla_devtools/checks/host_toolchain_check.py): the compiler, the C library and the C++ library the
 // graph's one C++ toolchain compiled this with, as the macros its own headers define, one `name value` a line.
 #include <cstdio>
 #include <string>

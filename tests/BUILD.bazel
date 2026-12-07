@@ -340,6 +340,7 @@ tree_test(
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_committed_file.py"],
     data = [
         "//fsla_devtools:files",
+        "//fsla_devtools/checks:files",
         "//fsla_devtools/graph:files",
         "//tests:test_committed_file.py",
     ],
@@ -378,6 +379,7 @@ tree_test(
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_host_toolchain_check.py"],
     data = [
         "//fsla_devtools:files",
+        "//fsla_devtools/checks:files",
         "//fsla_devtools/graph:files",
         "//pins:files",
         "//tests:test_host_toolchain_check.py",

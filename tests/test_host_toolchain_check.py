@@ -1,4 +1,4 @@
-"""THE HOST TOOLCHAIN HELD TO ITS PIN (fsla_devtools.graph.host_toolchain_check): the probe's compiler, C library and string
+"""THE HOST TOOLCHAIN HELD TO ITS PIN (fsla_devtools.checks.host_toolchain_check): the probe's compiler, C library and string
 ABI against the pin's `gcc_version` and `glibc`; and the pin the check reads holds both."""
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import json
 import unittest
 from pathlib import Path
 
-from fsla_devtools.graph import host_toolchain_check
+from fsla_devtools.checks import host_toolchain_check
 
 PIN = json.loads((Path(__file__).resolve().parents[1] / "pins" / "host_toolchain_pin.json").read_text())
 FACTS = {"compiler": f"{PIN['gcc_version']} 20240101 (Red Hat)", "glibc": PIN["glibc"], "libstdc++": "13", "cxx11_abi": "1"}

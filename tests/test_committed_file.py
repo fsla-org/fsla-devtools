@@ -1,12 +1,12 @@
-"""A COMMITTED FILE THE GRAPH WRITES (fsla_devtools.committed_file): the check fails when the committed file differs from what
-the graph's action writes, and names the run target that writes it."""
+"""A COMMITTED FILE THE GRAPH WRITES (fsla_devtools.checks.committed_file): the check fails when the committed file differs
+from what the graph's action writes, and names the run target that writes it."""
 from __future__ import annotations
 
 import tempfile
 import unittest
 from pathlib import Path
 
-from fsla_devtools import committed_file
+from fsla_devtools.checks import committed_file
 
 
 class Verdict(unittest.TestCase):
