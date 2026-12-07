@@ -75,6 +75,31 @@ class Declarations(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "no allowable shape"):
             mirror.declarations(bad)
 
+    def test_an_agent_file_a_repository_ships_names_no_machine_path(self):
+        decl = {**DECLARED, "agent_files": False, "emails": []}
+        shapes = {"home": SOMEONES_HOME + "/x", "users": "/".join(("", "Users", "someone", "x")),
+                  "mount": "/".join(("", "mnt", "c", "x")),
+                  "root": "/".join(("", "root", "x")), "drive": "C" + ":" + chr(92) + "x"}
+        for shape, path in shapes.items():
+            found = mirror.scan_files({".claude/hooks/a.py": mirror.whole(f"open('{path}')")}, decl)
+            self.assertTrue(any("machine's path in an agent file" in f for f in found), (shape, found))
+        for name in ("CLAUDE.md", "docs/CLAUDE.md"):
+            self.assertTrue(mirror.scan_files({name: mirror.whole(shapes["mount"])}, decl), name)
+        clean = "see $CLAUDE_PROJECT_DIR/tools and docs/a.md, ${HOME}/x, a/home/ is no path"
+        self.assertEqual(mirror.scan_files({".claude/hooks/a.py": mirror.whole(clean)}, decl), [])
+        self.assertEqual(mirror.scan_files({"docs/a.md": mirror.whole(shapes["mount"])}, decl), [])
+
+    def test_the_check_reads_the_tracked_agent_files_whole(self):
+        decl = {**DECLARED, "ships": [*DECLARED["ships"], ".claude"], "agent_files": False}
+        (self.repo / ".github" / "declarations.json").write_text(json.dumps(decl))
+        (self.repo / ".claude").mkdir()
+        (self.repo / ".claude" / "a.md").write_text("fine\n")
+        self.git("add", "-A")
+        self.assertEqual(mirror.main(["--check"]), 0)
+        (self.repo / ".claude" / "a.md").write_text("fine\nat " + "/".join(("", "mnt", "c", "x")) + "\n")
+        self.git("add", "-A")
+        self.assertEqual(mirror.main(["--check"]), 1)
+
     def test_the_retired_fields_are_no_declarations(self):
         for retired in ({"public": "owner/repo"}, {"private": []}):
             (self.repo / ".github" / "declarations.json").write_text(json.dumps({**DECLARED, **retired}))
