@@ -1,6 +1,6 @@
 """AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools.timing.reps`): warmed outside the profiler's region, each rep its reset
-(after the first call), its prepare and, where asked, an L2 flush before its launch, the reps inside the region, then the
-entry's collect; an entry without a launch is refused. `torch` is a stand-in that logs, so no test needs a GPU."""
+(after the first call), its prepare and, where asked, an L2 flush before its launch, each call alone inside the region, then
+the entry's collect; an entry without a launch is refused. `torch` is a stand-in that logs, so no test needs a GPU."""
 import sys
 import types
 import unittest
@@ -38,7 +38,7 @@ class Reps(unittest.TestCase):
         return Timed(call=lambda: (0.0, 0.0, [], []), built={}, instrument="x", launch=lambda: log.append("launch"),
                      reset=lambda: log.append("reset"), **hooks)
 
-    def test_the_reps_are_warmed_prepared_flushed_and_collected_inside_the_region(self):
+    def test_a_rep_is_reset_prepared_and_flushed_outside_the_region_and_its_call_alone_is_inside(self):
         from fsla_devtools.timing.reps import run_reps
 
         got = run_reps(self.timed(ready=lambda n: self.log.append(f"ready {n}"),
@@ -46,8 +46,8 @@ class Reps(unittest.TestCase):
                                   collect=lambda out: self.log.append(f"collect {out}")),
                        reps=2, warmup=1, flush=True, out="dir")
         self.assertEqual(got, {"reps": 2, "warmup": 1, "flush": "l2"})
-        self.assertEqual(self.log, ["launch", "ready 2", "region", "reset", "prepare 0", "flush", "launch",
-                                    "reset", "prepare 1", "flush", "launch", "end", "collect dir"])
+        self.assertEqual(self.log, ["launch", "ready 2", "reset", "prepare 0", "flush", "region", "launch", "end",
+                                    "reset", "prepare 1", "flush", "region", "launch", "end", "collect dir"])
 
     def test_a_profiled_run_is_asked_for_no_flush_and_an_entry_without_a_launch_is_refused(self):
         from fsla_devtools.timing.reps import run_reps
