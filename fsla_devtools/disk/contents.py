@@ -44,22 +44,22 @@ def _running(pid: int) -> bool:
     return True
 
 
+def server_running(base: Path) -> bool:
+    """Whether the output base `base` has a server running: its `server/server.pid.txt` names a running process; a pid file
+    that cannot be read counts as running, one that is not there as not."""
+    pid_file = base / "server" / "server.pid.txt"
+    if not pid_file.exists():
+        return False
+    try:
+        pid = int(pid_file.read_text().strip())
+    except (OSError, ValueError):
+        return True
+    return _running(pid)
+
+
 def live_bases(roots: list[Path]) -> list[Path]:
-    """The output bases under `roots` whose server runs; a pid file that cannot be read counts as running."""
-    found = []
-    for root in roots:
-        for base in sorted(root.iterdir()) if root.is_dir() else []:
-            pid_file = base / "server" / "server.pid.txt"
-            if not pid_file.exists():
-                continue
-            try:
-                pid = int(pid_file.read_text().strip())
-            except (OSError, ValueError):
-                found.append(base)
-                continue
-            if _running(pid):
-                found.append(base)
-    return found
+    """The output bases under `roots` whose server runs (`server_running`)."""
+    return [base for root in roots for base in (sorted(root.iterdir()) if root.is_dir() else []) if server_running(base)]
 
 
 def in_use(contents: Path, bases: list[Path]) -> set[Path]:
@@ -147,26 +147,29 @@ def _remove(entry: Path) -> None:
         entry.parent.rmdir()
 
 
-def trim(contents: Path, max_gb: float, bases: list[Path]) -> tuple[int, int, int]:
+def trim(contents: Path, max_gb: float, bases: list[Path]) -> tuple[int, int, int, int, int]:
     """Delete the least recently used entries no live output base links to until the cache is under `max_gb`; returns
-    (how many went, their bytes, the bytes left)."""
+    (how many went, their bytes, the bytes left, how many entries the live bases hold it over the cap by, their bytes):
+    the last two are the entries it was over the cap with and could not delete, 0 and 0 where the cap holds."""
     listed, rest = measure(contents)
     total = rest + sum(size for _used, _entry, size in listed)
     cap = max_gb * GIB
     if total <= cap:
-        return 0, 0, total
+        return 0, 0, total, 0, 0
     used = in_use(contents, bases)
-    count = freed = 0
+    count = freed = held = held_bytes = 0
     for _when, entry, size in listed:
         if total <= cap:
             break
         if Path(os.path.realpath(entry)) in used:
+            held += 1
+            held_bytes += size
             continue
         _remove(entry)
         total -= size
         freed += size
         count += 1
-    return count, freed, total
+    return count, freed, total, held, held_bytes
 
 
 def trim_if_due(now: float | None = None) -> None:
@@ -187,10 +190,18 @@ def trim_if_due(now: float | None = None) -> None:
             return
         if stamp.is_file() and stamp.stat().st_mtime > now - EVERY:
             return
-        count, freed, left = trim(contents, cap, live_bases(worktrees.output_roots()))
+        live = live_bases(worktrees.output_roots())
+        count, freed, left, held, held_bytes = trim(contents, cap, live)
         stamp.touch()
         os.utime(stamp, (now, now))
     if count:
         print(f"contents cap: {count} least recently used repositories deleted from {contents} ({freed / GIB:.2f} GiB, "
               f"{left / GIB:.2f} GiB left, cap {cap} GiB; each is extracted again when a fetch needs it)",
+              file=sys.stderr)
+    if left > cap * GIB:
+        #: NEVER SILENT (2026-12-08: 38 GB against 20, the hourly trim run and not a line said): what the cap could not hold
+        print(f"contents cap: {contents} is {(left - cap * GIB) / GIB:.2f} GiB over its cap of {cap} GiB and nothing more "
+              f"can be deleted: {held} repositories ({held_bytes / GIB:.2f} GiB) are linked by the output bases of the "
+              f"{len(live)} running Bazel servers ({', '.join(b.name[:8] for b in live) or 'none'}), "
+              f"{(left - held_bytes) / GIB:.2f} GiB is no repository's; it goes under the cap when those servers end",
               file=sys.stderr)

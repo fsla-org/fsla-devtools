@@ -174,7 +174,8 @@ _HOST: dict[str, Key] = {
                   "platforms it serves (\"host\", Bazel's own, or a `gpu_platforms` name), routed to by platform and "
                   "placed among the executors serving it (the desk's worker where it names \"platforms\": "
                   "[\"host\"], BuildBuddy, the providers; fsla_devtools.graph.placement); \"copy_mb_s\": a tier's "
-                  "name to its copy rate; \"devtools\": the fsla-devtools commit whose code runs the router, "
+                  "name to its copy rate; \"log_mb\": the megabytes each of the router's logs holds before it is "
+                  "rotated; \"devtools\": the fsla-devtools commit whose code runs the router, "
                   "whatever commit a workspace pins (fsla_devtools.graph.router.REMOTE). Its default is local-only: "
                   "one tier under the build cache's folder and the desk's worker"),
     #: THE CONTAINER RUNTIME (Blake, 2026-11-29: a container-runtime interface with Docker first): what starts every

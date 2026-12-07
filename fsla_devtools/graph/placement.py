@@ -1795,8 +1795,17 @@ class Placer:
             print("placer: a client left before its answer (counted; not said again)", file=sys.stderr, flush=True)
 
     def _log(self, what: str, record: dict) -> None:
+        from fsla_devtools.graph import router
+
+        path = self.folder / "placements.jsonl"
+        cap = router.log_cap(self.routing)
+        if self.log_file is not None and self.log_file.tell() >= cap:
+            #: THE JOURNAL'S BOUND (`router.router.log_mb`): at the cap it is `placements.jsonl.1` and a new one begins
+            self.log_file.close()
+            self.log_file = None
+            router.rotate(path, cap)
         if self.log_file is None:
-            self.log_file = open(self.folder / "placements.jsonl", "a", buffering=1)  # noqa: SIM115 -- the placer's life
+            self.log_file = open(path, "a", buffering=1)  # noqa: SIM115 -- the placer's life, reopened after a rotation
         self.log_file.write(json.dumps({"t": round(self.now(), 1), "op": what, **record}, default=str) + "\n")
 
 

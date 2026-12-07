@@ -359,10 +359,10 @@ def invalid(value: Any) -> str | None:
     the BuildBuddy tier."""
     if not isinstance(value, dict):
         return "the router is an object {\"cache\", \"executors\", \"port\"}"
-    unknown = sorted(set(value) - {"cache", "desk", "executors", "port", "copy_mb_s", "devtools"})
+    unknown = sorted(set(value) - {"cache", "desk", "executors", "port", "copy_mb_s", "log_mb", "devtools"})
     if unknown or "cache" not in value or "desk" not in value:
         return f"the router takes \"cache\" and \"desk\" (and \"executors\", \"port\", \"copy_mb_s\", " \
-               f"\"devtools\"): unknown " \
+               f"\"log_mb\", \"devtools\"): unknown " \
                f"{unknown}" + (
             "" if "desk" in value else ", and no \"desk\": what Bazel here reads and writes, {\"reads\": [...], "
             "\"writes\": [...]} (docs/specs/router/router.md#the-reach-table)")
@@ -372,6 +372,10 @@ def invalid(value: Any) -> str | None:
     port = value.get("port", DEFAULT_PORT)
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
         return f"port is a TCP port, got {port!r}"
+    log_mb = value.get("log_mb", LOG_MB)
+    if not isinstance(log_mb, int) or isinstance(log_mb, bool) or log_mb < 1:
+        return f"log_mb is the megabytes each of the router's logs holds before it is rotated, a whole number of 1 or more, " \
+               f"got {log_mb!r}"
     cache = value["cache"]
     if not isinstance(cache, list) or not cache:
         return "cache is a list of tiers, fastest first"
@@ -458,6 +462,28 @@ DESK_KEYS = ("reads", "writes", "platforms", "slots", "work_gb", "sandbox", "cpu
 DESK_PLATFORMS = (HOST_PLATFORM,)
 DESK_SLOTS = max(1, (os.cpu_count() or 2) // 2)
 DESK_WORK_GB = 6
+
+#: THE ROUTER'S LOGS' SIZE (`router.router.log_mb`): NativeLink's log (`nativelink.log`, the supervisor's pump) and the
+#: placer's journal (`placements.jsonl`) each hold at most this many megabytes, then the file is renamed `<name>.1` (the
+#: one before it dropped) and a new one begun, so a log and its predecessor are together under twice the bound
+LOG_MB = 256
+
+
+def log_cap(router: dict | None) -> int:
+    """The bytes one of the router's logs holds before `rotate` (`router.router.log_mb`, `LOG_MB` where unset)."""
+    return int((router or {}).get("log_mb", LOG_MB)) * 1024**2
+
+
+def rotate(path: Path, cap: int) -> bool:
+    """Where the file `path` is at least `cap` bytes, rename it `<path>.1` (replacing the one before): True, and the
+    caller opens `path` again. A file that is not there, is smaller or cannot be renamed is left, and says False."""
+    try:
+        if path.stat().st_size < cap:
+            return False
+        os.replace(path, path.with_name(path.name + ".1"))
+    except OSError:
+        return False
+    return True
 
 
 def _desk_invalid(desk: Any) -> str | None:
@@ -627,7 +653,8 @@ def expanded(value: dict) -> dict:
                 **{k: given[k] for k in ("cpus", "memory_gb") if k in given}}
                if given.get("platforms") else {})}
     return {"cache": cache, "desk": desk, "executors": executors, "port": value.get("port", DEFAULT_PORT),
-            "copy_mb_s": dict(value.get("copy_mb_s", {})), **({"devtools": value["devtools"]}
+            "copy_mb_s": dict(value.get("copy_mb_s", {})), "log_mb": value.get("log_mb", LOG_MB),
+            **({"devtools": value["devtools"]}
                                                                if value.get("devtools") else {})}
 
 
@@ -1871,11 +1898,18 @@ def serve(unfilled: Path, digest: str, port: int, image: str = "") -> int:
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_environment(), cwd=folder)
     os.close(read)
 
+    cap = log_cap(routing)
+
     def pump() -> None:
-        with open(folder / "nativelink.log", "a") as log:
-            for raw in proc.stdout:
-                log.write(scrub(raw.decode(errors="replace"), keys))
-                log.flush()
+        path = folder / "nativelink.log"
+        log = open(path, "a")  # noqa: SIM115 -- the supervisor's life, reopened after a rotation
+        for raw in proc.stdout:
+            log.write(scrub(raw.decode(errors="replace"), keys))
+            log.flush()
+            if log.tell() >= cap:
+                log.close()
+                rotate(path, cap)
+                log = open(path, "a")  # noqa: SIM115
 
     threading.Thread(target=pump, daemon=True).start()
 
