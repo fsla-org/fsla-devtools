@@ -41,10 +41,10 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/fsla-org/fsla.git "$RUNNER_TEMP/candidate"
           echo "CANDIDATE=--repo_env=FSLA_CANDIDATE=$RUNNER_TEMP/candidate" >> "$GITHUB_ENV"
-      - uses: fsla-org/fsla-devtools/.github/actions/graph@87403f8b07289ba5ca82ed60064b7f66c0129bfd # by its commit
+      - uses: fsla-org/fsla-devtools/.github/actions/graph@164f5db4069732ef5235072747af7c05b7c9d03d # by its commit
         with:
           remote_executor: ${{ secrets.REMOTE_EXECUTOR }}
           remote_key: ${{ secrets.REMOTE_KEY }}
       - run: bazel test --config=gate ${CANDIDATE:-} //...
-      - uses: fsla-org/fsla-devtools/.github/actions/transfer@87403f8b07289ba5ca82ed60064b7f66c0129bfd # by its commit
+      - uses: fsla-org/fsla-devtools/.github/actions/transfer@164f5db4069732ef5235072747af7c05b7c9d03d # by its commit
         if: always()
