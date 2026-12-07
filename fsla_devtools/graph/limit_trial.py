@@ -1,9 +1,9 @@
 """THE BUILD LIMIT'S TRIAL ON A LIVE MACHINE (`fsla_devtools.graph.build_limit` under "machine"), what its unit tests
 cannot hold without systemd; run by hand on a quiet machine, after the slice is set up (`bazel run //:dev_slice`):
 
-    python3 -m fsla_devtools.graph.limit_trial place --config DIR W1 W2 [-- BUILD ARGS]
-    python3 -m fsla_devtools.graph.limit_trial overload [--high-mb 3072 --max-mb 4096]
-    python3 -m fsla_devtools.graph.limit_trial compare --before-config DIR --before W1 W2 --after-config DIR \\
+    bazel run //fsla_devtools/graph:limit_trial -- place --config DIR W1 W2 [-- BUILD ARGS]
+    bazel run //fsla_devtools/graph:limit_trial -- overload [--high-mb 3072 --max-mb 4096]
+    bazel run //fsla_devtools/graph:limit_trial -- compare --before-config DIR --before W1 W2 --after-config DIR \\
         --after W3 W4 [--target //:library] [-- BUILD ARGS]
 
 `place`: the checkouts build at once, through their front doors under the config `DIR`, and every second each one's

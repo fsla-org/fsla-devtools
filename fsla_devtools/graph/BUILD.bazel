@@ -2,7 +2,7 @@
 read of another workspace's entries from the bundle cache (bundle.py), and the host C++ toolchain's root, unpacked from its
 RPMs (rpm_root.py, the `host_toolchain` tag) and the libraries its programs load, linked from that root (elf_needs.py)."""
 
-load("//bazel:workspace.bzl", "tree_part")
+load("//bazel:workspace.bzl", "tool_run", "tree_part")
 
 exports_files([
     "bundle.py",
@@ -18,6 +18,14 @@ filegroup(
         exclude = ["BUILD.bazel"],
     ),
     visibility = ["//visibility:public"],
+)
+
+#: THE BUILD LIMIT'S LIVE TRIAL (limit_trial.py): run by a person on a quiet machine, never a test -- it touches the user's
+#: systemd; its arguments follow `--` (`bazel run //fsla_devtools/graph:limit_trial -- start`)
+tool_run(
+    name = "limit_trial",
+    environment = True,
+    module = "fsla_devtools.graph.limit_trial",
 )
 
 tree_part()

@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "7e519479347eb9e3", "target": "docs/guides/build-limit.md#the-builds-limit"}
+{"pinned_at": "d71a558ee498", "reviewed": true, "sha256": "51c5ddaae33943ed", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "9cc8d8cc536054fe", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "04ff93e812199ec5", "target": "docs/specs/machine/disk.md#the-cache-tiers"}
 {"pinned_at": "9626b1e621c6", "reviewed": true, "sha256": "1828ec75f2321e4f", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
