@@ -155,9 +155,9 @@ Each workspace keeps its own `.bazelversion`; `bazel_version_test(name, version 
 a workspace whose file differs from `pins/bazel_version`, the Bazel release the pins are tested with (this repository's own `.bazelversion` is held to it by the same test). A workspace puts it
 in its gate. A `pinned` tag fetches a `.tar.gz`, a `.tar.xz`, a wheel or a bare binary by its pin.
 
-**The generic rules** (`bazel/defs.bzl`): a check over the tracked tree (`tree_test`), a check of the commit
+**The generic rules** (`bazel/defs.bzl`): a check over the tracked tree (`tree_test`), the stray-file check (`stray_files_test`: every tracked file belongs to a target or to an exemption the workspace declares with its reason, [the ownership rule](../../rules/structure/ownership.md)), a check of the commit
 (`checkout_test`), the doc references ([`docrefs_test`](../docs/doc-references.md#the-doc-references)), a tree tool as a test (`tool_test`) or a
-run target (`tool_run`), a package's part of the tree (`tree_part`), the pytest tiers (`pytest_tier`, `device_lane`),
+run target (`tool_run`, on the graph's environment), a package's part of the tree (`tree_part`), the pytest tiers (`pytest_tier`, `device_lane`),
 the Bazel release check (`bazel_version_test`) and the front door stub check (`stub_test`). Each takes the workspace's environment as an
 argument; a workspace wraps them once with its own. A check over the tree or a tier that reads another repository's
 files names it in `repos` (a label of it -> a variable): its files join the runfiles and its root is exported as that

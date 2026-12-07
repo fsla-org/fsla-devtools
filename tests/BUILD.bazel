@@ -73,6 +73,7 @@ tree_test(
         "//fsla_devtools/disk:files",
         "//fsla_devtools/graph:files",
         "//fsla_devtools/locks:files",
+        "//samples:dev_config",
         "//tests:test_box_modal.py",
         "//tests:fake_agent.py",
         "//tests:fake_reach.py",
@@ -619,6 +620,18 @@ tree_test(
 )
 
 tree_test(
+    name = "test_stray_files",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_stray_files.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_stray_files.py",
+    ],
+    git = True,
+)
+
+tree_test(
     name = "test_stub",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_stub.py"],
@@ -761,6 +774,7 @@ test_suite(
         ":test_session",
         ":test_siblings",
         ":test_starlark_layout",
+        ":test_stray_files",
         ":test_stub",
         ":test_suite",
         ":test_tripwire",

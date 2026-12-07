@@ -3,6 +3,7 @@
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/guides/bootstrap.md"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/guides/build-limit.md"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/guides/gate.md"}
+{"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/specs"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/specs/cells"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/specs/docs"}
