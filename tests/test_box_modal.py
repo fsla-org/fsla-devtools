@@ -32,7 +32,7 @@ IDENT = "NVIDIA H100 80GB HBM3 / 620"
 SHARED = {"name": "modal_h100", "arch": "sm_90a", "backend": "executor", "grants": [],
           "exec_properties": {"gpu-identity": IDENT, "gpu_slots": "1"}}
 EXCLUSIVE = {"name": "modal_h100_exclusive", "arch": "sm_90a", "backend": "executor",
-             "grants": ["gpu_counters", "gpu_exclusive"],
+             "grants": ["gpu_exclusive"],
              "exec_properties": {"gpu-identity": IDENT, "gpu_slots": "4"}}
 BOX = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": ["gpu_counters", "gpu_clock_lock",
                                                                           "gpu_exclusive"],
@@ -599,17 +599,24 @@ class Sample(unittest.TestCase):
             finally:
                 config.reload()
         routes = cfg["schedulers"][0]["platform_router"]["routes"]
-        #: the need sets, most specific first: the clock lock the box's alone (Modal withholds it), the others placed
-        #: between Modal and the box in the config's order
-        self.assertEqual([r["place"] for r in routes], [["NEBIUS_1"], ["MODAL_0", "NEBIUS_1"], ["MODAL_0", "NEBIUS_1"]])
+        #: the need sets, most specific first: the clock lock and the counters the box's alone (Modal withholds both), the
+        #: others placed between Modal and the box in the config's order
+        self.assertEqual([r["place"] for r in routes], [["NEBIUS_1"], ["NEBIUS_1"], ["MODAL_0", "NEBIUS_1"]])
         self.assertEqual([r["match"].get("gpu_clock_lock") for r in routes], ["granted", None, None])
+        self.assertEqual([r["match"].get("gpu_counters") for r in routes], ["granted", "granted", None])
         self.assertIn("placer", cfg["schedulers"][0]["platform_router"])
 
 
 class Withheld(_Modal):
     def test_a_modal_platform_granting_the_clock_lock_is_refused(self):
         self.host([{"modal": self.settings(), "platforms": ["h100"]}], [BOX])
-        with self.assertRaisesRegex(SystemExit, r"grants \['gpu_clock_lock'\]: a modal box cannot offer it"):
+        with self.assertRaisesRegex(SystemExit, r"grants \['gpu_clock_lock', 'gpu_counters'\]: a modal box cannot offer it"):
+            router.providers(router.settings())
+
+    def test_a_modal_platform_granting_the_counters_alone_is_refused(self):
+        counters = {**SHARED, "name": "h100_counters", "grants": ["gpu_counters", "gpu_exclusive"]}
+        self.host([{"modal": self.settings(), "platforms": ["h100_counters"]}], [counters])
+        with self.assertRaisesRegex(SystemExit, r"grants \['gpu_counters'\]: a modal box cannot offer it"):
             router.providers(router.settings())
 
 

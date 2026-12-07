@@ -41,7 +41,7 @@ What a provider may add (fsla_devtools.graph.gpu reads each where it is present)
 - `worker`: the commands that restart its worker, count its registrations, say whether it runs and end its session
   (`WORKER`, systemd's, by default);
 - `volume`: a path on the box whose filesystem outlives the box, the worker's CAS tier between its disk and the router;
-- `withholds`: the grants its boxes cannot offer (Modal's: `gpu_clock_lock`), refused on a platform it serves;
+- `withholds`: the grants its boxes cannot offer (Modal's: `gpu_clock_lock`, `gpu_counters`), refused on a platform it serves;
 - `sandbox_holds`: the sandbox features its actions can hold (every one by default; Modal's none), an entry naming
   another refused;
 - `ends_idle`: the box ends itself after the idle hold (Modal's sandbox), else this machine's minder stops it

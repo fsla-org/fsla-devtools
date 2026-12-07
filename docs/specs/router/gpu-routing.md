@@ -18,7 +18,8 @@ A need is a constraint value of `//platforms` (`bazel/private/build/gpu.bzl`'s `
 `sm_90a`, `sm_100a`; one a target, so a tier wanted on two is two targets), a device of any architecture (`gpu_device`,
 which every platform with an architecture has: this repository's `//:device_tests`, a check of a device's own tooling,
 runs on whichever platform has one first) or a capability granted (`gpu_counters`,
-the profiler reads the counters; `gpu_clock_lock`, a step there may lock the SM clock -- granted exactly when the
+the profiler reads the counters (Modal withholds it, as it withholds `gpu_clock_lock`: its sandbox delivers no driver activity
+records); `gpu_clock_lock`, a step there may lock the SM clock -- granted exactly when the
 machine's host agent offers its clock lock ([the host agent](../machine/host-agent.md#the-host-agent)), never a clock held locked, since each
 step that needs a fixed clock locks and unlocks it itself through the agent's counted lock (`fsla_devtools.locks.clock`:
 the first holder locks, the last one out resets, a dead holder's clock is reset at once); `gpu_exclusive`, one action at a time on the

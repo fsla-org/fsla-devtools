@@ -356,8 +356,8 @@ class Modal:
     cold_start_secs = COLD_START_SECS
     #: its idle hold avoids a new sandbox on the warm Volume: an idle sandbox ends, and the next start makes one
     avoids = {"kind": "sandbox", "volume_warm": True}
-    #: Modal's GPUs lock no clock (its gVisor runtime gives no host control; its VM runtime takes no GPU)
-    withholds = ("gpu_clock_lock",)
+    #: no clock lock (gVisor: no host control; VM runtime: no GPU) and no counters (gVisor delivers no activity records)
+    withholds = ("gpu_clock_lock", "gpu_counters")
     #: THE SANDBOX FEATURES ITS ACTIONS CAN HOLD (amendment 6), none: under gVisor linux-sandbox's read-only binds of the
     #: image's /bin, /usr and /lib do not hold (T166's live proof, 2026-11-29: an action wrote /usr, mountinfo rw) and
     #: the sandbox's root is not read-only, so `filesystem` would be a claim, never a guarantee; its own network

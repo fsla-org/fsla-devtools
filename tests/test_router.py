@@ -429,7 +429,7 @@ class NativeLinkConfig(Machine):
         self.assertNotIn("BB_CAS", json.dumps(cfg))
 
     def test_a_need_set_two_providers_serve_is_one_route_placed_among_both_in_the_config_s_order(self):
-        self.host(gpu_platforms=[{**H100, "grants": ["gpu_counters", "gpu_exclusive"]}])
+        self.host(gpu_platforms=[{**H100, "grants": ["gpu_exclusive"]}])
         value = self.boxed(executors=[*self.boxed()["executors"][:1],
                                       {"modal": {**MODAL, "key_file": "/m"}, "platforms": ["h100"]},
                                       {"nebius": {**NEBIUS, "key_file": "/n"}, "platforms": ["h100"]}])
@@ -440,7 +440,7 @@ class NativeLinkConfig(Machine):
         self.assertEqual(router.provider_platforms(router.expanded(value)), {"h100": ["modal", "nebius"]})
 
     def test_routes_that_would_take_actions_of_a_platform_other_schedulers_serve_are_refused(self):
-        first = {**H100, "grants": ["gpu_counters", "gpu_exclusive"]}
+        first = {**H100, "grants": ["gpu_exclusive"]}
         second = {**first, "name": "h100_pcie"}
         self.host(gpu_platforms=[first, second])
         value = self.boxed(executors=[*self.boxed()["executors"],
