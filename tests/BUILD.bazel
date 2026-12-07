@@ -412,6 +412,23 @@ tree_test(
 )
 
 tree_test(
+    name = "test_machine",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_machine.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/agent:files",
+        "//fsla_devtools/disk:files",
+        "//fsla_devtools/graph:files",
+        "//fsla_devtools/hooks:files",
+        "//fsla_devtools/locks:files",
+        "//pins:files",
+        "//tests:test_machine.py",
+    ],
+    git = True,
+)
+
+tree_test(
     name = "test_mirror",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_mirror.py"],
@@ -850,6 +867,7 @@ test_suite(
         ":test_host_toolchain_check",
         ":test_layout",
         ":test_locks",
+        ":test_machine",
         ":test_mirror",
         ":test_pinned",
         ":test_pins",

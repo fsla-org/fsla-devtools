@@ -7,7 +7,7 @@ machine takes before `bazel` exists, run through a repository's front door stub 
 A release is a pin of `pins/` (`read_pin`), installed in its own versioned folder under `machine.tools_dir` (`installed`:
 its pin's `archive_root`, the binary at `binary_path`), downloaded from its release URL or a mirror and verified
 against the pin's digest, which fixes its bytes (`install`); `ensure` installs one that is missing or reports another
-version (`version`). A repository's own setup installs its developer tools through `ensure` (fsla's `bazel run //:init`
+version (`version`). A repository's own setup installs its developer tools through `ensure` (`bazel --machine init`:
 its Nsight releases). Standard library only: it runs before any environment exists.
 """
 from __future__ import annotations

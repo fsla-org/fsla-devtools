@@ -27,6 +27,17 @@ runs:
                     sent, recv = int(stats.get("bytesSent", 0)), int(stats.get("bytesRecv", 0))
         print(f"transfer: sent {sent} bytes, received {recv} bytes")
         PY
+    # BY SOURCE: what the fetches are, as the disk holds them -- every directory under ~/.cache (the tool cache the front door fills,
+    # the repository caches), each fetched repository's extracted size, and every file over 20 MB; a listing, it never fails the job
+    - name: bytes by source
+      shell: bash
+      run: |
+        awk -F'[: ]+' '$2 != "lo" && NF > 10 && $2 ~ /^[a-z]/ {r += $3} END {print "received by the job so far: " r " bytes"}' /proc/net/dev
+        set +e +o pipefail
+        echo "-- ~/.cache, by directory"; for d in ~/.cache/* ~/.cache/fsla/build/* ~/.cache/fsla/build/*/* ~/.cache/fsla/build/*/*/*; do du -sb "$d"; done 2>/dev/null | sort -rn | head -40
+        echo "-- downloaded archives (the repository cache's content_addressable), count and bytes"; find ~/.cache/fsla/build/bazel/repository/content_addressable -type f -printf '%s\n' 2>/dev/null | awk '{n++; s+=$1} END {print n, s}'
+        echo "-- fetched repositories (extracted), largest"; du -sb ~/.cache/bazel/_bazel_runner/*/external/* 2>/dev/null | sort -rn | head -30
+        echo "-- largest files under the repository caches"; find ~/.cache -type f -size +20M -printf '%s %p\n' 2>/dev/null | sort -rn | head -40
     # WHERE THE TIME WENT: the profile's phases (loading, analysis, execution) and its critical path, by action (Bazel's
     # trace-event profile: the build phase markers, and the events of the `critical path component` category)
     - name: the build's phases and critical path

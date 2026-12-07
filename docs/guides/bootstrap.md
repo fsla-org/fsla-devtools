@@ -15,6 +15,6 @@ The bazelisk is `pins/bazelisk_pin.json`'s release, downloaded from its URL or a
 error or a dropped connection), verified against the pin's digest and installed in its pin's folder under
 `machine.tools_dir`; `front_door.bazel` (`~/.local/bin/bazel`) is linked to it. A link to another pinned release is replaced,
 and anything else at that path is refused, never overwritten. A repository's own setup installs its developer tools the
-same way (`fsla_devtools.pinned.ensure`: fsla's `bazel run //:init`, its Nsight releases), and its machine check reads
+same way (`fsla_devtools.pinned.ensure`: `bazel --machine init`: its Nsight releases), and its machine check reads
 a release's version through `pinned.version` -- bazelisk's by its digest, since it prints none without downloading a
 Bazel.

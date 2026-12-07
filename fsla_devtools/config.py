@@ -55,7 +55,7 @@ _HOST: dict[str, Key] = {
     #: run here (this machine's platform's `gpu_devices`) and every instrument on the device (the `host_gpu`
     #: repository) is keyed on, held to the driver's by the machine check
     "devices": Key("devices?", None, "the machine's GPUs, each {\"name\", \"uuid\", \"driver\", \"compute_cap\", "
-                   "\"memory_mib\"} as nvidia-smi names them (`bazel run //:check` prints the line); the identity "
+                   "\"memory_mib\"} as nvidia-smi names them (`bazel --machine check` prints the line); the identity "
                    "every device test is keyed on. Null or []: no device"),
     #: THE GRANTS OF THE MACHINE'S OWN PLATFORM (Blake, 2026-11-29): declared here and trusted, never verified, as any
     #: provider's are; a wrong declaration fails where a test uses it (fsla_devtools.graph.platforms.local)
@@ -294,6 +294,16 @@ MACHINE: dict[str, dict[str, Key]] = {
         "ghz": Key("float?", None, "read by fsla-devtools before the host agent only (an older pin): the level it locked"),
         "lock": Key("argv?", None, "read by fsla-devtools before the host agent only: the command that locked the clock"),
         "unlock": Key("argv?", None, "read by fsla-devtools before the host agent only: the command that released it"),
+    },
+    "workspace": {
+        "devtools": Key("path?", None, "the fsla-devtools checkout every front door runs and every venv links in place of its "
+                        "checkout's pin (a repository's `bazel/front_door.py`'s `devtools`), for developing fsla-devtools; "
+                        "unset, each checkout runs and links its pin's checkout under the build cache"),
+        "worktrees": Key("path?", None, "the one folder every worktree and its venv live in; null: `worktrees/` beside the "
+                         "repository's main checkout"),
+        "hook_roots": Key("argv?", None, "the folders under which the action-hook dispatcher runs a checkout's tracked hooks; "
+                          "`bazel --machine init` writes them to the user's `~/.claude/repo_hooks_roots.json`, which is "
+                          "derived and rewritten on every `init`. Null: the repository's checkouts and the worktrees folder"),
     },
     "store": {
         "root": Key("path?", None, "the measurements store: a checkout of the data repository (fsla-results), its "

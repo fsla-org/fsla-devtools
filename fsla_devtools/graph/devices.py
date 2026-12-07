@@ -5,7 +5,7 @@ side on the device is keyed on from that alone; this machine's execution platfor
 exec property, which keys every device tier and lane run here (fsla_devtools.graph.platforms) -- no repository rule
 runs nvidia-smi, so the identity is the config's and moves only when the config does.
 
-The machine check (`checks`, a row of a workspace's `bazel run //:check`) holds the config to the machine: it reads
+The machine check (`checks`, a row of a workspace's `bazel --machine check`) holds the config to the machine: it reads
 nvidia-smi and refuses a config whose devices differ from what the driver names, printing the exact line to set. A rented
 box's image or provisioning writes that line from the instance's GPU: setup, outside the graph.
 """

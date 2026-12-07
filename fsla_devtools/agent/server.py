@@ -63,7 +63,7 @@ clock before it serves.
 
 THE CLOCK BACKENDS, a fixed list chosen at start (`--clock`): `nvidia-smi` (Linux, as root: `nvidia-smi -lgc M,M`,
 `nvidia-smi -rgc`); `windows-task` (WSL, where the driver refuses a lock from Linux: the elevated scheduled tasks
-`gpu-lock` and `gpu-unlock` fsla's `bazel run //:clock -- --mhz N` registers, which lock at the one level the task's
+`gpu-lock` and `gpu-unlock`, which `bazel --machine clock --mhz N` registers, lock at the one level the task's
 launcher names); `stub:<file>` (a test: each call a line in the file, never under sudo); `none`. `auto` takes the first that
 can run here; without one the agent offers no `lock_clock`, and a platform here grants no `gpu_clock_lock`.
 
@@ -218,7 +218,7 @@ class WindowsTask:
 
     def lock(self, mhz: int, card: str | None = None) -> None:
         if mhz != self.level:
-            raise Refused(f"this host's clock task locks at {self.level} MHz, not {mhz}: fsla's `bazel run //:clock -- "
+            raise Refused(f"this host's clock task locks at {self.level} MHz, not {mhz}: `bazel --machine clock "
                           f"--mhz {mhz}` registers it at another level")
         self._task(TASKS["lock"])
 
@@ -280,7 +280,7 @@ def backend(choice: str, root: bool, sudo: bool = False):
     if choice in ("auto", "windows-task") and _wsl():
         level = WindowsTask.registered() if os.access(POWERSHELL, os.X_OK) else None
         return WindowsTask(level) if level else NoClock(
-            "WSL: no gpu-lock task is registered (fsla's `bazel run //:clock -- --mhz N`)")
+            "WSL: no gpu-lock task is registered (`bazel --machine clock --mhz N`)")
     if choice == "windows-task":
         return NoClock("not WSL")
     smi = _which("nvidia-smi")

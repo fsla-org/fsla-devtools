@@ -273,7 +273,7 @@ NativeLink's output is scrubbed of every key and header value before `router/nat
 executor's key is its grpc scheduler's own (the fork's `header_files`, v1.9.0-fsla.7): the scheduler reads the entry's
 `key_file` itself and sets the header on every Execute, WaitExecution and GetCapabilities it sends, a client's header of
 that name never forwarded -- so Bazel holds no key, and the machine rc names no credential helper.
-The machine check (fsla's `bazel run //:check`,
+The machine check (`bazel --machine check`,
 `router.checks`) names what is missing: an absent or unwritable tier, a key file absent or readable by others -- by its
 existence and mode, never its bytes (a provider's too, which no start needs) -- a route refused, a platform this
 machine does not declare, the release, and whether NativeLink runs.

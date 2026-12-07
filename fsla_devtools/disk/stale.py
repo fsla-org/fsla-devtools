@@ -6,8 +6,8 @@ the repository contents' cap (`fsla_devtools.disk.contents`).
   names no live process; one that cannot be read counts as running), is removed. No function of `worktrees` can: its
   `expunge` runs Bazel in the workspace, which is not there. A base without the marker is not named, so it stays.
 - RETIRED BUILD-FOLDER ENTRIES: an entry of the build cache (`machine.build_cache`) whose name `RETIRED` lists, one no code
-  of any of the four repositories reads or writes any more, is removed. `pycache` is not one: `tools/dev.py` of fsla
-  points `sys.pycache_prefix` at it.
+  of any of the four repositories reads or writes any more, is removed. `pycache` is not one: `fsla_devtools.machine`'s
+  `dev-env` points `sys.pycache_prefix` at it.
 
 At most once an `EVERY`, under a lock a second trimmer does not wait for; says one line of what it removed.
 """
