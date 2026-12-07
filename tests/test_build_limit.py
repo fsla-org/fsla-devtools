@@ -1,5 +1,5 @@
 """The build's limit (`fsla_devtools.graph.build_limit`) where it can be held without systemd: on a fake process table,
-a fake lock table and a fake cgroup tree, never a live slice (the live one is `fsla_devtools.graph.limit_trial`).
+a fake lock table and a fake cgroup tree, never a live slice (a live one is not kept).
 
 - ONE MACHINE MEMORY BUDGET (Blake, 2026-12-02): the machine's memory less the headroom (an eighth, at least 2 GiB,
   where the machine names none) split into the desk's one part (Blake, 2026-12-02: the desk runs one worker, one
