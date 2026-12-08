@@ -8,6 +8,7 @@ a file -- the cache's bound, and the front door's reading of a module's bundle t
 from __future__ import annotations
 
 import ast
+import fcntl
 import json
 import os
 import re
@@ -224,6 +225,27 @@ class Cache(unittest.TestCase):
         self.assertEqual(bundle.sweep(self.cache, 150, keep=old.name), ["b" * 64])
         self.assertEqual(bundle.sweep(self.cache, 0, keep=old.name), [])
         self.assertTrue(old.is_dir() and (self.cache / "checkouts").is_dir())
+
+    def test_the_bound_sweeps_the_checkouts_of_commits_before_any_bundle_and_not_one_being_fetched(self):
+        bundle_dir = self.cache / ("a" * 64)
+        bundle_dir.mkdir(parents=True)
+        (bundle_dir / "f").write_bytes(b"x" * 100)
+        roots = self.cache / "checkouts"
+        roots.mkdir()
+        for i, commit in enumerate(("1" * 40, "2" * 40, "3" * 40)):
+            (roots / commit).mkdir()
+            (roots / commit / "f").write_bytes(b"y" * 100)
+            (roots / f"{commit}.complete").touch()
+            (roots / f"{commit}.lock").touch()
+            os.utime(roots / f"{commit}.complete", (1000 + i, 1000 + i))
+        with open(roots / ("1" * 40 + ".lock"), "w") as fetching:
+            fcntl.flock(fetching, fcntl.LOCK_EX)
+            self.assertEqual(bundle.sweep(self.cache, 250, keep="x"), ["2" * 40, "3" * 40])
+        self.assertTrue((roots / ("1" * 40)).is_dir() and bundle_dir.is_dir())
+        self.assertFalse((roots / ("2" * 40)).exists() or (roots / ("2" * 40 + ".complete")).exists()
+                         or (roots / ("2" * 40 + ".lock")).exists())
+        self.assertEqual(bundle.sweep(self.cache, 150, keep="x"), ["1" * 40])
+        self.assertEqual(bundle.sweep(self.cache, 0, keep="x"), ["a" * 64])
 
 
 class FrontDoor(unittest.TestCase):

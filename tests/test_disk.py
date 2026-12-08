@@ -677,6 +677,34 @@ class Contents(unittest.TestCase):
         self.assertIn("1 running Bazel servers", said)
         self.assertTrue(all(h.exists() for h in held))
 
+    def test_a_cap_the_running_servers_held_over_is_looked_at_again_in_minutes_not_in_an_hour(self):
+        held = self.entry("a", 9)
+        late = self.entry("b", 1)
+        live = self.base("live", [held], os.getpid())
+        self.write_host({"repo_contents_max_gb": 0})
+        with redirect_stderr(io.StringIO()):
+            contents.trim_if_due(self.NOW)
+        self.assertFalse(late.exists())
+        (live / "server" / "server.pid.txt").write_text(str(2**22 + 12345))
+        later = self.entry("c", 1)
+        with redirect_stderr(io.StringIO()):
+            contents.trim_if_due(self.NOW + contents.RETRY - 60)
+        self.assertTrue(later.exists(), "not yet due")
+        with redirect_stderr(io.StringIO()):
+            contents.trim_if_due(self.NOW + contents.RETRY + 60)
+        self.assertFalse(later.exists() or held.exists(), "the servers gone, the next look finds nothing pinned")
+
+    def test_a_cap_that_held_is_looked_at_again_in_an_hour(self):
+        self.entry("a", 9)
+        self.write_host({"repo_contents_max_gb": 1})
+        with redirect_stderr(io.StringIO()):
+            contents.trim_if_due(self.NOW)
+        later = self.entry("b", 1)
+        self.write_host({"repo_contents_max_gb": 0})
+        with redirect_stderr(io.StringIO()):
+            contents.trim_if_due(self.NOW + contents.RETRY + 60)
+        self.assertTrue(later.exists())
+
     def test_a_cache_the_cap_holds_says_nothing_of_it(self):
         self.entry("a", 9)
         self.write_host({"repo_contents_max_gb": 1})
@@ -741,6 +769,28 @@ class Stale(unittest.TestCase):
         self.assertGreater(size, 0)
         self.assertFalse(orphan.exists() or dead.exists())
         self.assertTrue(live.exists() and kept.exists() and unmarked.exists())
+
+    def test_the_output_base_of_a_bundle_checkout_goes_once_its_server_is_gone_and_it_is_idle(self):
+        checkouts = self.build / "bundles" / "checkouts"
+        made = []
+        for commit in ("a" * 40, "b" * 40, "c" * 40):
+            (checkouts / commit).mkdir(parents=True)
+            made.append(checkouts / commit)
+        idle = self.base("idle", made[0], 2**22 + 12345)
+        running = self.base("running", made[1], os.getpid())
+        young = self.base("young", made[2], 2**22 + 12346)
+        elsewhere = self.base("elsewhere", self.root)
+        for base in (idle, running, elsewhere):
+            for path in (base, base / "server") if (base / "server").exists() else (base,):
+                os.utime(path, (self.NOW - 2 * stale.BUNDLE_IDLE, self.NOW - 2 * stale.BUNDLE_IDLE))
+        for path in (young, young / "server"):
+            os.utime(path, (self.NOW - 60, self.NOW - 60))
+        found = stale.orphaned_bases([self.outputs], self.build / "bundles", self.NOW)
+        self.assertEqual([b.name for b in found], ["idle"])
+        self.assertEqual(stale.orphaned_bases([self.outputs]), [], "no bundles folder named: only the gone workspaces")
+        stale.trim([self.outputs], self.build, self.NOW)
+        self.assertFalse(idle.exists())
+        self.assertTrue(running.exists() and young.exists() and elsewhere.exists() and all(c.exists() for c in made))
 
     def test_the_retired_keys_go_and_the_bytecode_prefix_stays(self):
         (self.build / "keys" / "k1" / "files").mkdir(parents=True)

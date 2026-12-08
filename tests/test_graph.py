@@ -138,6 +138,16 @@ class FrontDoor(unittest.TestCase):
         self._host(server_idle_secs=None)
         self.assertNotIn("max_idle_secs", front_door.machine_rc().read_text())
 
+    def test_the_disk_cache_collection_starts_while_the_idle_server_is_still_there_to_run_it(self):
+        text = front_door.machine_rc().read_text()
+        self.assertIn("common --experimental_disk_cache_gc_idle_delay=60s\n", text)
+        self._host(server_idle_secs=1200)
+        self.assertIn("common --experimental_disk_cache_gc_idle_delay=400s\n", front_door.machine_rc().read_text())
+        self._host(server_idle_secs=None)
+        self.assertNotIn("gc_idle_delay", front_door.machine_rc().read_text())
+        self._host(disk_cache_gc_max_size=None)
+        self.assertNotIn("gc_idle_delay", front_door.machine_rc().read_text())
+
     def test_the_machine_rc_has_every_server_return_its_free_heap(self):
         text = front_door.machine_rc().read_text()
         for flag in ("-XX:G1PeriodicGCInterval=60000", "-XX:MaxHeapFreeRatio=30", "-XX:MinHeapFreeRatio=10"):

@@ -53,7 +53,7 @@ descriptions' mark names; then `exports.BUILD` (one `exported_entry` a target, b
 `<machine.build_cache>/bundles/<sha256 of manifest.json>`, written whole through a rename, so one built twice is stored
 once; the workspace's POINTER `.bazel/bundles/<name>.json` names its digest and its source (the commit, the diff's
 digest, the checkout or the remote). The cache is bounded like the disk cache: each build sweeps the least recently
-built or reused bundles past `front_door.bundles_max_gb` (30 GiB).
+built or reused bundles past `front_door.bundles_max_gb` (30 GiB), the checkouts of commits (made again when a build needs one) before any bundle.
 
 **The front door builds first.** Before any command that reads repositories, it builds the bundle of the checkout a
 command names (`--repo_env=<worktree_env>=PATH`), and a commit's bundle the workspace has none of (no pointer, another

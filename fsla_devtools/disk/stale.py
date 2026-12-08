@@ -5,6 +5,11 @@ the repository contents' cap (`fsla_devtools.disk.contents`).
   whose `DO_NOT_BUILD_HERE` names a workspace folder that is gone, and whose server is not running (`server/server.pid.txt`
   names no live process; one that cannot be read counts as running), is removed. No function of `worktrees` can: its
   `expunge` runs Bazel in the workspace, which is not there. A base without the marker is not named, so it stays.
+- A BUNDLE CHECKOUT'S OUTPUT BASE (2026-12-08: 71 of them, 17 GiB, and no cap counted them): the checkout of a commit a
+  bundle was built from (`<build cache>/bundles/checkouts/<commit>`) stays in the cache but its server is shut down when
+  the build ends, so its base is never read again; it is removed once its server is not running and it has been unused
+  for `BUNDLE_IDLE` (a bundle's tags build one after another in one checkout and its base). The checkout is rebuilt cold
+  if it is ever built again.
 - RETIRED BUILD-FOLDER ENTRIES: an entry of the build cache (`machine.build_cache`) whose name `RETIRED` lists, one no code
   of any of the four repositories reads or writes any more, is removed. `pycache` is not one: `fsla_devtools.machine`'s
   `dev-env` points `sys.pycache_prefix` at it.
@@ -13,6 +18,7 @@ At most once an `EVERY`, under a lock a second trimmer does not wait for; says o
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import shutil
@@ -26,6 +32,8 @@ from fsla_devtools.disk import contents, worktrees
 
 EVERY = 3600
 GIB = 1024**3
+#: how long a bundle checkout's output base must have gone unused before it is removed
+BUNDLE_IDLE = 6 * 3600
 #: the build cache's entries nothing writes or reads: `keys`, the keyed engine's results (deleted with the engine, commit
 #: 79a1187: each commit is built in its own workspace)
 RETIRED = ("keys",)
@@ -43,8 +51,21 @@ def _delete(path: Path) -> None:
     shutil.rmtree(path, onerror=writable)
 
 
-def orphaned_bases(roots: list[Path]) -> list[Path]:
-    """The output bases under `roots` whose workspace folder is gone and whose server is not running."""
+def _unused_since(base: Path) -> float:
+    """When `base` was last touched: the newest of the base and its `server/` folder (a server's start writes there)."""
+    times = []
+    for path in (base, base / "server"):
+        with contextlib.suppress(OSError):
+            times.append(path.stat().st_mtime)
+    return max(times, default=0.0)
+
+
+def orphaned_bases(roots: list[Path], bundles: Path | None = None, now: float | None = None) -> list[Path]:
+    """The output bases under `roots` whose workspace folder is gone and whose server is not running, and those of the
+    bundle checkouts under `bundles` (`<bundles>/checkouts/<commit>`) whose server is not running and that are unused for
+    `BUNDLE_IDLE`."""
+    now = time.time() if now is None else now
+    checkouts = os.path.realpath(bundles / "checkouts") if bundles is not None else None
     found = []
     for root in roots:
         for base in sorted(root.iterdir()) if root.is_dir() else []:
@@ -52,17 +73,19 @@ def orphaned_bases(roots: list[Path]) -> list[Path]:
                 workspace = (base / worktrees.MARKER).read_text().strip()
             except OSError:
                 continue
-            if not workspace or os.path.exists(workspace):
+            if not workspace or contents.server_running(base):
                 continue
-            if not contents.server_running(base):
+            idle_checkout = (checkouts is not None and os.path.dirname(os.path.realpath(workspace)) == checkouts
+                             and _unused_since(base) < now - BUNDLE_IDLE)
+            if idle_checkout or not os.path.exists(workspace):
                 found.append(base)
     return found
 
 
-def trim(roots: list[Path], build: Path) -> tuple[int, int, int, int]:
+def trim(roots: list[Path], build: Path, now: float | None = None) -> tuple[int, int, int, int]:
     """(orphaned bases removed, their bytes, retired entries removed, their bytes)."""
     bases = size = 0
-    for base in orphaned_bases(roots):
+    for base in orphaned_bases(roots, build / "bundles", now):
         held = worktrees.disk_bytes([base])
         try:
             _delete(base)
@@ -101,12 +124,12 @@ def trim_if_due(now: float | None = None) -> None:
             return
         if stamp.is_file() and stamp.stat().st_mtime > now - EVERY:
             return
-        bases, size, retired, freed = trim(worktrees.output_roots(), build)
+        bases, size, retired, freed = trim(worktrees.output_roots(), build, now)
         stamp.touch()
         os.utime(stamp, (now, now))
     if bases:
-        print(f"stale trim: {bases} Bazel output bases whose workspace is gone and whose server is not running removed "
-              f"({size / GIB:.2f} GiB)", file=sys.stderr)
+        print(f"stale trim: {bases} Bazel output bases whose workspace is gone or a bundle's checkout, and whose server is "
+              f"not running, removed ({size / GIB:.2f} GiB)", file=sys.stderr)
     if retired:
         print(f"stale trim: {retired} build-cache entries no code uses any more ({', '.join(RETIRED)}) removed "
               f"({freed / GIB:.2f} GiB)", file=sys.stderr)

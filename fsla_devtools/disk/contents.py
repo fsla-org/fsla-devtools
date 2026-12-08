@@ -27,6 +27,9 @@ from fsla_devtools.disk import worktrees
 
 #: how often a build looks: one walk of the cache's tree
 EVERY = 3600
+#: how soon a build looks again when the cap was held over by running servers (they exit after minutes, so a look soon
+#: finds fewer of them: the cache sat 19 GiB over its cap for hours, each hourly look landing among the live servers)
+RETRY = 900
 GIB = 1024**3
 
 
@@ -192,8 +195,9 @@ def trim_if_due(now: float | None = None) -> None:
             return
         live = live_bases(worktrees.output_roots())
         count, freed, left, held, held_bytes = trim(contents, cap, live)
+        looked = now - EVERY + RETRY if held and left > cap * GIB else now
         stamp.touch()
-        os.utime(stamp, (now, now))
+        os.utime(stamp, (looked, looked))
     if count:
         print(f"contents cap: {count} least recently used repositories deleted from {contents} ({freed / GIB:.2f} GiB, "
               f"{left / GIB:.2f} GiB left, cap {cap} GiB; each is extracted again when a fetch needs it)",
