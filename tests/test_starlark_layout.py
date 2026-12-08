@@ -46,6 +46,14 @@ class StarlarkLayout(unittest.TestCase):
         #: a file named defs.bzl under private/ is an implementation, not the public file
         self.assertEqual(check("bazel/private/defs.bzl", DEFS_DEFINES, "fsla"), [])
 
+    def test_a_non_root_module_s_pinned_release_is_the_extension_s_own_rule_re_exported(self):
+        """`bazel/repos.bzl` is what `use_repo_rule` loads: it defines nothing and `pinned` is the `pinned` tag's rule."""
+        text = (ROOT / "bazel" / "repos.bzl").read_text()
+        self.assertEqual(check("bazel/repos.bzl", text, "fsla_devtools"), [])
+        self.assertIn('load("//bazel/private/repo:pinned.bzl", _pinned = "pinned_repo")', text)
+        self.assertIn("\npinned = _pinned\n", text)
+        self.assertIn('"pinned": (pinned_repo,', (ROOT / "bazel" / "extensions.bzl").read_text())
+
     def test_this_modules_starlark_keeps_the_layout(self):
         sources = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "bazel").rglob("*.bzl"))
         with tempfile.TemporaryDirectory() as tmp:

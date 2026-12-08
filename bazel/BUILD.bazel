@@ -10,6 +10,7 @@ exports_files([
     "data.BUILD",
     "defs.bzl",
     "extensions.bzl",
+    "repos.bzl",
 ])
 
 #: THE HERMETIC CHECK'S DEFAULT ALLOWLIST (fsla_devtools.hermetic): what the machine gives every FSLA graph, each entry
