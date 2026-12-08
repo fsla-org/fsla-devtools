@@ -93,9 +93,9 @@ the dispatch path that did not change (the books and boxes' states by their mtim
 the steps' durations in memory (`router/steps.json` written at most every 5 s) and an idle hold a minute; the fork
 logs each placement's `survey_us` and `placer_us`.
 
-One command's time value is the front door's `--gpu_urgency=batch` (0: the cheapest money alone) or
-`--gpu_urgency=<dollars an hour>`, carried as a request header (`--remote_exec_header=x-fsla-time-value=...`), never an
-action's key nor a target's tag. A step's timeout is REAPI's Action timeout for a test, else its `action_timeout_s`
+One command's time value is the front door's `--gpu_urgency_dph=batch` (0: the cheapest money alone) or
+`--gpu_urgency_dph=<dollars an hour>`, carried as a request header (`--remote_exec_header=x-fsla-time-value=...`, dollars an hour), never an
+action's key nor a target's tag. The old spelling `--gpu_urgency` is refused, naming the new one, and the front door prints what it understood (`placement.understood`). A step's timeout is REAPI's Action timeout for a test, else its `action_timeout_s`
 exec property (a device action's: Bazel 9.3.1 drops a build action's timeout requirement), else an hour; the worker
 enforces the same (a device action's by its entrypoint, its end past it the worker's timeout, never a fault), within
 the box's lifetime and, on a box, never past the box's end (above).

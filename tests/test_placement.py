@@ -826,12 +826,52 @@ class Command(_Placement):
                          ("abc123", "4242", ["gpu_exclusive"], "modal", 0))
 
     def test_the_idle_hold_flag_is_a_header_in_seconds_and_refused_out_of_range(self):
-        self.assertEqual(placement.idle_hold_flags(["//a", "--gpu_idle_hold=2.5", "--x"]),
+        self.assertEqual(placement.idle_hold_flags(["//a", "--gpu_idle_hold_min=2.5", "--x"]),
                          (["//a", "--x"], ["--remote_exec_header=x-fsla-idle-hold=150"]))
-        self.assertEqual(placement.idle_hold_flags(["--", "--gpu_idle_hold=1"]), (["--", "--gpu_idle_hold=1"], []))
-        for bad in ("-1", "x", "99999"):
-            with self.assertRaises(SystemExit):
-                placement.idle_hold_flags([f"--gpu_idle_hold={bad}"])
+        self.assertEqual(placement.idle_hold_flags(["--", "--gpu_idle_hold_min=1"]),
+                         (["--", "--gpu_idle_hold_min=1"], []))
+        for bad in ("-1", "x", "99999", "300s"):
+            with self.assertRaises(SystemExit) as refused:
+                placement.idle_hold_flags([f"--gpu_idle_hold_min={bad}"])
+            self.assertIn("minutes", str(refused.exception))
+
+    def test_the_old_spellings_are_refused_naming_the_new_one(self):
+        for old, new, call in (("--gpu_idle_hold=5", "--gpu_idle_hold_min", placement.idle_hold_flags),
+                               ("--gpu_idle_hold", "--gpu_idle_hold_min", placement.idle_hold_flags),
+                               ("--gpu_urgency=batch", "--gpu_urgency_dph", placement.urgency_flags),
+                               ("--gpu_urgency=30", "--gpu_urgency_dph", placement.urgency_flags)):
+            with self.assertRaises(SystemExit) as refused:
+                call(["//a", old])
+            self.assertIn(new, str(refused.exception))
+            self.assertIn(old.split("=")[0], str(refused.exception))
+        with self.assertRaises(SystemExit):
+            placement.idle_hold_flags(["--gpu_idle_hold_min"])
+
+    def test_the_front_door_says_what_it_understood(self):
+        _, urgency = placement.urgency_flags(["--gpu_urgency_dph=30"])
+        _, hold = placement.idle_hold_flags(["--gpu_idle_hold_min=5"])
+        self.assertEqual(placement.understood(urgency, hold),
+                         ["gpu: this command's time is valued at $30.00 an hour",
+                          "gpu: a box this command's steps run on is held 5 min (300 s) after its last step"])
+        _, batch = placement.urgency_flags(["--gpu_urgency_dph=batch"])
+        self.assertEqual(placement.understood(batch, []), ["gpu: batch -- the cheapest money alone"])
+        _, long = placement.idle_hold_flags(["--gpu_idle_hold_min=20"])
+        self.assertEqual(placement.understood([], long),
+                         ["gpu: a box this command's steps run on is held 20 min (1200 s) after its last step "
+                          "(longer than the provider's usual most, 10 min)"])
+        self.assertEqual(placement.understood([], []), [])
+
+    def test_the_hold_in_force_says_why_it_differs_from_the_ask(self):
+        event = {"provider": "nebius", "hold": 300, "asked": 300}
+        self.assertEqual(placement.hold_in_force(300, event),
+                         "gpu: the nebius box this command's steps run on is held 5 min (300 s) after its last step\n")
+        cut = placement.hold_in_force(1200, {"provider": "nebius", "hold": 240, "asked": 1200})
+        self.assertIn("held 4 min (240 s)", cut)
+        self.assertIn("cut from the asked 20 min (1200 s) by the box's lifetime or the money left", cut)
+        longer = placement.hold_in_force(60, {"provider": "modal", "hold": 600, "asked": 600})
+        self.assertIn("the longer hold another command asked within the last hour", longer)
+        self.assertIn("held 10 min (600 s)", longer)
+        self.assertIn("settle", placement.hold_in_force(0, {"provider": "modal", "hold": 30, "asked": 0}))
 
     def test_a_start_carries_its_commands_idle_hold(self):
         self.place(headers={placement.COMMAND_HEADER: "abc123", placement.IDLE_HOLD_HEADER: "0"})
@@ -969,13 +1009,14 @@ class Timeout(unittest.TestCase):
         self.assertEqual(placement.step_timeout({"timeout_s": 2.0**64}), placement.DEFAULT_STEP_SECS)
 
     def test_the_front_door_s_urgency_is_a_header_never_an_action_s_key(self):
-        rest, flags = placement.urgency_flags(["--gpu_urgency=batch", "//x:y"])
+        rest, flags = placement.urgency_flags(["--gpu_urgency_dph=batch", "//x:y"])
         self.assertEqual((rest, flags), (["//x:y"], ["--remote_exec_header=x-fsla-time-value=0"]))
-        rest, flags = placement.urgency_flags(["--gpu_urgency=120", "//x", "--", "--gpu_urgency=batch"])
-        self.assertEqual((rest, flags), (["//x", "--", "--gpu_urgency=batch"],
+        rest, flags = placement.urgency_flags(["--gpu_urgency_dph=120", "//x", "--", "--gpu_urgency_dph=batch"])
+        self.assertEqual((rest, flags), (["//x", "--", "--gpu_urgency_dph=batch"],
                                          ["--remote_exec_header=x-fsla-time-value=120"]))
-        with self.assertRaises(SystemExit):
-            placement.urgency_flags(["--gpu_urgency=soon"])
+        with self.assertRaises(SystemExit) as refused:
+            placement.urgency_flags(["--gpu_urgency_dph=soon"])
+        self.assertIn("dollars an hour", str(refused.exception))
         self.assertEqual(placement.time_value({"headers": {"x-fsla-time-value": "0"}}), 0.0)
 
 

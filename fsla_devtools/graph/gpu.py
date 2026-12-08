@@ -1120,7 +1120,7 @@ def mind(kind: str | None = None) -> int:
     if not first:
         return 0
     box, since, said = first["box"]["id"], time.time(), None
-    #: the idle holds commands asked, from the router's log (`--gpu_idle_hold`)
+    #: the idle holds commands asked, from the router's log (`--gpu_idle_hold_min`)
     watch = boxlog.HoldWatch()
     shown, shown_busy = "unset", None
     while True:
@@ -1826,7 +1826,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--command", help="the id of the command whose step this start is for (the router's placer passes "
                    "it): in the box's name and the router's box log")
     p.add_argument("--idle-hold", type=int, help="seconds this start's command asked the box to stay after its last step "
-                   "(0: none; the router's placer passes it, `--gpu_idle_hold`): a box that ends itself is given it")
+                   "(0: none; the router's placer passes it, `--gpu_idle_hold_min`): a box that ends itself is given it")
     p.add_argument("--pid", type=int, help="that command's front door's process, for the router's box log")
     p.add_argument("--for-secs", type=int, help="a start on demand for one step of this timeout: its worst case is the "
                    "cold start, the step and the idle hold (the router's placement)")

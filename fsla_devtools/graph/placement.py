@@ -44,7 +44,7 @@ THE RULE, for each step the router asks about (`Placer.place`):
    placement).
 2. THE COST of each left (Blake, 2026-11-29: "we are always billing for my time rate, and then sometimes billing the
    providers rate, and just pick the smallest"): the time value (`router.gpu_time_value_dph`, dollars an hour of waiting,
-   a placeholder the developer sets; one command's by `--gpu_urgency`, `TIME_VALUE_HEADER`) times the expected time to
+   a placeholder the developer sets; one command's by `--gpu_urgency_dph`, `TIME_VALUE_HEADER`) times the expected time to
    the result -- the queue's wait (until the slots the step asks free on that executor, and on a desk worker its memory
    too -- counted like slots, in `MEMORY_UNIT_MB` units of the worker's part -- by the expected ends of the
    steps placed on it: 0 where they are free; a step placed and not ended past its expected end still holds its slots,
@@ -108,7 +108,7 @@ DEFAULT_STEP_SECS = 3600
 MAX_GIVEN_SECS = 30 * 86400
 #: the router's retries of one step across providers (the fork's `placer.max_retries`)
 MAX_RETRIES = 2
-#: the client header that sets one command's time value (the front door's `--gpu_urgency`), dollars an hour
+#: the client header that sets one command's time value (the front door's `--gpu_urgency_dph`), dollars an hour
 TIME_VALUE_HEADER = "x-fsla-time-value"
 #: the client header naming the command itself (an id the front door makes): the start a step makes on demand is logged
 #: with it (`Placer.place`'s "start"), and the front door prints it on the command's own output (`Announcer`)
@@ -117,13 +117,13 @@ COMMAND_HEADER = "x-fsla-command"
 ROUTER_COMMAND = "router"
 #: the client header naming the command's front door process (its pid), for the router's log of the actions it places
 PID_HEADER = "x-fsla-pid"
-#: the client header carrying the command's own idle hold, seconds (`--gpu_idle_hold=<minutes>`; 0: end its box as soon
+#: the client header carrying the command's own idle hold, seconds (`--gpu_idle_hold_min=<minutes>`; 0: end its box as soon
 #: as its steps finish): how long a box its steps ran on stays after its last step. The router holds a box for the
 #: longest any recent command asked (`boxlog.asked_hold`), else the default (`boxes.hold`)
 IDLE_HOLD_HEADER = "x-fsla-idle-hold"
 #: the headers the router hands the placer (the fork's `placer.headers`)
 HEADERS = (TIME_VALUE_HEADER, COMMAND_HEADER, PID_HEADER, IDLE_HOLD_HEADER)
-#: `--gpu_urgency`'s words: `batch`, the cheapest money alone
+#: `--gpu_urgency_dph`'s words: `batch`, the cheapest money alone
 URGENCIES = {"batch": 0.0}
 #: a step's recorded durations kept, the median of which is its expected run
 HISTORY = 5
@@ -323,7 +323,7 @@ def step_timeout(request: dict) -> float:
 
 
 def time_value(request: dict) -> float:
-    """The time value of the step's command, dollars an hour: its header's (`--gpu_urgency`), else the machine's."""
+    """The time value of the step's command, dollars an hour: its header's (`--gpu_urgency_dph`), else the machine's."""
     given = (request.get("headers") or {}).get(TIME_VALUE_HEADER)
     with contextlib.suppress(TypeError, ValueError):
         if given is not None and float(given) >= 0:
@@ -331,48 +331,119 @@ def time_value(request: dict) -> float:
     return float(config.machine("router.gpu_time_value_dph"))
 
 
+#: the front door's own flags, each naming its unit; the spellings without the unit are refused by name
+URGENCY_FLAG = "--gpu_urgency_dph"
+IDLE_HOLD_FLAG = "--gpu_idle_hold_min"
+REFUSED_FLAGS = {"--gpu_urgency": URGENCY_FLAG, "--gpu_idle_hold": IDLE_HOLD_FLAG}
+UNITS = {URGENCY_FLAG: "dollars an hour, or `batch`", IDLE_HOLD_FLAG: "minutes"}
+
+
+def _flag_value(word: str, flag: str) -> str | None:
+    """`word`'s value where it is `flag=VALUE`; None where it is another word. A flag of the front door's with no
+    value, or the spelling of one without its unit, is refused, naming the spelling to type."""
+    name, _, value = word.partition("=")
+    if name in REFUSED_FLAGS and REFUSED_FLAGS[name] == flag:
+        raise SystemExit(f"front door: {name} is spelled {flag}=<{UNITS[flag]}>: the flag names its unit, "
+                         f"and the old spelling is not accepted")
+    if name != flag:
+        return None
+    if "=" not in word:
+        raise SystemExit(f"front door: {flag} takes a value in {UNITS[flag]}: {flag}=<{UNITS[flag]}>")
+    return value
+
+
 def urgency_flags(rest: list[str]) -> tuple[list[str], list[str]]:
-    """The front door's `--gpu_urgency=batch|<dollars an hour>` taken out of a command's arguments, and the Bazel flag
-    that carries it to the router (`--remote_exec_header`: no part of any action's key)."""
+    """The front door's `--gpu_urgency_dph=batch|<dollars an hour>` taken out of a command's arguments, and the Bazel
+    flag that carries it to the router (`--remote_exec_header`: no part of any action's key)."""
     kept, flags, patterns = [], [], False
     for word in rest:
-        if patterns or not word.startswith("--gpu_urgency="):
+        value = None if patterns else _flag_value(word, URGENCY_FLAG)
+        if value is None:
             kept.append(word)
             patterns = patterns or word == "--"
             continue
-        value = word.split("=", 1)[1]
         dph = URGENCIES.get(value)
         if dph is None:
             try:
                 dph = float(value)
             except ValueError:
-                raise SystemExit(f"front door: --gpu_urgency is one of {sorted(URGENCIES)} or a time value in dollars an "
-                                 f"hour, got {value!r}") from None
-        if dph < 0:
-            raise SystemExit(f"front door: --gpu_urgency's time value is at least 0, got {dph}")
+                raise SystemExit(f"front door: {URGENCY_FLAG} is dollars an hour (a number) or one of "
+                                 f"{sorted(URGENCIES)}, got {value!r}") from None
+        if not 0 <= dph < float("inf"):
+            raise SystemExit(f"front door: {URGENCY_FLAG} is dollars an hour, at least 0, got {value!r}")
         flags = [f"--remote_exec_header={TIME_VALUE_HEADER}={dph:g}"]
     return kept, flags
 
 
 def idle_hold_flags(rest: list[str]) -> tuple[list[str], list[str]]:
-    """The front door's `--gpu_idle_hold=<minutes>` (0: none) taken out of a command's arguments, and the Bazel flag that
-    carries it to the router (a header, like `urgency_flags`'s)."""
+    """The front door's `--gpu_idle_hold_min=<minutes>` (0: none) taken out of a command's arguments, and the Bazel
+    flag that carries it to the router (a header, like `urgency_flags`'s)."""
     kept, flags, patterns = [], [], False
     for word in rest:
-        if patterns or not word.startswith("--gpu_idle_hold="):
+        value = None if patterns else _flag_value(word, IDLE_HOLD_FLAG)
+        if value is None:
             kept.append(word)
             patterns = patterns or word == "--"
             continue
-        value = word.split("=", 1)[1]
         try:
             minutes = float(value)
         except ValueError:
-            raise SystemExit(f"front door: --gpu_idle_hold is the minutes a box stays after this command's last step "
-                             f"(0: none), got {value!r}") from None
+            raise SystemExit(f"front door: {IDLE_HOLD_FLAG} is the minutes a box stays after this command's last "
+                             f"step (0: none), a number, got {value!r}") from None
         if not 0 <= minutes <= 24 * 60:
-            raise SystemExit(f"front door: --gpu_idle_hold is 0 to 1440 minutes, got {minutes:g}")
+            raise SystemExit(f"front door: {IDLE_HOLD_FLAG} is 0 to 1440 minutes, got {minutes:g}")
         flags = [f"--remote_exec_header={IDLE_HOLD_HEADER}={round(minutes * 60)}"]
     return kept, flags
+
+
+def span(secs: float) -> str:
+    """A time in both its units, `5 min (300 s)`."""
+    return f"{secs / 60:g} min ({secs:g} s)"
+
+
+def _header_of(flags: list[str], header: str) -> float | None:
+    for flag in flags:
+        value = flag.removeprefix("--remote_exec_header=")
+        if value.startswith(f"{header}="):
+            return float(value.split("=", 1)[1])
+    return None
+
+
+def understood(urgency: list[str], hold: list[str]) -> list[str]:
+    """The lines the front door prints for the flags it took (`urgency_flags`' and `idle_hold_flags`' results): what
+    each was understood as, in words and in both units."""
+    from fsla_devtools.graph import boxes, boxlog
+
+    lines = []
+    dph = _header_of(urgency, TIME_VALUE_HEADER)
+    if dph is not None:
+        lines.append("gpu: batch -- the cheapest money alone" if dph == 0
+                     else f"gpu: this command's time is valued at ${dph:.2f} an hour")
+    secs = _header_of(hold, IDLE_HOLD_HEADER)
+    if secs is not None:
+        most = boxes.HOLD_SETTINGS["idle_max_secs"].default
+        lines.append(f"gpu: a box this command's steps run on is held {span(secs)} after its last step"
+                     + (f" (longer than the provider's usual most, {most / 60:g} min)" if secs > most else "")
+                     + (f" (none asked: the router still settles {boxlog.ZERO_HOLD_SECS} s between a command's steps)"
+                        if secs == 0 else ""))
+    return lines
+
+
+def hold_in_force(asked: int, event: dict) -> str:
+    """The line for a box's hold the minder logged (`hold` event: `hold` in force, `asked`: the longest any command
+    asked within the hour) where this command asked `asked` seconds: the hold in force, and why it differs from the ask."""
+    from fsla_devtools.graph import boxlog
+
+    hold, longest = int(event["hold"]), event.get("asked")
+    want = max(asked, boxlog.ZERO_HOLD_SECS) if asked == 0 else asked
+    why = ""
+    if longest is not None and hold < max(want, int(longest)):
+        why = (f", cut from the asked {span(max(want, int(longest)))} by the box's lifetime or the money left")
+    elif longest is not None and int(longest) > asked:
+        why = f", the longer hold another command asked within the last hour (this command's: {span(asked)})"
+    elif asked == 0:
+        why = ", the router's settle between a command's steps (this command asked 0)"
+    return f"gpu: the {event.get('provider')} box this command's steps run on is held {span(hold)} after its last step{why}\n"
 
 
 def overdue_ends(capacity: int, held: list[tuple[float, float, int]], ready: float) -> list[tuple[float, int]]:
