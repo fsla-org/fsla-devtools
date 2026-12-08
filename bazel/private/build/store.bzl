@@ -34,7 +34,14 @@ RECORDS = "/var/tmp/fsla-results/records"
 #: their checkout's HEAD, which the front door writes), an input of the step, so it runs again where the machine points at
 #: another store or the store's checkout moved -- `no-cache` keeps it from the disk and remote caches, never from Bazel's
 #: local action cache
-STORE_ATTRS = {"_results_store": attr.label(default = Label("//platforms:results_store"), allow_files = True)}
+#:
+#: `requires` (optional, empty by default) is THE STORE'S REQUIRED INPUTS, labels of files: the step lists them as inputs, so it
+#: cannot run unless each was built, that is unless whatever produces it succeeded -- a check's `passed` marker makes a stored
+#: result depend on the check. A required input that fails to build fails the store; one is never skipped.
+STORE_ATTRS = {
+    "_results_store": attr.label(default = Label("//platforms:results_store"), allow_files = True),
+    "requires": attr.label_list(allow_files = True, doc = "files the store step requires built: it does not run unless each was"),
+}
 
 def store_routing(kwargs = {}):
     """A store target's attributes: compatible while this machine's sandbox mounts the store (`//platforms:serves_results`,
@@ -52,7 +59,7 @@ def store_routing(kwargs = {}):
 def store_action(ctx, samples, venv = None):
     """THE STORE STEP over `samples` (sample directories, or directories of them): `<name>.stored.json`, the receipt of
     what it stored, returned. Run on the environment (`venv`'s, else the rule's), in the `store` exec group, the store's
-    identity an input (the rule's `STORE_ATTRS`)."""
+    identity an input (the rule's `STORE_ATTRS`) and so is each file its `requires` names."""
     receipt = ctx.actions.declare_file(ctx.label.name + ".stored.json")
     env = environment(ctx, venv)
     args = ctx.actions.args()
@@ -62,7 +69,7 @@ def store_action(ctx, samples, venv = None):
         #: the environment's interpreter, its launcher with its runfiles
         executable = env.tool,
         arguments = [args],
-        inputs = depset(samples + [env.key] + ctx.files._results_store),
+        inputs = depset(samples + [env.key] + ctx.files._results_store + ctx.files.requires),
         outputs = [receipt],
         exec_group = STORE,
         execution_requirements = {"no-cache": "1"},

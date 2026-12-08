@@ -18,6 +18,7 @@ load(
     "timing_entry",
 )
 load("//bazel:workspace.bzl", "tree_part")
+load(":store_inputs.bzl", "store_inputs")
 
 #: the root package's hermetic check reads these targets whole
 package(default_visibility = ["//:__pkg__"])
@@ -175,6 +176,56 @@ results_store(
     src = ":probe",
     venv = VENV,
     workspace = module_name(),
+)
+
+#: A STORE'S REQUIRED INPUTS (`requires`): a file the store step lists as an input, so it runs only where that file was built. One
+#: that builds, one that fails (the store of a required file that fails to build fails, whatever the sample), and none; `store_inputs`
+#: reads each step's inputs for `tests/test_store_requires.py`. Each is `manual` and compatible only where a store is mounted
+genrule(
+    name = "required_held",
+    outs = ["required_held.txt"],
+    cmd = "echo held > $@",
+    tags = ["manual"],
+)
+
+genrule(
+    name = "required_refused",
+    outs = ["required_refused.txt"],
+    cmd = "echo refused; false",
+    tags = ["manual"],
+)
+
+results_store(
+    name = "store_requires_held",
+    python = "@devtools_env//:python",
+    requires = [":required_held"],
+    src = ":probe",
+    venv = VENV,
+    workspace = module_name(),
+)
+
+results_store(
+    name = "store_requires_refused",
+    python = "@devtools_env//:python",
+    requires = [":required_refused"],
+    src = ":probe",
+    venv = VENV,
+    workspace = module_name(),
+)
+
+store_inputs(
+    name = "store_inputs",
+    stores = [
+        ":store_probe",
+        ":store_requires_held",
+        ":store_requires_refused",
+    ],
+    tags = ["manual"],
+    target_compatible_with = select({
+        "//platforms:serves_results": [],
+        "//conditions:default": ["//platforms:no_results_mount_here"],
+    }),
+    visibility = ["//tests:__pkg__"],
 )
 
 tree_part()

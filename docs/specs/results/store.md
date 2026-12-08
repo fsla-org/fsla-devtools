@@ -67,6 +67,8 @@ A sample carrying a `backfilled` or `migrated` mark was filed from bytes kept be
 repository kept as written, or a sample of the store's earlier layout): its bytes are its output unchanged, its `utc` the
 date they state, its provenance what they state (no host), and the mark says where they were kept.
 
+**A store requires what it names** (`requires`, a store rule's optional list of labels of files, `bazel/private/build/store.bzl`'s `STORE_ATTRS`): the store step lists each as an input, so it runs only where each was built, that is where whatever produces it succeeded; a required file whose producer fails fails the store before it runs, and none is ever skipped. A file a check writes only when the check held (a `passed` marker) makes a stored result depend on that check. With no `requires` the step is what it was.
+
 **A store lands what it stores** (Blake, 2026-12-05): after a build or test that stored a sample (the store step's `stored: <label> sample <run>` line in the command's output, read whatever the output is redirected to), the front door runs the dev config's `front_door.after_store` command, handed the labels stored now (`fsla_devtools.graph.front_door.after_store`): the machine's commit, landing and data-pin bump. A landing that exits non-zero, or cannot run, is the command's failure: the command exits non-zero (its own code where it failed itself) and says the samples stay unlanded in the store's checkout. With no `after_store` configured the command says so and exits 0.
 
 **The index** (`fsla_devtools.results.index`) is the samples as one SQLite database, derived: `samples(label, run, key,
