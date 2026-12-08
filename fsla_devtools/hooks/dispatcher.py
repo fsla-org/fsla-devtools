@@ -11,12 +11,15 @@ manifest entry marked `"parts": true` delivers its block in N slices, slice I fr
 `FSLA_HOOK_PARTS` of its environment); the other entries run in part 0 alone. Only checkouts under a root listed in
 `~/.claude/repo_hooks_roots.json` (or `--roots FILE`) run code: a cloned stranger's manifest is never executed.
 
-A checkout is also TOUCHED by a tool call that REFERENCES one of its files: a path the call USES AS A PARAMETER (a Read's
-path, a Grep's `path` and `glob`, a command's arguments, a redirection's target, a `cd` directory; a token written as a path
-in a prompt or a heredoc: `referenced`) touches the checkout it is inside. The program a command runs, a subcommand, a
-flag, a branch, a Bazel label and a word of prose are not references. Where it is unclear whether a word is a parameter
-naming a path it is taken: over-matching is accepted, under-matching is the defect, but a pattern that is only wildcards
-(`*`, `*.log`, `**/*`, `?`) names no place and is no reference; `docs/*.md` is the folder `docs`.
+A checkout is also TOUCHED by a tool call that REFERENCES one of its files: a path the call USES AS A PARAMETER (a tool's
+own path field -- a Read's path, a Grep's `path` and `glob` -- or an argument of the command line a Bash call runs, a
+redirection's target, a `cd` directory: `referenced`) touches the checkout it is inside. Text a command carries is never read
+for paths: a heredoc body, the script of `python3 -c '...'` or `bash -c "..."`, a commit message, any quoted argument of
+several words, and the string fields of a tool that name no path. The program a command runs, a subcommand, a flag, a
+branch, a Bazel label and a word of prose are not references either. Where it is unclear whether a word is a parameter naming
+a path it is taken: over-matching in the arguments is accepted, but a pattern that is only wildcards (`*`, `*.log`, `**/*`,
+`?`) names no place and is no reference; `docs/*.md` is the folder `docs`. A path a script body names is missed on purpose:
+the agent's next direct touch of the file matches.
 A merely touched checkout runs only the manifest entries that declare `"references": true` (the context-injecting
 hooks); the refusing hooks run where a call works (`places`) exactly as before.
 This file is fsla-devtools' one copy: `fsla_devtools.hooks.install` installs it as the user's
@@ -34,20 +37,23 @@ MANIFEST = Path(".claude") / "action-hooks.json"
 SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
 CHDIR = re.compile(r"^(?:cd|pushd)\s+(\S+)$")
 GIT_C = re.compile(r"\bgit\s+-C\s+(\S+)")
-#: a path-like word of a text: letters, digits, `_ . / ~ * ?` and `-` (a quote, space, bracket, `=`, `:` or `,` ends one)
-WORD = re.compile(r"[\w./~*?-]+")
 #: an option glued to its path (`-I/x`, `-C~/x`)
 GLUED = re.compile(r"^-+[A-Za-z](?=[/~])")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
 NUMBER = re.compile(r"^[\d.]+[smhd]?$")
-QUOTED = re.compile(r"[\"']([^\"'\n]{2,300})[\"']")
 LINE = re.compile(r":\d+(?::\d+)?$")
 #: the tool fields whose job is to name a path (a Glob's `pattern` too)
 PATH_FIELDS = frozenset({"file_path", "notebook_path", "path", "paths", "glob", "files", "file_paths", "directory", "dir"})
 #: the words before the command that runs: skipped, with their own flags and numbers
 WRAPPERS = frozenset({"timeout", "env", "sudo", "xargs", "time", "nohup", "nice", "command", "exec", "stdbuf", "ionice"})
-SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
+#: the commands that take a script as an argument, with the letters of the flags that introduce it (`-c`, `-lc`, `-pe`): the
+#: script's text is not a parameter
+SCRIPT_FLAGS = {**dict.fromkeys(("bash", "sh", "zsh", "dash"), "c"), "perl": "eE", "ruby": "e", "node": "ep", "php": "r",
+                "sed": "e"}
+PYTHON = re.compile(r"python[\d.]*")
+#: the flags whose value is prose, never a path (git's `-m`, `--message`, as in `git commit -am "..."`)
+MESSAGE = re.compile(r"--message|-[A-Za-z]*m")
 #: the commands whose plain-word arguments name files and folders; git's subcommands that do
 PATH_COMMANDS = frozenset({
     "ls", "find", "tree", "du", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "ag", "fd", "sed", "awk", "cp",
@@ -148,11 +154,12 @@ def tokens(text: str) -> list[str]:
 
 def parameters(command: str, start: Path) -> Iterator[tuple[str, list[Path], str]]:
     """What a shell command passes as a parameter, as (text, the directories it may be relative to, kind): kind `path` a
-    word that names a path (a redirection's target, a `cd` directory, a word with a `/` or a file extension), `bare` a
-    word that may be a name beside the call, `free` an argument of several words or a heredoc body (script or prose text).
-    Not parameters: a command's own name (a path-like one is), the words of its subcommand and flags, a Bazel label, a URL."""
-    text, bodies = flatten(command)
-    here, bases_seen = start, [start]
+    word that names a path (a redirection's target, a `cd` directory, a word with a `/` or a file extension), `folder` a
+    plain word where the command takes paths, `bare` a word that may be a name beside the call. Not parameters: a command's
+    own name (a path-like one is), the words of its subcommand and flags, a Bazel label, a URL, a heredoc body, the script of
+    `-c` / `-e`, a message (`git commit -m`) and any argument of several words (quoted prose)."""
+    text, _ = flatten(command)
+    here = start
     for words in segments(tokens(text)):
         bases = [here, start]
         words, targets = redirections(words)
@@ -175,30 +182,28 @@ def parameters(command: str, start: Path) -> Iterator[tuple[str, list[Path], str
             if there:
                 yield there[0], bases, "path"
                 here = here / os.path.expanduser(there[0])
-                bases_seen.append(here)
             continue
         sub = ""
         if base == "git":
             if "-C" in args and args.index("-C") + 1 < len(args):
                 bases.insert(0, here / os.path.expanduser(args[args.index("-C") + 1]))
-                bases_seen.append(bases[0])
             sub = next((a for a in args if not a.startswith("-") and a != (args[args.index("-C") + 1] if "-C" in args and
                                                                          args.index("-C") + 1 < len(args) else None)), "")
-        after_dashes = False
-        for n, arg in enumerate(args):
-            if arg == "--":
+        after_dashes, prose = False, False
+        flags = SCRIPT_FLAGS.get(base, "c" if PYTHON.fullmatch(base) else "")
+        for arg in args:
+            if prose:
+                prose = False
+            elif arg == "--":
                 after_dashes = True
             elif arg.startswith("-") and not after_dashes:
                 value = arg.split("=", 1)[1] if "=" in arg else GLUED.sub("", arg) if GLUED.match(arg) else ""
                 if value and ("/" in value or value.startswith("~")):
                     yield value, bases, "path"
-                if base in SHELLS and "c" in arg.lstrip("-") and not arg.startswith("--") and n + 1 < len(args):
-                    yield from parameters(args[n + 1], here)
-                    args = [*args[: n + 1], "", *args[n + 2 :]]
-            elif arg and arg != sub:
+                prose = "=" not in arg and (bool(flags) and re.fullmatch(r"-[A-Za-z]+", arg) is not None and arg[-1] in flags
+                                            or base == "git" and MESSAGE.fullmatch(arg) is not None)
+            elif arg and arg != sub and not re.search(r"\s", arg):
                 yield arg, bases, kind_of(arg, base, sub, after_dashes)
-    for body in bodies:
-        yield body, bases_seen, "free"
 
 
 def nameless(word: str) -> bool:
@@ -210,10 +215,8 @@ def nameless(word: str) -> bool:
 
 
 def kind_of(arg: str, command: str, sub: str, after_dashes: bool) -> str:
-    """How a word of a command's arguments is read: `free` text of several words, `path` for a word with a `/` or a file
-    extension, `bare` for a plain word (a folder only for a command that takes paths)."""
-    if re.search(r"\s", arg):
-        return "free"
+    """How a word of a command's arguments is read: `path` for a word with a `/` or a file extension, `folder` or `bare` for
+    a plain word (a folder only for a command that takes paths)."""
     if "/" in arg or arg.startswith("~") or arg.rsplit(".", 1)[-1] in FILE_EXTENSIONS and "." in arg:
         return "path"
     if command == "git":
@@ -256,12 +259,12 @@ def referenced(call: dict) -> list[Path]:
     """The paths a tool call uses as a PARAMETER, absolute and normalised, each once, in order of appearance: a field whose
     job is to name a path (a `file_path`, a `path`, a `glob`, a Glob's `pattern`, a `notebook_path`); in a Bash command a
     redirection's target, a `cd` / `pushd` / `git -C` directory, a path-like argument and a plain-word argument of a command
-    that takes paths (a folder) or that exists beside the call (a file); in a heredoc body, an argument of several words or
-    any other text, a token written as a path (a `/` and an absolute one, an existing file or a file extension, or a quoted
-    string that names one). NOT a reference: a command's own name (`bazel`, `python3`), a subcommand, a flag, a branch or a
-    word of prose that equals a name, a Bazel label (`//pkg:target`: it names a build target and not a file, and a target
-    reaches its docs by the files an edit names), a URL. Where it is unsure a word is taken. At most MAX_PATHS paths, and
-    MAX_TEXT characters of text, are read."""
+    that takes paths (a folder) or that exists beside the call (a file). NOT a reference: any other string field of a tool; a
+    command's own name (`bazel`, `python3`), a subcommand, a flag, a branch or a word of prose that equals a name, a Bazel
+    label (`//pkg:target`: it names a build target and not a file, and a target reaches its docs by the files an edit
+    names), a URL; the text a command carries -- a heredoc body, the script of `python3 -c` or `bash -c`, a commit message, a
+    quoted argument of several words. Where it is unsure an argument is taken. At most MAX_PATHS paths, and MAX_TEXT
+    characters of text, are read."""
     start = Path(call.get("cwd") or os.getcwd())
     args = call.get("tool_input") or {}
     home = str(Path.home())
@@ -272,19 +275,6 @@ def referenced(call: dict) -> list[Path]:
         word = word.replace("${HOME}", home).replace("$HOME", home)
         word = LINE.sub("", GLUED.sub("", word)).rstrip(".,;")
         if len(word) < 2 or len(out) >= MAX_PATHS or "://" in word or word.startswith(("//", "@")):
-            return
-        if kind in ("free", "text"):
-            quoted = [m.group(1) for m in QUOTED.finditer(word)] if kind == "free" else []
-            for piece in [*quoted, *WORD.findall(word)]:
-                slashed = "/" in piece or piece.startswith("~")
-                if slashed and piece.strip("/.") and not piece.startswith("//"):
-                    if nameless(piece):
-                        continue
-                    absolute = piece.startswith(("/", "~"))
-                    for base in bases:
-                        path = os.path.normpath(os.path.join(base, os.path.expanduser(piece)))
-                        if absolute or piece in quoted or os.path.isfile(path) or piece.rsplit(".", 1)[-1] in FILE_EXTENSIONS:
-                            out.setdefault(path, None)
             return
         slashed = "/" in word or word.startswith("~")
         if slashed and not word.strip("/.") or nameless(word):
@@ -317,8 +307,6 @@ def referenced(call: dict) -> list[Path]:
             elif tool == "Bash" and key == "command":
                 for text, bases, kind in parameters(value, start):
                     add(text, bases, kind)
-            else:
-                add(value, [start], "text")
 
     walk(args, "", str(call.get("tool_name") or ""))
     return [Path(p) for p in out]

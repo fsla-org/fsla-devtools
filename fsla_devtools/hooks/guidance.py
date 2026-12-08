@@ -1,12 +1,13 @@
 """The guidance hooks' edit-time notes, every repository's. Two keys, each advisory context and never a refusal:
 
 - ITS TEXT TRIGGERS (a repository's data file, `bazel/checker_guidance.json` in fsla): when ANY tool call references a kernel
-  source (`csrc/**/*.cu*`; a referenced directory that holds some counts) -- by its path, in a command's text, a prompt, any
-  string of its input -- inject the lines of the file whose `triggers` -- regexes over source -- the call's text matches, each
+  source (`csrc/**/*.cu*`; a referenced directory that holds some counts) -- by a path field of its input or an argument of the
+  command line (`fsla_devtools.hooks.dispatcher.referenced`; the body of a script is no reference) -- inject the lines of the
+  file whose `triggers` -- regexes over source -- the call's text matches, each
   the rule of warpline's checker (the entry's key) and the repository's `guidance` for it: the atom or practice, the standards
   anchor, the record of its evidence. A malformed table or an unreadable file injects nothing. The text is an Edit's
   `new_string`, a MultiEdit's every `new_string` and a Write's `content`; for any other call, every string of its input (a
-  Bash command's whole text, heredoc bodies included).
+  Bash command's whole text, heredoc bodies included: they decide which lines fire, never whether the call is read).
 - ITS PATH: when a Write, or a Bash command (`>`, `>>`, `tee`, `touch`, `cp`, `mv`, `install`, a Python `open(path, "w")` or
   `.write_text`), creates a file under a repository's `tools/`, `bazel/` or `measure/`, inject the ownership rule in
   three lines -- does this already exist in warpline or fsla-devtools? -- and the rule page's path

@@ -49,8 +49,8 @@ dispatcher at the user level and `check` has a row that it is current, wired and
 `.claude/action-hooks.json` entries in two kinds of checkout. A checkout a call WORKS IN (a Bash command's directory, each `cd` and
 `git -C` in it, an edited file's path) runs every entry whose `matcher` matches the tool, the refusing hooks among them. A
 checkout a call merely REFERENCES -- a path the call uses as a parameter (a Read's path, a Grep's `path` or `glob`, a command's
-arguments and redirections, a token written as a path in a prompt; not the program a command runs, a subcommand, a word of
-prose or a Bazel label) -- runs only the entries that declare `"references": true`, the hooks
+arguments and redirections; not the program a command runs, a subcommand, the body of a heredoc or an inline script, a message,
+a word of prose or a Bazel label) -- runs only the entries that declare `"references": true`, the hooks
 that add context (the rules hook, the guidance hook); a referenced checkout's refusing hooks never run for a call that does not
 work there. Claude Code saves a hook's added context over 10,000 characters to a file and shows a preview, each hook output measured on its
 own: so `init` registers the dispatcher N times in the user's settings (`--part I --parts N`), an entry marked `"parts": true`

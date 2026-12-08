@@ -54,18 +54,20 @@ repository, every rule and spec whose globs match it is put in the agent's conte
 enforcement, the guide, the body -- once a session and agent. A call references a path only where the call USES IT AS A PARAMETER
 (`fsla_devtools.hooks.dispatcher.referenced`): a tool field whose job is to name a path (a Read's, an Edit's or a NotebookEdit's
 `file_path` or `notebook_path`, a Grep's `path` and `glob`, a Glob's `pattern`); in a Bash command an argument of a command, a
-redirection's target, a `cd` / `pushd` / `git -C` directory; in script text a command carries (a heredoc body, a `-c` string) a
-quoted string that names a path; in an Agent's prompt or any other free text only a token written as a path (a `/` and an
-absolute path, an existing file or a file extension). NOT a reference: the program a command runs (`bazel`, `python3`, after
+redirection's target, a `cd` / `pushd` / `git -C` directory (`cd dir && tool file` takes both against the call's directory). The
+text a command carries is never read for paths: not a heredoc body, not the script of `python3 -c '...'`, `perl -e` or `bash -c "..."`,
+not a message (`git commit -m "..."`), not a quoted argument of several words, and no string of a tool's input but the fields that
+name a path (an Agent's prompt names none). A path only a script body names is missed on purpose: the agent's next direct touch of
+the file matches. NOT a reference: the program a command runs (`bazel`, `python3`, after
 `cd x &&`, `;`, `|`, `timeout N`, `env VAR=..`, `sudo`, `xargs`, `time`, `nohup`), a subcommand or a flag, a branch
-(`git checkout -b bazel`), a word of prose (a commit message, a prompt) that equals a name, a Bazel label (`//pkg:target`
+(`git checkout -b bazel`), a word of prose that equals a name, a Bazel label (`//pkg:target`
 names a build target, not a file; a target's docs reach the agent by the files an edit or a read names), a URL. A plain word
 (no `/`, no extension) names a folder only as an argument of a command that takes paths (`ls bazel`, `git add -- bazel`) and a
 file only where one of that name is beside the call. Relative paths are taken against the call's working directory, each
-directory a command `cd`s into and each `git -C` directory. Nothing is run: the text is read. A pattern that is only wildcards, with no directory part and no literal stem (`*`, `*.log`, `**/*`, `?`), names no place and
+directory a command `cd`s into and each `git -C` directory. Nothing is run: the command line is read. A pattern that is only wildcards, with no directory part and no literal stem (`*`, `*.log`, `**/*`, `?`), names no place and
 is no reference (a Glob's `pattern` and a Grep's `glob` too, unless a `path` anchors it); `docs/rules/*.md` is the folder
 `docs/rules`, and `/abs/dir/*.out` the directory `/abs/dir`, a reference only inside a listed checkout. Where it is unclear whether a
-word is a parameter naming a path it is taken: over-matching is accepted, under-matching is the defect. A referenced
+argument of the command line names a path it is taken: over-matching in the arguments is accepted. A referenced
 directory or glob (`csrc/`, `csrc/**/*.cu`) shows the docs whose globs reach under it, in the same slices. A call that names no path of the
 repository shows nothing, and an error in reading a call shows nothing and lets the call through.
 
@@ -80,8 +82,10 @@ run the dispatcher N times (`--part I --parts N`), each run runs the hooks marke
 prints slice I (the first part to run builds the block and marks the docs shown; the others read it from a small file of the
 state folder, keyed by the call, that the last one removes; a part with no slice prints nothing). The slices are cut at doc
 boundaries, most specific docs first (a doc whose globs name the file or its folder before a repository-wide one); a doc longer
-than a slice, or one that must fill the room a slice has left, is cut at its section headings (then its blank lines) with a
-`(continues)` line and a `(continued)` heading, never mid-paragraph. A doc is marked shown only when its whole text went out
+than a slice, or one that must fill the room a slice has left, is cut at its section headings (then its blank lines), never mid-paragraph. THE SLICES ARRIVE IN NO FIXED ORDER (the N hook entries run
+in parallel and the harness gives their outputs as each ends), so every slice stands alone: it says so in its header, and every
+piece of a doc cut across slices opens with the doc's kind, id and statement and its place (`piece 2 of 5`), carries whole
+sections, and says nothing of continuing or continued. A doc is marked shown only when its whole text went out
 in a slice. What N slices cannot carry is named in the last slice (the docs and their pages) and left unmarked, so a later
 call that names its file shows it. N is not typed: `init` computes it from the docs of every repository of the machine (the
 largest block any one tracked file gets, divided by 6,000 characters, rounded up, plus one slice), `check` has a row that

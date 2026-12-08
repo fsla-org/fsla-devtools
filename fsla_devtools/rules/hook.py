@@ -41,6 +41,8 @@ GUIDANCE_ROOM = 1400
 NOTICE = 3800
 #: the piece size of a doc cut to fill the room a slice has left, and the room a slice must have left to take a doc in them
 FINE = 2000
+#: the room a piece of a doc cut across slices leaves for the line that names the doc, its statement and its place
+PIECE_HEADER = 400
 #: the text one slice is counted to carry when the slices a block needs are counted (a doc's pieces leave some of each
 #: slice empty)
 PER_SLICE = 6000
@@ -172,11 +174,12 @@ def sections(text: str) -> list[str]:
 
 def chunks(doc: Doc, text: str, limit: int) -> list[str]:
     """A doc's text in pieces of at most `limit` characters: whole where it fits, else cut at its section headings, and a
-    section longer than that at its blank lines (outside code fences), then at its lines; a piece that continues says so, and
-    each later piece opens by naming the doc."""
+    section longer than that at its blank lines (outside code fences), then at its lines. The slices of a call reach the agent
+    in no fixed order, so every piece stands alone: it opens with the doc's kind, id, statement and its place (`piece 2 of 5`),
+    and no piece says it continues or continued."""
     if len(text) <= limit:
         return [text]
-    room = limit - 120
+    room = limit - PIECE_HEADER
     pieces: list[str] = []
     for section in sections(text):
         if len(section) <= room:
@@ -201,8 +204,9 @@ def chunks(doc: Doc, text: str, limit: int) -> list[str]:
             current = ""
         current = f"{current}\n{piece}" if current else piece
     out.append(current)
-    return [(f"\n== {doc.kind} {doc.id} (continued)\n" if n else "") + c + ("\n(continues)" if n < len(out) - 1 else "")
-            for n, c in enumerate(out)]
+    head = f"\n== {doc.kind} {doc.id}: {doc.statement}"
+    return [f"\n== {doc.kind} {doc.id} (piece {n + 1} of {len(out)}): {doc.statement}"
+            + (c[len(head):] if c.startswith(head) else "\n" + c) for n, c in enumerate(out)]
 
 
 def pack(units: list[tuple[Doc, list[str], list[str]]], capacities: list[int],
@@ -295,8 +299,9 @@ def blocks(call: dict, root: Path, parts: int, part_room: int = SLICE) -> list[s
         count = len(placed)
         out = []
         for n, pieces in enumerate(placed):
-            head = (f"{title} (each shown once this session; the change keeps every one; part {n + 1} of {count}):"
-                    if n == 0 else f"RULES AND SPECS, part {n + 1} of {count}:")
+            head = (f"{title} (each shown once this session; the change keeps every one; part {n + 1} of {count}, "
+                    "parts may arrive in any order):" if n == 0 else
+                    f"RULES AND SPECS, part {n + 1} of {count} (parts may arrive in any order):")
             out.append(head + "\n" + "\n".join(pieces))
         if left:
             lines = [f"NOT DELIVERED, too long for {parts} parts (not marked shown: a later call naming their paths shows "
