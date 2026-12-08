@@ -223,6 +223,12 @@ def machine_rc() -> Path:
         #: the caches' bounds: the disk cache's size, the extracted repositories' age
         + (f"common --experimental_disk_cache_gc_max_size={gb}G\n"
            if (gb := config.machine('front_door.disk_cache_gc_max_size')) is not None else "")
+        #: Bazel collects the disk cache only once a server has idled `--experimental_disk_cache_gc_idle_delay` (five minutes);
+        #: a server that exits after `server_idle_secs` (three minutes) never idles that long, and the cache grew to 14 GiB
+        #: against 8: the collection starts after a third of the server's idle life, with the rest left to finish it
+        + (f"common --experimental_disk_cache_gc_idle_delay={max(1, secs // 3)}s\n"
+           if config.machine('front_door.disk_cache_gc_max_size') is not None
+           and (secs := config.machine('front_door.server_idle_secs')) is not None else "")
         + (f"common --repo_contents_cache_gc_max_age={days}d\n"
            if (days := config.machine('front_door.repo_contents_cache_gc_max_age')) is not None else "")
         #: the machine's devices, as the config names them (fsla_devtools.graph.devices): the `host_gpu` repository's input

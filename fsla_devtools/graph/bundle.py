@@ -372,12 +372,44 @@ def _size(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink())
 
 
+def _checkouts(cache: Path) -> list[tuple[float, Path]]:
+    """The finished checkouts of commits under `cache/checkouts`, least recently made first."""
+    root = cache / "checkouts"
+    if not root.is_dir():
+        return []
+    return sorted((done.stat().st_mtime, root / done.name.removesuffix(".complete")) for done in root.glob("*.complete")
+                  if (root / done.name.removesuffix(".complete")).is_dir())
+
+
+def _remove_checkout(checkout: Path) -> bool:
+    """The checkout of a commit, its marks and its lock gone, unless a fetch of it holds the lock; whether it went."""
+    with open(checkout.with_name(checkout.name + ".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        checkout.with_name(checkout.name + ".complete").unlink(missing_ok=True)
+        shutil.rmtree(checkout, ignore_errors=True)
+        checkout.with_name(checkout.name + ".lock").unlink(missing_ok=True)
+    return True
+
+
 def sweep(cache: Path, max_bytes: int, keep: str) -> list[str]:
-    """The cache's bundles held to `max_bytes`, the least recently built or reused first, never `keep`; a pointer to a
-    swept bundle is a miss, whose refusal names the build."""
+    """The cache held to `max_bytes`, the least recently built or reused first, never `keep`: its commits' checkouts
+    first (a checkout is only the source a bundle was built from, made again when a build needs it; 2026-12-08: 71 of them
+    sat uncounted, each with an output base of a quarter of a GiB), then its bundles; a pointer to a swept bundle is a
+    miss, whose refusal names the build."""
     held = [(p.stat().st_mtime, p) for p in cache.iterdir() if re.fullmatch(r"[0-9a-f]{64}", p.name)]
     sizes = {p: _size(p) for _, p in held}
+    checkouts = _checkouts(cache)
+    sizes.update({p: _size(p) for _, p in checkouts})
     total, swept = sum(sizes.values()), []
+    for _, p in checkouts:
+        if total <= max_bytes:
+            break
+        if _remove_checkout(p):
+            total -= sizes[p]
+            swept.append(p.name)
     for _, p in sorted(held):
         if total <= max_bytes:
             break

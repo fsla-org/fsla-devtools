@@ -68,7 +68,8 @@ Null `front_door.downloads_max_age_days` trims nothing.
 
 **Bazel's caches are bounded** (the machine's rc file, from the dev config): the shared disk cache at
 `front_door.disk_cache_gc_max_size` (8 GiB, `--experimental_disk_cache_gc_max_size`), which Bazel collects once a server has
-idled, and the extracted repositories at `front_door.repo_contents_cache_gc_max_age` (3 days unused,
+idled (`--experimental_disk_cache_gc_idle_delay`, which the rc sets to a third of `front_door.server_idle_secs`: Bazel's own five
+minutes outlast a server that exits after three, and the cache stood at 14 GiB against its 8 with the collection never run), and the extracted repositories at `front_door.repo_contents_cache_gc_max_age` (3 days unused,
 `--repo_contents_cache_gc_max_age`), since each move of a module's pin extracts its toolkits again (the cache reached
 28 GB without it). Null leaves either unbounded. An idle Bazel server exits after `front_door.server_idle_secs` (180, `startup --max_idle_secs`; null leaves Bazel's three
 hours; a command's own `--max_idle_secs` wins, the merge queue's lanes' five minutes).
@@ -90,13 +91,17 @@ deleted. An entry is `contents/<hash>/<uuid>` with its `<uuid>.recorded_inputs`,
 it on each use) is its last use. An entry a live server's output base links to is never deleted: the trim reads each
 output base's `external/` symlinks (under `front_door.bazel_output_roots`) for each whose `server/server.pid.txt` names a
 running process. A deleted entry is extracted again when a fetch needs it. Null `front_door.repo_contents_max_gb` trims
-nothing. Where the cache is still over the cap after the trim, because the running servers' bases link the surplus, the
+nothing. A look the running servers held over the cap is repeated after a quarter of an hour (`contents.RETRY`) instead of an hour:
+the servers exit after minutes, and a look an hour later again lands among the next ones (a server's `external/` keeps a name
+for a repository its graph stopped using, so one long-lived base, the merge queue's, links most of the cache while it runs). Where the cache is still over the cap after the trim, because the running servers' bases link the surplus, the
 trim says so (2026-12-08: 38 GB against 20, and not a line said): how far over, the repositories and bytes those servers
 hold, and the servers; it ends when they do.
 
 <a id="the-stale-trim"></a>**What nothing uses** (2026-12-08). At most once an hour, under a lock, the front door also removes
 (`disk.stale`) each Bazel output base under `front_door.bazel_output_roots` whose `DO_NOT_BUILD_HERE` names a workspace
 folder that is gone and whose `server/server.pid.txt` names no running process (a base without the marker is left), and
+each output base of a bundle checkout (`build_cache`'s `bundles/checkouts/<commit>`, whose server is shut down when its build ends) whose
+server is not running and which has gone unused for six hours (`stale.BUNDLE_IDLE`), and
 each build-cache entry no code of the four repositories reads or writes any more (`stale.RETIRED`: `keys`, the keyed
 engine's results; not `pycache`, which `bazel run //:dev_env` (`fsla_devtools/machine.py`) points `sys.pycache_prefix` at), and prints a line for each.
 
