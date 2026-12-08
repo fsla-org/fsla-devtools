@@ -15,9 +15,10 @@ A checkout is also TOUCHED by a tool call that REFERENCES one of its files: a pa
 path, a Grep's `path` and `glob`, a command's arguments, a redirection's target, a `cd` directory; a token written as a path
 in a prompt or a heredoc: `referenced`) touches the checkout it is inside. The program a command runs, a subcommand, a
 flag, a branch, a Bazel label and a word of prose are not references. Where it is unclear whether a word is a parameter
-naming a path it is taken: over-matching is accepted, under-matching is the defect. A merely touched checkout runs only the
-manifest entries that declare `"references": true` (the context-injecting hooks); the refusing hooks run where a call works
-(`places`) exactly as before.
+naming a path it is taken: over-matching is accepted, under-matching is the defect, but a pattern that is only wildcards
+(`*`, `*.log`, `**/*`, `?`) names no place and is no reference; `docs/*.md` is the folder `docs`.
+A merely touched checkout runs only the manifest entries that declare `"references": true` (the context-injecting
+hooks); the refusing hooks run where a call works (`places`) exactly as before.
 This file is fsla-devtools' one copy: `fsla_devtools.hooks.install` installs it as the user's
 `~/.claude/hooks/repo_hooks.py`. It imports nothing of the package: it runs from the user's directory."""
 import json
@@ -200,6 +201,14 @@ def parameters(command: str, start: Path) -> Iterator[tuple[str, list[Path], str
         yield body, bases_seen, "free"
 
 
+def nameless(word: str) -> bool:
+    """A word that is only wildcards: no directory with a literal name and no literal stem in any segment (`*`, `*.log`,
+    `**/*`, `?`, `./*.out`). It names no place, so it is no reference; `docs/*.md` and `/abs/dir/*.out` name one."""
+    segments = [s for s in word.split("/") if s not in ("", ".")]
+    return bool(segments) and all(not re.sub(r"[*?\[\]]+|\.[^./*?\[\]]*$", "", s).strip(".") for s in segments) and any(
+        c in word for c in "*?[")
+
+
 def kind_of(arg: str, command: str, sub: str, after_dashes: bool) -> str:
     """How a word of a command's arguments is read: `free` text of several words, `path` for a word with a `/` or a file
     extension, `bare` for a plain word (a folder only for a command that takes paths)."""
@@ -269,6 +278,8 @@ def referenced(call: dict) -> list[Path]:
             for piece in [*quoted, *WORD.findall(word)]:
                 slashed = "/" in piece or piece.startswith("~")
                 if slashed and piece.strip("/.") and not piece.startswith("//"):
+                    if nameless(piece):
+                        continue
                     absolute = piece.startswith(("/", "~"))
                     for base in bases:
                         path = os.path.normpath(os.path.join(base, os.path.expanduser(piece)))
@@ -276,7 +287,7 @@ def referenced(call: dict) -> list[Path]:
                             out.setdefault(path, None)
             return
         slashed = "/" in word or word.startswith("~")
-        if slashed and not word.strip("/."):
+        if slashed and not word.strip("/.") or nameless(word):
             return
         expanded = os.path.expanduser(word)
         for base in bases:

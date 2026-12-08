@@ -62,7 +62,9 @@ absolute path, an existing file or a file extension). NOT a reference: the progr
 names a build target, not a file; a target's docs reach the agent by the files an edit or a read names), a URL. A plain word
 (no `/`, no extension) names a folder only as an argument of a command that takes paths (`ls bazel`, `git add -- bazel`) and a
 file only where one of that name is beside the call. Relative paths are taken against the call's working directory, each
-directory a command `cd`s into and each `git -C` directory. Nothing is run: the text is read. Where it is unclear whether a
+directory a command `cd`s into and each `git -C` directory. Nothing is run: the text is read. A pattern that is only wildcards, with no directory part and no literal stem (`*`, `*.log`, `**/*`, `?`), names no place and
+is no reference (a Glob's `pattern` and a Grep's `glob` too, unless a `path` anchors it); `docs/rules/*.md` is the folder
+`docs/rules`, and `/abs/dir/*.out` the directory `/abs/dir`, a reference only inside a listed checkout. Where it is unclear whether a
 word is a parameter naming a path it is taken: over-matching is accepted, under-matching is the defect. A referenced
 directory or glob (`csrc/`, `csrc/**/*.cu`) shows the docs whose globs reach under it, in the same slices. A call that names no path of the
 repository shows nothing, and an error in reading a call shows nothing and lets the call through.
