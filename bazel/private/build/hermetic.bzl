@@ -119,7 +119,7 @@ _HERMETIC_TEST = """\
 # the hermetic check (fsla_devtools' hermetic_test): the actions under the gate's targets, the lockfile's recorded inputs,
 # the settings and the repository rules' Starlark, against the allowlists
 set -euo pipefail
-{interpreter} --rows {rows} --lock {lock} --bazelrc {bazelrc} --sources {sources} {allowlists}{cc}{sandbox}
+{interpreter} --rows {rows} --lock {lock} --bazelrc {bazelrc} --sources {sources} {allowlists}{cc}{sandbox}{runs}
 """
 
 #: the check on an environment's venv, which carries this module's package
@@ -167,6 +167,7 @@ def _hermetic_test_impl(ctx):
         allowlists = " ".join(["--allowlist " + shell.quote(f.short_path) for f in allowlists]),
         cc = " --cc" if ctx.attr.cc else "",
         sandbox = " --sandbox" if ctx.attr.sandbox else "",
+        runs = "" if ctx.attr.runs else " --no-runs",
     ), is_executable = True)
     files = rows + starlark + env + allowlists + [rows_list, sources_list, ctx.file.lock, ctx.file.bazelrc]
     return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files = files).merge(runfiles))]
@@ -182,6 +183,8 @@ _hermetic_test = rule(
         "bazelrc": attr.label(mandatory = True, allow_single_file = True, doc = "the workspace's .bazelrc"),
         "sources": attr.label_list(allow_files = True, doc = "the Starlark the repository rules are written in"),
         "cc": attr.bool(doc = "the workspace compiles C++: its one toolchain is the pinned one"),
+        "runs": attr.bool(default = True, doc = "the allowlists' `runs` are held to these targets (the repository's own " +
+                                                "check; a package's tests' check reads its tests alone)"),
         "sandbox": attr.bool(doc = "the workspace's actions run on the router's workers: its rc's flags, and every " +
                                    "opt-out tag, are checked against the allowlists"),
         "venv": attr.label(allow_files = True, doc = "the environment, by label (its `flags.bzl`'s `VENV`), the check's interpreter"),
@@ -213,3 +216,15 @@ def hermetic_test(name, targets, venv = None, allowlist = None, cc = False, tree
         check = check,
         **kwargs
     )
+
+def package_hermetic_test(name = "hermetic", **kwargs):
+    """THE HERMETIC CHECK OF A PACKAGE'S TESTS: `hermetic_test` over every test the package has made when it is called (the
+    last call of the BUILD file), found by `native.existing_rules()`, so a test the package gains is read with no list to
+    keep; its other arguments are `hermetic_test`'s. A repository's `targets` name no test of such a package."""
+    #: a test is a rule whose kind ends in `_test` (Bazel's own requirement); another hermetic check is no target of this one
+    tests = sorted([":" + rule for rule, attrs in native.existing_rules().items()
+                    if attrs["kind"].endswith("_test") and attrs["kind"] != "_hermetic_test" and rule != name])
+    if not tests:
+        fail("%s: the package has made no test yet: call `package_hermetic_test` last in its BUILD file" % name)
+    #: the allowlist's `runs` name the repository's run targets, which its own check reads
+    hermetic_test(name = name, targets = tests, runs = False, **kwargs)

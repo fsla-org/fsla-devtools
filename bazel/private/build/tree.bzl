@@ -5,7 +5,7 @@ the tree (`tree_part`).
 load("@bazel_skylib//lib:shell.bzl", "shell")
 load(":common.bzl", "REPOS_DOC", "VENV_ATTR", "environment", "repo_exports", "venv_line")
 load(":gpu.bzl", "BACKEND", "backend", "device_environment", "needs_compatibility", "needs_constraints")
-load(":tier.bzl", "GPU")
+load(":tier.bzl", "DEVICE_TAG", "GPU")
 
 _TREE_TEST = """\
 #!/bin/bash
@@ -69,12 +69,12 @@ _device_tree_test = rule(
 def tree_test(name, needs = [], tags = [], **kwargs):
     """A check over the tree's tracked files. With `needs` (gpu.bzl's `NEEDS`; `["gpu_device"]` for a device of any
     architecture) it runs on a device, routed to the first execution platform that has them -- in the hermetic sandbox
-    here, with the driver mounted, or on an executor -- and takes the GPU resource (`GPU`); a machine that serves none
-    skips it."""
+    here, with the driver mounted, or on an executor -- and takes the GPU resource (`GPU`) and the `gpu` tag; a machine
+    that serves none skips it."""
     if not needs:
         _tree_test(name = name, tags = tags, **kwargs)
         return
-    _device_tree_test(name = name, needs = needs, tags = tags + [GPU],
+    _device_tree_test(name = name, needs = needs, tags = tags + [GPU, DEVICE_TAG],
                       exec_group_compatible_with = {"test": needs_constraints(name, needs)},
                       target_compatible_with = needs_compatibility(needs), **kwargs)
 

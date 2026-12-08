@@ -1,7 +1,11 @@
-"""THE UNIT TESTS, one target a test file: each runs the suite (`fsla_devtools.graph.suite`, unittest's discovery failing when it finds nothing) on its own file, over the directories its module imports (reached by its imports) and what it reads;
-the cpu files are `:unit`, the device's `:device`."""
+"""THE UNIT TESTS, one target a test file, each tagged `unit` (`unit_test`): each runs the suite (`fsla_devtools.graph.suite`, unittest's discovery failing
+when it finds nothing) on its own file, over the directories its module imports (reached by its imports) and what it reads. The device's
+(`device_*.py`: the cells realized on the card, torch's CUDA runtime through the driver, and the timing session's memory pass) need a device of any
+architecture (`gpu_device`) and are tagged `gpu` by it: the first execution platform with one runs them, on this machine's platform in the hermetic
+sandbox with the driver mounted or on an executor's, and a machine with none skips them. `bazel test //... --test_tag_filters=unit,-gpu` runs the
+host's, `--test_tag_filters=gpu` the device's; `bazel test //tests:test_agent` runs one."""
 
-load("//bazel:workspace.bzl", "tree_part", "tree_test")
+load("//bazel:workspace.bzl", "package_hermetic_test", "tree_part", "unit_test")
 
 package(default_visibility = ["//:__pkg__"])
 
@@ -10,7 +14,7 @@ exports_files(
     visibility = ["//tests/rules:__pkg__"],
 )
 
-tree_test(
+unit_test(
     name = "device_cells",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "device_cells.py"],
@@ -24,7 +28,7 @@ tree_test(
     needs = ["gpu_device"],
 )
 
-tree_test(
+unit_test(
     name = "device_session",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "device_session.py"],
@@ -47,7 +51,19 @@ tree_test(
     needs = ["gpu_device"],
 )
 
-tree_test(
+unit_test(
+    name = "test_aggregates",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_aggregates.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_aggregates.py",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_agent",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_agent.py"],
@@ -63,7 +79,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_box_modal",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_box_modal.py"],
@@ -84,7 +100,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_boxes",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_boxes.py"],
@@ -102,7 +118,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_build_limit",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_build_limit.py"],
@@ -117,7 +133,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_bundle",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_bundle.py"],
@@ -132,7 +148,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_cells",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_cells.py"],
@@ -146,7 +162,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_central_cells",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_central_cells.py"],
@@ -160,7 +176,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_config_split",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_config_split.py"],
@@ -177,7 +193,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_devices",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_devices.py"],
@@ -192,7 +208,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_diff",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_diff.py"],
@@ -213,7 +229,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_disk",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_disk.py"],
@@ -229,7 +245,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_docrefs",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_docrefs.py"],
@@ -241,7 +257,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_elf_needs",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_elf_needs.py"],
@@ -253,7 +269,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_graph",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_graph.py"],
@@ -272,7 +288,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_heavy",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_heavy.py"],
@@ -287,7 +303,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_hermetic",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_hermetic.py"],
@@ -306,7 +322,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_layout",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_layout.py"],
@@ -318,7 +334,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_locks",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_locks.py"],
@@ -334,7 +350,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_committed_file",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_committed_file.py"],
@@ -347,7 +363,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_graph_only",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_graph_only.py"],
@@ -360,7 +376,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_hooks",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_hooks.py"],
@@ -373,7 +389,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_host_toolchain_check",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_host_toolchain_check.py"],
@@ -387,7 +403,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_py_targets",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_py_targets.py"],
@@ -399,7 +415,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_ratchet",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_ratchet.py"],
@@ -411,7 +427,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_machine",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_machine.py"],
@@ -428,7 +444,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_mirror",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_mirror.py"],
@@ -440,7 +456,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_pinned",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_pinned.py"],
@@ -455,7 +471,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_pins",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_pins.py"],
@@ -467,7 +483,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_placement",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_placement.py"],
@@ -486,7 +502,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_platforms",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_platforms.py"],
@@ -506,7 +522,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_process",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_process.py"],
@@ -518,7 +534,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_record",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_record.py"],
@@ -535,7 +551,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_repro",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_repro.py"],
@@ -547,7 +563,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_results_dashboard",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_results_dashboard.py"],
@@ -566,7 +582,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_results_index",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_results_index.py"],
@@ -583,7 +599,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_store_requires",
     size = "small",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_store_requires.py"],
@@ -600,7 +616,7 @@ tree_test(
     }),
 )
 
-tree_test(
+unit_test(
     name = "test_results_store",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_results_store.py"],
@@ -616,7 +632,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_router",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_router.py"],
@@ -636,7 +652,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_rpm_root",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_rpm_root.py"],
@@ -648,7 +664,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_rules",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_rules.py"],
@@ -663,7 +679,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_sanitize",
     size = "small",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_sanitize.py"],
@@ -675,7 +691,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_session",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_session.py"],
@@ -695,7 +711,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_reps",
     size = "small",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_reps.py"],
@@ -707,7 +723,7 @@ tree_test(
     ],
 )
 
-tree_test(
+unit_test(
     name = "test_stopwatch",
     size = "small",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_stopwatch.py"],
@@ -719,7 +735,7 @@ tree_test(
     ],
 )
 
-tree_test(
+unit_test(
     name = "test_siblings",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_siblings.py"],
@@ -731,7 +747,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_starlark_layout",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_starlark_layout.py"],
@@ -744,7 +760,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_stray_files",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_stray_files.py"],
@@ -756,7 +772,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_stub",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_stub.py"],
@@ -772,7 +788,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_suite",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_suite.py"],
@@ -783,7 +799,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_tripwire",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_tripwire.py"],
@@ -798,7 +814,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_verdict",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_verdict.py"],
@@ -817,7 +833,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_warmup",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_warmup.py"],
@@ -837,7 +853,7 @@ tree_test(
     git = True,
 )
 
-tree_test(
+unit_test(
     name = "test_worker",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_worker.py"],
@@ -861,70 +877,9 @@ filegroup(
     visibility = ["//:__pkg__"],
 )
 
-test_suite(
-    name = "unit",
-    tests = [
-        ":test_agent",
-        ":test_box_modal",
-        ":test_boxes",
-        ":test_build_limit",
-        ":test_bundle",
-        ":test_cells",
-        ":test_central_cells",
-        ":test_committed_file",
-        ":test_config_split",
-        ":test_devices",
-        ":test_diff",
-        ":test_disk",
-        ":test_docrefs",
-        ":test_elf_needs",
-        ":test_graph",
-        ":test_graph_only",
-        ":test_heavy",
-        ":test_hermetic",
-        ":test_hooks",
-        ":test_host_toolchain_check",
-        ":test_layout",
-        ":test_locks",
-        ":test_machine",
-        ":test_mirror",
-        ":test_pinned",
-        ":test_pins",
-        ":test_placement",
-        ":test_platforms",
-        ":test_process",
-        ":test_py_targets",
-        ":test_ratchet",
-        ":test_record",
-        ":test_repro",
-        ":test_results_dashboard",
-        ":test_results_index",
-        ":test_results_store",
-        ":test_store_requires",
-        ":test_router",
-        ":test_rpm_root",
-        ":test_rules",
-        ":test_sanitize",
-        ":test_session",
-        ":test_siblings",
-        ":test_starlark_layout",
-        ":test_stray_files",
-        ":test_stub",
-        ":test_suite",
-        ":test_tripwire",
-        ":test_verdict",
-        ":test_warmup",
-        ":test_worker",
-    ],
-)
-
-test_suite(
-    name = "device",
-    tests = [
-        ":device_cells",
-        ":device_session",
-    ],
-)
-
 #: this package's part of the tree the checks read
 tree_part()
+
+#: THE HERMETIC CHECK of every test above (fsla-devtools' `package_hermetic_test`, the last call of the file): a test file's target is read
+#: by the check as soon as it is made, with no list to keep
+package_hermetic_test()

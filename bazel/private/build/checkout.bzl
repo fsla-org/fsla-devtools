@@ -1,9 +1,17 @@
 """THE CHECKS OF THE COMMIT, run in the checkout, never cached: a command (`checkout_test`), the doc references
-(`docrefs_test`), the declarations (`declarations_test`) and the rules (`rules_test`).
+(`docrefs_test`), the declarations (`declarations_test`), the rules (`rules_test`) and the aggregates (`aggregates_test`).
 """
 
 load("@bazel_skylib//lib:shell.bzl", "shell")
 load(":common.bzl", "VENV_ATTR", "environment", "venv_line")
+
+#: a check of the checkout runs here and is a lint (docs/guides/gate.md#the-tags); the cheap ones run at every commit
+_LINT = ["external", "local", "lint"]
+_COMMIT = _LINT + ["commit"]
+
+def _tags(fixed, kwargs):
+    """`fixed` and the call's own tags, once each."""
+    return fixed + [t for t in kwargs.pop("tags", []) if t not in fixed]
 
 _CHECKOUT_TEST = """\
 #!/bin/bash
@@ -45,7 +53,7 @@ _checkout_test = rule(
 def checkout_test(name, cmd, **kwargs):
     """A check of the commit rather than of a tree -- what git knows (HEAD, the index, pinned commits): run in the
     checkout, outside the sandbox, never cached, since its input is the repository's state and not a file set."""
-    _checkout_test(name = name, cmd = cmd, tags = ["external", "local"], **kwargs)
+    _checkout_test(name = name, cmd = cmd, tags = ["external", "local"] + kwargs.pop("tags", []), **kwargs)
 
 _DOCREFS_TEST = """\
 #!/bin/bash
@@ -114,7 +122,7 @@ def docrefs_test(name, **kwargs):
     """THE DOC REFERENCES of a repository (`fsla_devtools.docrefs`): every citation its docs make of its tree pinned to
     the content it was read against, in each doc's lock beside it (`<doc>.refs`). A check of the checkout -- its tracked files and their
     history -- so it runs there, outside the sandbox, never cached; `bazel run` of it takes the tool's commands."""
-    _docrefs_test(name = name, tags = ["external", "local"], **kwargs)
+    _docrefs_test(name = name, tags = _tags(_LINT, kwargs), **kwargs)
 
 _DECLARATIONS_TEST = """\
 #!/bin/bash
@@ -158,18 +166,18 @@ def declarations_test(name, **kwargs):
     `.github/declarations.json`. A check of the checkout's tracked files -- what git lists -- so it runs there, outside
     the sandbox, never cached, on the interpreter it names (a workspace with no environment of this module's: rules_python's
     `@rules_python//python/bin:python`), the tool the environment extension's `declarations` repository's."""
-    _declarations_test(name = name, tags = ["external", "local"], **kwargs)
+    _declarations_test(name = name, tags = _tags(_COMMIT, kwargs), **kwargs)
 
 _RULES_TEST = """\
 #!/bin/bash
-# the rules and specifications (fsla_devtools' rules_test): fsla_devtools.rules check on the repository's interpreter, in
-# the checkout it is made from: every rule and spec in form, in its folder, its id its own, its guide held and each of
-# its globs matching a tracked file; never cached
+# a check of the checkout's tracked files on the repository's interpreter, in the checkout it is made from, the `rules`
+# repository's copy of the code (fsla_devtools' rules_test: every rule and spec in form, in its folder, its id its own, its
+# guide held and each of its globs matching a tracked file; aggregates_test: no target groups tests); never cached
 set -euo pipefail
 python="$TEST_SRCDIR/_main/{python}"
 code="$(dirname "$(dirname "$(readlink -f "$TEST_SRCDIR/_main/{init}")")")"
 cd "$(dirname "$(readlink -f "$TEST_SRCDIR/_main/{anchor}")")"
-PYTHONPATH="$code" exec "$python" -B -m fsla_devtools.rules check "$@"
+PYTHONPATH="$code" exec "$python" -B -m {module} {args} "$@"
 """
 
 def _rules_test_impl(ctx):
@@ -182,7 +190,9 @@ def _rules_test_impl(ctx):
         python = found[0]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(script, _RULES_TEST.format(python = python.short_path, init = ctx.file.init.short_path,
-                                                 anchor = ctx.file.anchor.short_path), is_executable = True)
+                                                 anchor = ctx.file.anchor.short_path, module = ctx.attr.module,
+                                                 args = " ".join([shell.quote(a) for a in ctx.attr.args_])),
+                      is_executable = True)
     runfiles = ctx.runfiles(files = [ctx.file.anchor, python] + ctx.files.code).merge(runtime.default_runfiles)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
@@ -196,6 +206,8 @@ _rules_test = rule(
         "code": attr.label(mandatory = True, doc = "the code: the environment extension's `rules` repository's `:check`"),
         "init": attr.label(mandatory = True, allow_single_file = True, doc = "the package's root file: the `rules` " +
                                                                               "repository's `fsla_devtools/__init__.py`"),
+        "module": attr.string(default = "fsla_devtools.rules", doc = "the module run"),
+        "args_": attr.string_list(default = ["check"], doc = "its arguments"),
     },
 )
 
@@ -205,4 +217,12 @@ def rules_test(name, **kwargs):
     files -- what git lists -- so it runs there, outside the sandbox, never cached, on the interpreter it names (a workspace
     with no environment of this module's: rules_python's `@rules_python//python/bin:python`), the code the environment
     extension's `rules` repository's."""
-    _rules_test(name = name, tags = ["external", "local"], **kwargs)
+    _rules_test(name = name, tags = _tags(_COMMIT, kwargs), **kwargs)
+
+def aggregates_test(name, allow = {}, **kwargs):
+    """THE AGGREGATES CHECK of a workspace with no environment of this module's (`fsla_devtools.aggregates`; a workspace with
+    one declares it through `repo_checks`' `aggregates`): no `test_suite` and no filegroup of tests but those `allow` names,
+    each with why. A check of the checkout's tracked files, so it runs there as `rules_test` does, on the interpreter and
+    the `rules` repository's code it names."""
+    _rules_test(name = name, tags = _tags(_COMMIT, kwargs), module = "fsla_devtools.aggregates",
+                args_ = ["--allow", json.encode(allow)], **kwargs)

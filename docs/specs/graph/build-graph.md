@@ -86,7 +86,9 @@ workspace's build read from the bundle cache, and each is made per checkout.
 <a id="the-hermetic-check"></a>**The hermetic check** (`hermetic_test`, `fsla_devtools.hermetic`):
 every tool an action runs is pinned, and the machine gives only what an allowlist names with its reason. A workspace's
 gate holds one over its gate's targets, `hermetic_test(name = "hermetic", targets = [...], venv = VENV)` (`allowlist`, a
-file of its own that extends this module's default, `bazel/hermetic.json`; `cc = True` for a workspace that compiles C++). A workspace with no environment of this module's -- a public module
+file of its own that extends this module's default, `bazel/hermetic.json`; `cc = True` for a workspace that compiles C++). A
+package of tests holds its own, `package_hermetic_test()` as the last call of its BUILD file: the same check over every test the
+package has made (`native.existing_rules()`), so a new test is read with no list to keep. A workspace with no environment of this module's -- a public module
 that takes this one only as a dev dependency -- runs it on its own standard-library interpreter instead, `python =
 "@rules_python//python/bin:python", check = "@<hermetic>//:check"` (the `hermetic` tag's repository).
 THE CHECK NEVER INHERITS ITS TARGETS' DEVICE NEEDS (Blake, 2026-11-30): it only reads their definitions, so its
@@ -162,8 +164,9 @@ in its gate. A `pinned` tag fetches a `.tar.gz`, a `.tar.xz`, a wheel or a bare 
 (`checkout_test`), the doc references ([`docrefs_test`](../docs/doc-references.md#the-doc-references)), a tree tool as a test (`tool_test`) or a
 run target (`tool_run`, on the graph's environment, handed the checkout, the environment's directory, the graph's tools by resolved path and another repository's tree on `PYTHONPATH` where the run needs them), a package's part of the tree (`tree_part`), the pytest tiers (`pytest_tier`, `device_lane`),
 the Bazel release check (`bazel_version_test`) and the front door stub check (`stub_test`). A repository declares its standard checks
-(the Bazel release, the stub, ruff, the declarations, the rules, the doc references, the Starlark layout, the stray files and
-the hermetic check over them and its own targets) and its store command line `//:results` by one `repo_checks` call, from its few
+(the Bazel release, the stub, ruff, the declarations, the rules, the doc references, the Starlark layout, the stray files, the
+aggregates (`aggregates`, its allowlist: no target groups tests) and the hermetic check over them and its own targets), each
+tagged by the vocabulary of [the tags](../../guides/gate.md#the-tags), and its store command line `//:results` by one `repo_checks` call, from its few
 parameters (`bazel/private/build/checks.bzl`); its tree is the `TRACKED` of its `tree` repository, a package each. Each takes the workspace's environment as an
 argument; a workspace wraps them once with its own. A check over the tree or a tier that reads another repository's
 files names it in `repos` (a label of it -> a variable): its files join the runfiles and its root is exported as that

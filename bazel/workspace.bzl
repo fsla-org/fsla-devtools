@@ -7,6 +7,7 @@ load(
     ":defs.bzl",
     _docrefs_test = "docrefs_test",
     _hermetic_test = "hermetic_test",
+    _package_hermetic_test = "package_hermetic_test",
     _repo_checks = "repo_checks",
     _rules_test = "rules_test",
     _starlark_layout_test = "starlark_layout_test",
@@ -31,6 +32,15 @@ def tool_run(**kwargs):
 def hermetic_test(**kwargs):
     """The hermetic rule's gate test over this workspace's actions, on the environment's interpreter."""
     _hermetic_test(venv = VENV, **kwargs)
+
+def package_hermetic_test(**kwargs):
+    """The hermetic check of a package's tests (every test it has made), on the environment's interpreter, against this
+    workspace's allowlist."""
+    _package_hermetic_test(venv = VENV, allowlist = Label("//:hermetic.json"), sandbox = True, tags = ["lint"], **kwargs)
+
+def unit_test(tags = [], **kwargs):
+    """A unit test of `//tests`: a check over the tree (`tree_test`), tagged `unit` (docs/guides/gate.md#the-tags)."""
+    _tree_test(venv = VENV, tags = tags + ["unit"], **kwargs)
 
 def starlark_layout_test(**kwargs):
     """The Starlark layout lint over this workspace's tree and this module's own Starlark, on the environment's

@@ -170,6 +170,10 @@ _device_tier_test = rule(
 #: builds run beside them; the GPU lock holds the machine
 GPU = "resources:gpu:1"
 
+#: A DEVICE'S TEST SAYS SO BY ITS TAG (docs/guides/gate.md#the-tags): `gpu`, which a run selects or leaves out
+#: (`--test_tag_filters=gpu`, `-gpu`); the resource above is the scheduler's, this the vocabulary's
+DEVICE_TAG = "gpu"
+
 def _memory(name, memory_gb, kwargs):
     """`kwargs` with the test's memory need (`memory_gb`) as its exec property `MEMORY` (device.bzl), beside any it
     states; none: unchanged (its worker's slot's share)."""
@@ -183,7 +187,7 @@ def _device_test(name, needs, tags, memory_gb = None, **kwargs):
     executor), its memory need (`memory_gb`), and compatible only where the machine serves its needs."""
     if not needs:
         fail("%s: a device test declares its needs (`needs = [\"sm_90a\"]`, gpu.bzl's `NEEDS`)" % name)
-    _device_tier_test(name = name, needs = needs, tags = tags + [GPU],
+    _device_tier_test(name = name, needs = needs, tags = tags + [GPU, DEVICE_TAG],
                       exec_group_compatible_with = {"test": needs_constraints(name, needs)},
                       target_compatible_with = needs_compatibility(needs), **_memory(name, memory_gb, kwargs))
 

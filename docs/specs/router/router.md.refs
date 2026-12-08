@@ -4,7 +4,7 @@
 {"pinned_at": "1e5e13f7fff6", "reviewed": true, "sha256": "b6cb237e90fe7c4b", "target": "docs/specs/measurement/bundles.md#bundles"}
 {"pinned_at": "71fe80d0496c", "reviewed": true, "sha256": "155536474bbfcc30", "target": "docs/specs/measurement/timing.md#timing"}
 {"pinned_at": "1a92843c7563", "reviewed": true, "sha256": "ac14e2461e531b68", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
-{"pinned_at": "1a92843c7563", "reviewed": true, "sha256": "c8db1513f0c4a9b1", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
+{"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "c20a89eee5dc4711", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "96be9ec4f2d9", "reviewed": true, "sha256": "fbbcfdf50ee41b6d", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "bb03f4aa56fe215b", "target": "docs/specs/router/router.md#the-desk-s-cards"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "aea394bbe1e2ccc4", "target": "docs/specs/router/router.md#the-desk-worker"}

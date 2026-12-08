@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# fsla-devtools' commit check, in the tree: `core.hooksPath` points a checkout here (per worktree). It runs the content
-# tripwire over the staged diff (`fsla_devtools.tripwire`, through this workspace's front door) and nothing more: commits
-# are free, and the gate -- the whole graph less what needs a device, `bazel test --config=gate //...` -- runs in CI on
-# each push to master.
+# fsla-devtools' commit check, in the tree: `core.hooksPath` points a checkout here (per worktree). It runs the commit hook
+# (`fsla_devtools.commit_hook`, through this workspace's front door): the content tripwire over the staged diff, then the
+# checks tagged `commit` (`bazel test //... --test_tag_filters=commit`), and refuses the commit where either fails, naming
+# each failing check and the command that reruns it. The gate -- the whole graph less what needs a device,
+# `bazel test --config=gate //...` -- runs in CI on each push to master.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 #: a refusal names the line and the check
-exec "$root/bazel/bazel" --tripwire --staged
+exec "$root/bazel/bazel" --pre-commit

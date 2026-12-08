@@ -8,7 +8,8 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
 - the environment by label (`VENV_ATTR`, `environment`, `venv_line`): `private/build/common.bzl`
 - a check over the tree (`tree_test`), the stray-file check (`stray_files_test`) and a package's part of the tree
   (`tree_part`): `private/build/tree.bzl`
-- the checks of the commit (`checkout_test`, `docrefs_test`, `declarations_test`, `rules_test`): `private/build/checkout.bzl`
+- the checks of the commit (`checkout_test`, `docrefs_test`, `declarations_test`, `rules_test`, `aggregates_test`):
+  `private/build/checkout.bzl`
 - a tree tool as a test or a run target (`tool_test`, `tool_run`): `private/build/tool.bzl`
 - a repository's standard checks and its `//:results`, declared once (`repo_checks`): `private/build/checks.bzl`
 - the pytest tiers, device lanes and a kernel's sanitizer lane (`pytest_tier`, `device_lane`, `device_sanitize`, `GPU`): `private/build/tier.bzl`
@@ -21,7 +22,7 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
 - the host toolchain held to its pin (`host_toolchain_test`): `private/build/host.bzl`
 - a workspace's Bazel release (`bazel_version_test`): `private/build/bazel_version.bzl`
 - a workspace's front door stub (`stub_test`): `private/build/stub.bzl`
-- the hermetic check (`hermetic_test`): `private/build/hermetic.bzl`
+- the hermetic check (`hermetic_test`, and a package's tests' `package_hermetic_test`): `private/build/hermetic.bzl`
 - the Starlark layout lint (`starlark_layout_test`): `private/build/layout.bzl`
 - the measurement rules: a cell (`cell.bzl`), bundles and entries (`timing.bzl`), device sessions
   (`session.bzl`), instruments (`instrument.bzl`), the diff (`diff.bzl`) and the results store (`results.bzl`), each under
@@ -34,6 +35,7 @@ load("//bazel/private/build:bazel_version.bzl", _bazel_version_test = "bazel_ver
 load("//bazel/private/build:cell.bzl", _CellInfo = "CellInfo", _cell = "cell")
 load(
     "//bazel/private/build:checkout.bzl",
+    _aggregates_test = "aggregates_test",
     _checkout_test = "checkout_test",
     _declarations_test = "declarations_test",
     _docrefs_test = "docrefs_test",
@@ -48,6 +50,7 @@ load(
     _HermeticInfo = "HermeticInfo",
     _hermetic_actions = "hermetic_actions",
     _hermetic_test = "hermetic_test",
+    _package_hermetic_test = "package_hermetic_test",
 )
 load("//bazel/private/build:host.bzl", _host_toolchain_test = "host_toolchain_test")
 load("//bazel/private/build:instrument.bzl", _InstrumentInfo = "InstrumentInfo", _instrument = "instrument")
@@ -142,6 +145,7 @@ checkout_test = _checkout_test
 docrefs_test = _docrefs_test
 declarations_test = _declarations_test
 rules_test = _rules_test
+aggregates_test = _aggregates_test
 tool_test = _tool_test
 tool_run = _tool_run
 GPU = _GPU
@@ -169,6 +173,7 @@ stub_test = _stub_test
 HermeticInfo = _HermeticInfo
 hermetic_actions = _hermetic_actions
 hermetic_test = _hermetic_test
+package_hermetic_test = _package_hermetic_test
 starlark_layout_test = _starlark_layout_test
 
 CellInfo = _CellInfo

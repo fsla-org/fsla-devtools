@@ -287,12 +287,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cc", action="store_true", help="the workspace compiles C++: its one toolchain is the pinned one")
     ap.add_argument("--sandbox", action="store_true", help="the workspace's actions run on the router's workers: its rc "
                     "and opt-outs are checked")
+    ap.add_argument("--no-runs", action="store_true", help="the allowlists' `runs` are not held to these targets: a "
+                    "package's tests' check, beside the repository's own")
     a = ap.parse_args(argv)
     allow = merged(a.allowlist)
     rows = [row for listed in a.rows.read_text().split() for row in json.loads(Path(listed).read_text())]
     starlark = [Path(f) for f in a.sources.read_text().split()]
     found = actions(rows, allow) + lockfile(json.loads(a.lock.read_text()), allow) + sources(starlark, allow) + \
-        runs(rows, allow)
+        ([] if a.no_runs else runs(rows, allow))
     if a.cc and not _NO_DETECT.search(a.bazelrc.read_text()):
         found.append(".bazelrc: the machine's C++ toolchain is detectable: keep "
                      "`common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`, the one C++ toolchain is the pinned one")

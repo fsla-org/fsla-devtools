@@ -542,14 +542,20 @@ def main(argv: list[str], workspace: Path) -> int:
     (`heavy`); `--slice`, the build's slice written from the machine and started (`build_limit.install`); `--machine ...`,
     the machine's setup commands `init`, `check`, `show`, `get` and `clock` (`fsla_devtools.machine`);
     `--repro digests|compare`, the nightly reproducibility build's reading of an execution log (`fsla_devtools.graph.repro`);
-    `--tripwire ...`, the hooks' content checks (`fsla_devtools.tripwire`) in the current repository; `--bootstrap ...`,
-    the machine's one step before `bazel` exists (`fsla_devtools.pinned`), run by the machine's `python3`."""
+    `--tripwire ...`, the hooks' content checks (`fsla_devtools.tripwire`) in the current repository; `--pre-commit`, the
+    commit hook (`fsla_devtools.commit_hook`: the tripwire over the staged diff, then the checks tagged `commit`);
+    `--bootstrap ...`, the machine's one step before `bazel` exists (`fsla_devtools.pinned`), run by the machine's
+    `python3`."""
     if argv[:1] == ["--bootstrap"]:
         return pinned.main(argv[1:])
     if argv[:1] == ["--tripwire"]:
         from fsla_devtools import tripwire
 
         return tripwire.main(argv[1:])
+    if argv[:1] == ["--pre-commit"]:
+        from fsla_devtools import commit_hook
+
+        return commit_hook.main(argv[1:], workspace)
     if argv[:1] == ["--worktree"]:
         return worktrees.main(argv[1:], workspace)
     if argv[:1] == ["--router"]:

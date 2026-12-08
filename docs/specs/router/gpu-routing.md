@@ -16,8 +16,8 @@ GPU work is routed by Bazel execution platforms and constraints (Blake, 2026-11-
 needs, never where: `pytest_tier(..., needs = ["sm_90a"])`, `device_lane(..., needs = ["sm_90a", "gpu_counters"])`.
 A need is a constraint value of `//platforms` (`bazel/private/build/gpu.bzl`'s `NEEDS`): an architecture (`sm_86`,
 `sm_90a`, `sm_100a`; one a target, so a tier wanted on two is two targets), a device of any architecture (`gpu_device`,
-which every platform with an architecture has: this repository's `//:device_tests`, a check of a device's own tooling,
-runs on whichever platform has one first) or a capability granted (`gpu_counters`,
+which every platform with an architecture has: this repository's device tests (`tests/device_*.py`, tagged `gpu`), a
+check of a device's own tooling, run on whichever platform has one first) or a capability granted (`gpu_counters`,
 the profiler reads the counters (Modal withholds it, as it withholds `gpu_clock_lock`: its sandbox delivers no driver activity
 records); `gpu_clock_lock`, a step there may lock the SM clock -- granted exactly when the
 machine's host agent offers its clock lock ([the host agent](../machine/host-agent.md#the-host-agent)), never a clock held locked, since each
@@ -89,8 +89,8 @@ reads `@host_gpu`'s identity file. Bazel's host platform carries none of them, s
 **A machine that serves no platform for a test skips it.** The front door sets `//platforms:served` to every need set
 one of the registered GPU platforms satisfies (each non-empty subset of a platform's architecture and grants, named by
 its needs in `NEEDS`' order joined by `+`: `sm_86+gpu_exclusive`), and every device test is `target_compatible_with`
-its own: a suite (`//:lane`) or a pattern skips a test none serves (`SKIPPED`), and a run that names it is refused by
-Bazel: `Target //tests:unit_cuda is incompatible ... didn't satisfy constraint @@fsla_devtools+//platforms:no_platform_serves_sm_90a`.
+its own: a pattern skips a test none serves (`SKIPPED`), and a run that names it is refused by
+Bazel: `Target //tests/unit:test_planner_device is incompatible ... didn't satisfy constraint @@fsla_devtools+//platforms:no_platform_serves_sm_90a`.
 The front door adds to that refusal (it reads the build's stderr, passing it through) what to do: this machine's platforms, the
 `router.gpu_platforms` and router executors keys that add one (`fsla_devtools.graph.platforms.unserved_hint`).
 The table below says which key adds a platform; a provider's is registered whatever box is up, since the router places

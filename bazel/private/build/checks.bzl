@@ -1,6 +1,8 @@
 """THE STANDARD CHECKS OF A REPOSITORY (`repo_checks`), declared once: the Bazel release, the front door stub, the ruff run, the
-declarations, the rules, the doc references, the Starlark layout, the stray files, the hermetic check over them and the
-repository's own `targets`, and `//:results`, the store's command line.
+declarations, the rules, the doc references, the Starlark layout, the stray files, the aggregates check, the hermetic check
+over them and the repository's own `targets`, and `//:results`, the store's command line. Each check carries its tags
+(docs/guides/gate.md#the-tags): every one `lint`, and those cheap enough for every commit `commit` (`COMMIT`), which the
+commit hook runs.
 
     repo_checks(
         venv = VENV,
@@ -9,6 +11,7 @@ repository's own `targets`, and `//:results`, the store's command line.
         exempt = {".gitignore": "the root's configuration"},
         hermetic = {"allowlist": "hermetic.json", "sandbox": True},
         targets = [":mqar_cells"],
+        aggregates = {},
     )
 
 A repository's wrapper (its `bazel/defs.bzl`) hands the macro what the repository is: its environment, the doc references'
@@ -16,7 +19,7 @@ interpreter, tool and anchor.
 """
 
 load(":bazel_version.bzl", "bazel_version_test")
-load(":checkout.bzl", "docrefs_test")
+load(":checkout.bzl", "checkout_test", "docrefs_test")
 load(":hermetic.bzl", "hermetic_test")
 load(":layout.bzl", "starlark_layout_test")
 load(":stub.bzl", "stub_test")
@@ -24,7 +27,17 @@ load(":tool.bzl", "tool_run")
 load(":tree.bzl", "stray_files_test", "tree_test")
 
 #: every check the macro declares, by target name
-CHECKS = ["bazelversion", "stub", "ruff", "declarations", "rules", "docrefs", "starlark_layout", "stray_files", "results"]
+CHECKS = ["bazelversion", "stub", "ruff", "declarations", "rules", "docrefs", "starlark_layout", "stray_files", "aggregates",
+          "results"]
+
+#: THE CHECKS THE COMMIT HOOK RUNS (the `commit` tag): source-level lints that read the tree alone, cheap and never red
+#: mid-work; not ruff (a file half written) nor the stray files (a file before its target), nor the doc references (an edit
+#: near a cited section trips them mid-work), nor the hermetic check (it analyses the whole graph): those stay the gate's
+COMMIT = ["bazelversion", "stub", "declarations", "rules", "starlark_layout", "aggregates"]
+
+def _tags(name):
+    """A standard check's tags: `lint`, and `commit` for one the commit hook runs."""
+    return ["lint"] + (["commit"] if name in COMMIT else [])
 
 def repo_checks(
         venv = None,
@@ -37,6 +50,7 @@ def repo_checks(
         targets = [],
         tree = ":tree",
         version = ".bazelversion",
+        aggregates = None,
         skip = []):
     """The repository's standard checks, each a target of the calling package under the name `CHECKS` gives.
 
@@ -52,29 +66,40 @@ def repo_checks(
       targets: the repository's own targets the hermetic check reads beside the checks declared here.
       tree: the repository's tracked tree.
       version: the file the Bazel release check reads.
+      aggregates: the aggregates the repository keeps, each key (`//pkg:name`, or `<file>:<macro>` for a macro's) with why
+        (fsla_devtools.aggregates); none declares no aggregates check.
       skip: names of `CHECKS` the repository does not declare through this macro.
     """
-    declared = [name for name in CHECKS if name not in skip and (name != "ruff" or ruff != None)]
+    declared = [name for name in CHECKS if name not in skip and (name != "ruff" or ruff != None) and
+                (name != "aggregates" or aggregates != None)]
     if "bazelversion" in declared:
-        bazel_version_test(name = "bazelversion", size = "small", version = version)
+        bazel_version_test(name = "bazelversion", size = "small", version = version, tags = _tags("bazelversion"))
     if "stub" in declared:
-        stub_test(name = "stub", size = "small", stub = "//bazel:bazel")
+        stub_test(name = "stub", size = "small", stub = "//bazel:bazel", tags = _tags("stub"))
     if "ruff" in declared:
-        tree_test(name = "ruff", size = "small", cmd = ["ruff", "check"] + ruff, data = ruff_data or [tree], venv = venv)
+        tree_test(name = "ruff", size = "small", cmd = ["ruff", "check"] + ruff, data = ruff_data or [tree], venv = venv,
+                  tags = _tags("ruff"))
+    #: the checks of what git tracks run in the checkout (`checkout_test`: local, never cached, a second each), so the
+    #: commit hook waits on no worker for them
     if "declarations" in declared:
-        tree_test(name = "declarations", size = "small", cmd = ["python3", "-m", "fsla_devtools.mirror", "--check"],
-                  data = [tree], git = True, venv = venv)
+        checkout_test(name = "declarations", size = "small", cmd = ["python3", "-m", "fsla_devtools.mirror", "--check"],
+                      anchor = "//:MODULE.bazel", venv = venv, tags = _tags("declarations"))
     if "rules" in declared:
-        tree_test(name = "rules", size = "small", cmd = ["python3", "-m", "fsla_devtools.rules", "check"],
-                  data = [tree], git = True, venv = venv)
+        checkout_test(name = "rules", size = "small", cmd = ["python3", "-m", "fsla_devtools.rules", "check"],
+                      anchor = "//:MODULE.bazel", venv = venv, tags = _tags("rules"))
     if "docrefs" in declared:
-        docrefs_test(name = "docrefs", size = "small", **docrefs)
+        docrefs_test(name = "docrefs", size = "small", tags = _tags("docrefs"), **docrefs)
     if "starlark_layout" in declared:
-        starlark_layout_test(name = "starlark_layout", size = "small", **({"venv": venv, "srcs": [tree]} | starlark))
+        starlark_layout_test(name = "starlark_layout", size = "small", tags = _tags("starlark_layout"),
+                             **({"venv": venv, "srcs": [tree]} | starlark))
     if "stray_files" in declared:
-        stray_files_test(name = "stray_files", size = "small", data = [tree], exempt = exempt, venv = venv)
+        stray_files_test(name = "stray_files", size = "small", data = [tree], exempt = exempt, venv = venv,
+                         tags = _tags("stray_files"))
+    if "aggregates" in declared:
+        checkout_test(name = "aggregates", size = "small", anchor = "//:MODULE.bazel", venv = venv, tags = _tags("aggregates"),
+                      cmd = ["python3", "-m", "fsla_devtools.aggregates", "--allow", json.encode(aggregates)])
     if "results" in declared:
         tool_run(name = "results", module = "fsla_devtools.results", venv = venv)
     if "hermetic" not in skip:
         hermetic_test(name = "hermetic", size = "small", targets = [":" + name for name in declared] + targets,
-                      **({"venv": venv, "tree": tree} | hermetic))
+                      tags = ["lint"], **({"venv": venv, "tree": tree} | hermetic))

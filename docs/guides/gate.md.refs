@@ -1,2 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "3bd1d8e4e98bced9", "target": "docs/guides/gate.md#the-commit-hook"}
+{"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "", "target": "fsla_devtools/aggregates.py"}
+{"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "", "target": "fsla_devtools/commit_hook.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "tests/rules"}
