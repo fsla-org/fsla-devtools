@@ -92,8 +92,18 @@ class Rerun(unittest.TestCase):
 
     def test_run_returns_the_output_it_passed_through(self):
         out = io.BytesIO()
-        code, text = front_door._run([sys.executable, "-c", "import sys; sys.stderr.write('a\\nb\\n'); sys.exit(1)"], err=out)
-        self.assertEqual((code, text, out.getvalue()), (1, "a\nb\n", b"a\nb\n"))
+        code, text = front_door._run([sys.executable, "-c", "import sys; sys.stderr.write('a\\nb\\n'); sys.exit(1)"],
+                                     err=out, out=io.BytesIO())
+        self.assertEqual((code, text.strip(), out.getvalue()), (1, "a\nb", b"a\nb\n"))
+
+    def test_run_passes_through_and_returns_the_stdout_too(self):
+        """Bazel's client prints the output of the actions it ran on its STDOUT and only their `INFO: From` header on its
+        stderr: both are passed through, and both are read."""
+        err, out = io.BytesIO(), io.BytesIO()
+        program = "import sys; sys.stdout.write('stored: @a//b:c sample r1\\n'); sys.stderr.write('INFO: From X:\\n')"
+        code, text = front_door._run([sys.executable, "-c", program], err=err, out=out)
+        self.assertEqual((code, err.getvalue(), out.getvalue()), (0, b"INFO: From X:\n", b"stored: @a//b:c sample r1\n"))
+        self.assertEqual(front_door.stored_labels(text), ["@a//b:c"])
 
 
 class AfterStore(unittest.TestCase):
@@ -142,7 +152,8 @@ class AfterStore(unittest.TestCase):
 
 
 class AfterStoreEndToEnd(unittest.TestCase):
-    """The same through the real `_run` on a stand-in Bazel, from a background process with stdin closed and its
+    """The same through the real `_run` on a stand-in Bazel that prints its `stored:` line on STDOUT as real Bazel does
+    (its stderr holds the `INFO: From` header alone), from a background process with stdin closed and its
     output redirected to a file (no terminal anywhere): the landing runs, handed the labels, and its failure is the
     command's exit."""
 
@@ -150,8 +161,9 @@ class AfterStoreEndToEnd(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bazel = tmp / "bazel"
-            bazel.write_text("#!/bin/sh\necho 'INFO: From Storing //x:time.store:' >&2\n"
-                             "echo 'stored: @fsla//a:time sample r1' >&2\necho 'INFO: Build completed successfully' >&2\n")
+            #: as real Bazel prints it: an action's own output on the client's STDOUT, only its `INFO: From` header on stderr
+            bazel.write_text("#!/bin/sh\necho 'stored: @fsla//a:time sample r1'\n"
+                             "echo 'INFO: From Storing //x:time.store:' >&2\necho 'INFO: Build completed successfully' >&2\n")
             landing = tmp / "land"
             landing.write_text(f"#!/bin/sh\necho \"$@\" > {tmp}/landed\nexit {landing_exit}\n")
             for script in (bazel, landing):

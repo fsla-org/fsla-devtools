@@ -391,46 +391,58 @@ def _wait(argv: list[str], err=None, command: str | None = None) -> int:
     return _run(argv, err, command)[0]
 
 
-def _run(argv: list[str], err=None, command: str | None = None) -> tuple[int, str]:
-    """(the exit code, the last of its stderr) of Bazel's client run to its end:
+def _run(argv: list[str], err=None, command: str | None = None, out=None) -> tuple[int, str]:
+    """(the exit code, the last of its stderr and then the last of its stdout) of Bazel's client run to its end:
     an interrupt reaches it too (one process group), and it stops its server's work.
     Its stderr passes through as it is written (a terminal gets a pseudo-terminal, so Bazel's progress is what it was)
     and, where it ends in a refusal of a device test no platform serves, the hint after it
-    (`fsla_devtools.graph.platforms.unserved_hint`). `err` is where stderr goes, a binary stream (default the real one)."""
+    (`fsla_devtools.graph.platforms.unserved_hint`). `err` is where stderr goes, a binary stream (default the real one).
+    ITS STDOUT passes through as well, to `out` (default the real one), and is kept and returned too: Bazel's client
+    prints on its stdout the output of the actions it ran (a build action's own printed lines, the store step's
+    `stored:` line among them), and on its stderr only the `INFO: From <action>:` header over them."""
     import fcntl
     import termios
 
-    out = err if err is not None else sys.stderr.buffer
-    keep = bytearray()
-    announcer = Announcer(command, out) if command else None
+    out_err = err if err is not None else sys.stderr.buffer
+    keep, kept_out = bytearray(), bytearray()
+    announcer = Announcer(command, out_err) if command else None
     if announcer:
         announcer.start()
     tty = err is None and sys.stderr.isatty()
+    stdout = out if out is not None else sys.stdout.buffer
     if tty:
         master, slave = os.openpty()
         with contextlib.suppress(OSError):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, fcntl.ioctl(sys.stderr.fileno(), termios.TIOCGWINSZ, b"\0" * 8))
-        proc = subprocess.Popen(argv, stderr=slave)
+        proc = subprocess.Popen(argv, stderr=slave, stdout=subprocess.PIPE)
         os.close(slave)
-        _pump(master, out, keep)
+        reader = threading.Thread(target=_pump, args=(proc.stdout.fileno(), stdout, kept_out), daemon=True)
+        reader.start()
+        _pump(master, out_err, keep)
         os.close(master)
     else:
-        proc = subprocess.Popen(argv, stderr=subprocess.PIPE)
-        _pump(proc.stderr.fileno(), out, keep)
+        proc = subprocess.Popen(argv, stderr=subprocess.PIPE, stdout=subprocess.PIPE)
+        reader = threading.Thread(target=_pump, args=(proc.stdout.fileno(), stdout, kept_out), daemon=True)
+        reader.start()
+        _pump(proc.stderr.fileno(), out_err, keep)
     while True:
         try:
             code = proc.wait()
             break
         except KeyboardInterrupt:
             continue
+    reader.join()
+    proc.stdout.close()
+    if proc.stderr:
+        proc.stderr.close()
     if announcer:
         announcer.finish()
     if code:
         hint = platforms.unserved_hint(keep.decode(errors="replace"))
         if hint:
-            out.write(f"{hint}\n".encode())
-            out.flush()
-    return code, keep.decode(errors="replace")
+            out_err.write(f"{hint}\n".encode())
+            out_err.flush()
+    return code, keep.decode(errors="replace") + "\n" + kept_out.decode(errors="replace")
 
 
 #: THE STORE STEP'S LINE for a sample it stored now (fsla_devtools.results.store_step), its label the first word after it
