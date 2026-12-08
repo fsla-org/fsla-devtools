@@ -442,17 +442,30 @@ def stored_labels(text: str) -> list[str]:
     return list(dict.fromkeys(STORED.findall(text)))
 
 
-def after_store(labels: list[str]) -> None:
+def after_store(labels: list[str]) -> int:
     """A STORE LANDS WHAT IT STORES (Blake, 2026-12-05): after a build that stored samples, the machine's landing
-    (`front_door.after_store`, handed the labels) runs; with none configured, or nothing stored, nothing runs. Its failure
-    is reported, never the build's: the samples stay in the store's checkout for the next landing."""
-    command = config.machine("front_door.after_store") if labels else None
+    (`front_door.after_store`, handed the labels) runs; the exit code is 0 where it ran and succeeded or nothing was
+    stored. A landing that FAILS, or CANNOT RUN (the command missing, not executable), is the command's failure -- a
+    store that cannot land fails loudly (Blake, 2026-12-05): the samples stay in the store's checkout and the command
+    exits non-zero, saying so. With none configured the samples stay too, and the command says so, exiting 0."""
+    if not labels:
+        return 0
+    command = config.machine("front_door.after_store")
     if not command:
-        return
+        sys.stderr.write(f"front door: stored {len(labels)} sample(s) and no landing is configured "
+                         "(`front_door.after_store`): they stay in the store's checkout\n")
+        return 0
     sys.stderr.write(f"front door: landing {len(labels)} stored sample(s): {' '.join(command)}\n")
-    code = subprocess.run([*command, *labels], check=False).returncode
+    try:
+        code = subprocess.run([*command, *labels], check=False).returncode
+    except OSError as error:
+        sys.stderr.write(f"front door: the landing could not run ({error}): the samples stay in the store's checkout, "
+                         "unlanded; this command fails\n")
+        return 1
     if code:
-        sys.stderr.write(f"front door: the landing exited {code}: the samples stay in the store's checkout\n")
+        sys.stderr.write(f"front door: the landing exited {code}: the samples stay in the store's checkout, unlanded; "
+                         "this command fails\n")
+    return code
 
 
 def building(head: list[str], command: str, rest: list[str], announce: str | None = None,
@@ -467,14 +480,14 @@ def building(head: list[str], command: str, rest: list[str], announce: str | Non
     the lost box's rounds -- at most `epochs.RESTARTS` times (`fsla_devtools.graph.epochs`)."""
     for attempt in range(epochs.RESTARTS + 1):
         code, text = _run([*head, command, *rest], command=announce)
-        after_store(stored_labels(text))
+        landing = after_store(stored_labels(text))
         keys = epochs.stale_keys(text) if code and restart else []
         if not keys or attempt == epochs.RESTARTS:
-            return code
+            return code or landing
         sys.stderr.write(f"front door: {', '.join(keys)} ran on more than one box (one was lost): running it again, its "
                          f"rounds together ({attempt + 1} of {epochs.RESTARTS})\n")
         head = restart(keys)
-    return code
+    return code or landing
 
 
 def heavy(argv: list[str]) -> int:
