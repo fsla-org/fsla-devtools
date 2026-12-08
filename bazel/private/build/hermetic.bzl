@@ -226,5 +226,6 @@ def package_hermetic_test(name = "hermetic", **kwargs):
                     if attrs["kind"].endswith("_test") and attrs["kind"] != "_hermetic_test" and rule != name])
     if not tests:
         fail("%s: the package has made no test yet: call `package_hermetic_test` last in its BUILD file" % name)
-    #: the allowlist's `runs` name the repository's run targets, which its own check reads
-    hermetic_test(name = name, targets = tests, runs = False, **kwargs)
+    #: the allowlist's `runs` name the repository's run targets, which its own check reads; a check of the graph, a `lint`
+    tags = kwargs.pop("tags", [])
+    hermetic_test(name = name, targets = tests, runs = False, tags = tags + [t for t in ["lint"] if t not in tags], **kwargs)

@@ -73,7 +73,8 @@ _committed_update = rule(
 def committed_file(name, committed, generated, python):
     """A COMMITTED FILE THE GRAPH WRITES: `bazel run :<name>_update` writes the committed file `committed` (a label of a file in
     the checkout) from `generated` (the target of the graph's action whose one output is what the file holds), and the test
-    `:<name>` (on `python`, the environment's interpreter) fails when the committed file differs from that output."""
+    `:<name>` (on `python`, the environment's interpreter) fails when the committed file differs from that output: a check of
+    source text, tagged `lint` (docs/guides/gate.md#the-tags)."""
     label = native.package_relative_label(committed)
     _committed_update(
         name = name + "_update",
@@ -94,4 +95,5 @@ def committed_file(name, committed, generated, python):
         data = [committed, generated],
         python = python,
         tool = Label("//fsla_devtools/checks:committed_file.py"),
+        tags = ["lint"],
     )

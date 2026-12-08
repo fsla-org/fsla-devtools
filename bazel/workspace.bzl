@@ -36,7 +36,7 @@ def hermetic_test(**kwargs):
 def package_hermetic_test(**kwargs):
     """The hermetic check of a package's tests (every test it has made), on the environment's interpreter, against this
     workspace's allowlist."""
-    _package_hermetic_test(venv = VENV, allowlist = Label("//:hermetic.json"), sandbox = True, tags = ["lint"], **kwargs)
+    _package_hermetic_test(venv = VENV, allowlist = Label("//:hermetic.json"), sandbox = True, **kwargs)
 
 def unit_test(tags = [], **kwargs):
     """A unit test of `//tests`: a check over the tree (`tree_test`), tagged `unit` (docs/guides/gate.md#the-tags)."""
