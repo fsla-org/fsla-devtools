@@ -1,6 +1,7 @@
 """Every carry and decode cell and the layer and qkv cells realize on the device and reproduce from their names. Needs
 torch and a CUDA device -- a missing device fails rather than skips -- so it runs on a platform with a device
-(`//:device_tests`, which needs `gpu_device`), whose worker holds the card's GPU lock for it (it takes none of its own).
+(`//tests:device_cells`, which needs `gpu_device` and is tagged `gpu`), whose worker holds the card's GPU lock for it (it
+takes none of its own).
 `python -m unittest discover -s tests -p 'device_*.py'`"""
 from __future__ import annotations
 

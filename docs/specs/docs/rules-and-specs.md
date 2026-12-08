@@ -44,8 +44,8 @@ state only, a change keeps true the docs it touches, docs have the form above; t
 own; a shared glob that matches nothing in a repository does not apply there.
 
 **The check**, `python -m fsla_devtools.rules check` (this workspace's `rules` test, and every repository's: a
-`tree_test` of the command over its tree, `git = True`, or, in a workspace with no environment of this module's, `rules_test`
-over the `rules` tag's copy of the code, in the checkout), refuses a file out of form, a doc outside its kind's folder, a
+`checkout_test` of the command on its environment, in the checkout, or, in a workspace with no environment of this module's,
+`rules_test` over the `rules` tag's copy of the code, in the checkout; tagged `lint` and `commit`), refuses a file out of form, a doc outside its kind's folder, a
 guide the tree does not hold, an id two docs carry, and a glob of the repository's own docs that matches no tracked file
 (a stale path). A refusal is a line `RULES REFUSED: path: what`.
 
