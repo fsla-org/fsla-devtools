@@ -223,6 +223,23 @@ def dispatcher_roots(root: Path) -> list[str]:
     return sorted({str(c) for c in found})
 
 
+def slices_needed(root: Path) -> tuple[int, int, str]:
+    """How many slices the rules hook's blocks need over this repository and every repository of the machine: (the slices,
+    the largest block's size, where: `<repository>: <file>`). The docs are read from each repository's working tree."""
+    from fsla_devtools.rules import hook as rules_hook
+    from fsla_devtools.rules import load, tracked
+
+    best = (0, "")
+    for repository in dict.fromkeys([root, *repositories(root)]):
+        try:
+            size, path = rules_hook.largest_block(load(repository)[0], tracked(repository))
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        if size > best[0]:
+            best = (size, f"{repository.name}: {path}")
+    return rules_hook.parts_for(max(best[0], rules_hook.HEADER)), best[0], best[1]
+
+
 # -- the commands ----------------------------------------------------------------------------------------------------------
 
 
@@ -244,7 +261,7 @@ def cmd_init(root: Path, force: bool) -> int:
             wire_hooks(checkout, hooks)
     if hooks:
         refuse_unwired(root)
-    hooks_install.install(dispatcher_roots(root))
+    hooks_install.install(dispatcher_roots(root), slices_needed(root)[0])
     if get("clock.ghz") is None:
         print("clock: unset -- this host measures UNLOCKED until `bazel --machine clock --mhz <MHz>` runs")
     return cmd_check(root)
@@ -314,6 +331,13 @@ def cmd_check(root: Path) -> int:
             "bazel run //:dev_env" if readable and own is None else "bazel --machine init")
     if (Path.home() / ".claude").is_dir():
         current, wired_in, rooted = hooks_install.state(root)
+        with_parts = hooks_install.installed_parts(
+            json.loads((Path.home() / ".claude" / "settings.json").read_text())
+            if (Path.home() / ".claude" / "settings.json").is_file() else {})
+        needed, size, where = slices_needed(root)
+        row(wired_in and with_parts == needed,
+            f"action-hook dispatcher runs in {with_parts} slices; the rules blocks need {needed} (the largest, {size} "
+            f"characters, is {where})", "bazel --machine init")
         row(current and wired_in and rooted,
             "action-hook dispatcher: " + ("installed and current" if current else "missing or stale")
             + ("" if wired_in else ", not in the user's settings")

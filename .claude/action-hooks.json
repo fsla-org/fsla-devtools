@@ -1,5 +1,5 @@
 {
   "PreToolUse": [
-    {"matcher": ".*", "command": ".claude/hooks/rules.py", "references": true}
+    {"matcher": ".*", "command": ".claude/hooks/rules.py", "references": true, "parts": true}
   ]
 }

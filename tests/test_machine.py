@@ -126,6 +126,7 @@ class Init(Machine):
     def init(self, *, linked=(), force=False):
         with mock.patch.object(machine.hooks_install, "install") as install, \
                 mock.patch.object(machine, "cmd_check", return_value=0), \
+                mock.patch.object(machine, "slices_needed", return_value=(3, 0, "")), \
                 mock.patch.object(machine.pinned, "ensure") as ensure, \
                 mock.patch.object(machine, "link_packages", return_value=list(linked)):
             code, text = self.run_quiet(machine.cmd_init, self.root, force)
@@ -142,7 +143,7 @@ class Init(Machine):
         ensure.assert_called_once_with("nsight_systems")
         self.assertIn("no venv of its own", text)
         self.assertTrue(os.access(self.root / ".git" / "hooks" / "pre-commit", os.X_OK))
-        install.assert_called_once_with(machine.dispatcher_roots(self.root))
+        install.assert_called_once_with(machine.dispatcher_roots(self.root), 3)
         written = json.loads((self.config / "store.json").read_text())
         self.assertEqual(written, {"root": str(self.tmp / "fsla-results")})
 

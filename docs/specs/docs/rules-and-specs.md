@@ -51,26 +51,48 @@ guide the tree does not hold, an id two docs carry, and a glob of the repository
 
 **The rules hook**, `python -m fsla_devtools.rules hook` (the call on stdin): on ANY tool call that references a path of the
 repository, every rule and spec whose globs match it is put in the agent's context in full -- the statement, the
-enforcement, the guide, the body -- once a session and agent. A call references a path when a word of any string of its
-input names one (`fsla_devtools.hooks.dispatcher.referenced`): an Edit's, a Read's or a NotebookEdit's path, a Grep's `path`
-and `glob`, a Glob's pattern, a Bash command's whole text (heredoc bodies and quoted script text included), an Agent's
-prompt, any other tool's string fields, MCP tools' among them, nested ones too. A word is a path when it is absolute or
-`~`-relative, holds a `/`, or is a file name (a known extension, or a file beside the call); a relative one is taken
-against the call's working directory, each directory a command `cd`s into and each `git -C` directory. Nothing is run:
-the text is read. The reading over-matches and never under-matches: a word that may be a path is one. A referenced
-directory or glob (`csrc/`, `csrc/**/*.cu`) shows the docs whose globs reach under it. A call that names no path of the
+enforcement, the guide, the body -- once a session and agent. A call references a path only where the call USES IT AS A PARAMETER
+(`fsla_devtools.hooks.dispatcher.referenced`): a tool field whose job is to name a path (a Read's, an Edit's or a NotebookEdit's
+`file_path` or `notebook_path`, a Grep's `path` and `glob`, a Glob's `pattern`); in a Bash command an argument of a command, a
+redirection's target, a `cd` / `pushd` / `git -C` directory; in script text a command carries (a heredoc body, a `-c` string) a
+quoted string that names a path; in an Agent's prompt or any other free text only a token written as a path (a `/` and an
+absolute path, an existing file or a file extension). NOT a reference: the program a command runs (`bazel`, `python3`, after
+`cd x &&`, `;`, `|`, `timeout N`, `env VAR=..`, `sudo`, `xargs`, `time`, `nohup`), a subcommand or a flag, a branch
+(`git checkout -b bazel`), a word of prose (a commit message, a prompt) that equals a name, a Bazel label (`//pkg:target`
+names a build target, not a file; a target's docs reach the agent by the files an edit or a read names), a URL. A plain word
+(no `/`, no extension) names a folder only as an argument of a command that takes paths (`ls bazel`, `git add -- bazel`) and a
+file only where one of that name is beside the call. Relative paths are taken against the call's working directory, each
+directory a command `cd`s into and each `git -C` directory. Nothing is run: the text is read. Where it is unclear whether a
+word is a parameter naming a path it is taken: over-matching is accepted, under-matching is the defect. A referenced
+directory or glob (`csrc/`, `csrc/**/*.cu`) shows the docs whose globs reach under it, in the same slices. A call that names no path of the
 repository shows nothing, and an error in reading a call shows nothing and lets the call through.
 
 One call that references many paths shows each DISTINCT doc once, never a block a path: the block's header counts the paths
 and each doc names the ones it covers, at most six of them and the count of the rest. A call is read for at most 400
-distinct paths and 400,000 characters of text. The shown set is one file per (session id,
+distinct paths and 400,000 characters of text.
+
+**Delivered whole, in slices.** Claude Code saves a hook's added context over 10,000 characters to a file and gives the agent
+a 2,000-character preview with the path (no setting raises it; each hook output is measured on its own, and all of the
+outputs of one event are given). So the block of a call goes out as N slices, each under 8,000 characters: the user's settings
+run the dispatcher N times (`--part I --parts N`), each run runs the hooks marked `"parts": true` in the manifest, and part I
+prints slice I (the first part to run builds the block and marks the docs shown; the others read it from a small file of the
+state folder, keyed by the call, that the last one removes; a part with no slice prints nothing). The slices are cut at doc
+boundaries, most specific docs first (a doc whose globs name the file or its folder before a repository-wide one); a doc longer
+than a slice, or one that must fill the room a slice has left, is cut at its section headings (then its blank lines) with a
+`(continues)` line and a `(continued)` heading, never mid-paragraph. A doc is marked shown only when its whole text went out
+in a slice. What N slices cannot carry is named in the last slice (the docs and their pages) and left unmarked, so a later
+call that names its file shows it. N is not typed: `init` computes it from the docs of every repository of the machine (the
+largest block any one tracked file gets, divided by 6,000 characters, rounded up, plus one slice), `check` has a row that
+the installed N is the one the docs need now, and each repository's rules check prints its largest block and the file that
+gets it (`rules: the largest block a file gets is ...`), so a page that makes a block jump is seen in the change that adds it.
+The first slice leaves 1,400 characters for the guidance notes (cut to whole lines past that). The shown set is one file per (session id,
 agent id) under `$XDG_STATE_HOME/fsla-devtools/rules/` (`~/.local/state` without it; `FSLA_RULES_STATE` names another
 folder): a subagent's call carries its parent's session id and its own `agent_id`, the main thread's none, so whichever
 tool or repository first references a path, the docs are shown once to each agent until its compaction. A doc is
 keyed by its id and its content's digest, so one edited since it was shown is shown again. On SessionStart with source
 `compact` the hook clears the compacted agent's set, so the next call that references an in-scope path shows the docs again. A
-repository wires it through its hook dispatcher, for PreToolUse (every tool, `"matcher": ".*"`, with `"references": true`:
-the dispatcher then runs it in a checkout a call merely references) and SessionStart, as a script of
+repository wires it through its hook dispatcher, for PreToolUse (every tool, `"matcher": ".*"`, with `"references": true` and `"parts": true`:
+the dispatcher then runs it in a checkout a call merely references, in every part) and SessionStart, as a script of
 its checkout that runs the hook from the fsla-devtools commit the checkout pins (the front door stub's `devtools`):
 
 ```python

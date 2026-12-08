@@ -10,6 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from fsla_devtools.rules import FOLDERS, SHARED, Doc, glob_match, load, tracked
+from fsla_devtools.rules.hook import largest_block, parts_for
 
 
 def check(root: Path) -> tuple[list[Doc], list[str]]:
@@ -43,4 +44,6 @@ def main(root: Path) -> int:
         own = [d for d in docs if not d.shared]
         print(f"rules: {sum(d.kind == 'rule' for d in own)} rules and {sum(d.kind == 'spec' for d in own)} specs of "
               f"the repository and {len(docs) - len(own)} shared rules, in form")
+        size, path = largest_block(docs, tracked(root))
+        print(f"rules: the largest block a file gets is {size} characters ({path}): {parts_for(size)} hook slices")
     return 1 if refusals else 0

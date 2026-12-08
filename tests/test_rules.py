@@ -43,6 +43,22 @@ The owner's ruling: latency hiding is the kernel's job.
 """
 
 
+PARTS = 8
+
+
+def run_parts(root: Path, call: dict, parts: int = PARTS) -> list[str]:
+    """What the hook prints for a call, part by part, as the dispatcher runs it (one process each; here in turn): each
+    part's added context, the empty ones left out, in order."""
+    found = []
+    for part in range(parts):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"FSLA_HOOK_PART": str(part), "FSLA_HOOK_PARTS": str(parts)}), redirect_stdout(out):
+            assert hook_main(root, io.StringIO(json.dumps(call))) == 0
+        if out.getvalue():
+            found.append(json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"])
+    return found
+
+
 def repo(files: dict[str, str]) -> Path:
     """A git repository in a fresh folder holding `files`, all tracked."""
     root = Path(tempfile.mkdtemp())
@@ -170,11 +186,7 @@ class Hook(unittest.TestCase):
             call["agent_id"] = agent
         if source:
             call["source"] = source
-        out = io.StringIO()
-        with redirect_stdout(out):
-            self.assertEqual(hook_main(self.root, io.StringIO(json.dumps(call))), 0)
-        text = out.getvalue()
-        return json.loads(text)["hookSpecificOutput"]["additionalContext"] if text else ""
+        return "\n".join(run_parts(self.root, call))
 
     def test_the_first_edit_shows_every_doc_in_full(self):
         shown = self.call("src/carry/carry.cuh")
@@ -230,10 +242,7 @@ class Hook(unittest.TestCase):
                 "cwd": str(cwd or self.root)}
         if agent:
             call["agent_id"] = agent
-        out = io.StringIO()
-        with redirect_stdout(out):
-            self.assertEqual(hook_main(self.root, io.StringIO(json.dumps(call))), 0)
-        return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"] if out.getvalue() else ""
+        return "\n".join(run_parts(self.root, call))
 
     def test_a_bash_heredoc_that_rewrites_a_file_shows_the_docs(self):
         command = (f"python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('{self.root}/src/carry/carry.cuh')\n"
@@ -305,13 +314,8 @@ class Hook(unittest.TestCase):
         other = repo({**TREE, "docs/rules/kernels/uniform-switch.md": RULE.replace("Every CTA", "Each CTA")})
         call = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": f"cat {other}/src/carry/carry.cuh"},
                 "cwd": str(self.root)}
-        out = io.StringIO()
-        with redirect_stdout(out):
-            hook_main(other, io.StringIO(json.dumps(call)))
-            self.assertIn("Each CTA-uniform", out.getvalue())
-            out.truncate(0)
-            hook_main(self.root, io.StringIO(json.dumps(call)))
-        self.assertEqual(out.getvalue(), "")
+        self.assertIn("Each CTA-uniform", "\n".join(run_parts(other, call)))
+        self.assertEqual(run_parts(self.root, call), [])
 
     def test_an_error_in_reading_the_call_shows_nothing(self):
         for bad in ({"tool_input": 7}, {"tool_input": {"command": ["x"]}, "tool_name": "Bash"}):
@@ -325,6 +329,91 @@ class Hook(unittest.TestCase):
         with redirect_stdout(out):
             self.assertEqual(hook_main(self.root, io.StringIO("not json")), 0)
         self.assertEqual(out.getvalue(), "")
+
+
+def big_doc(ident: str, glob: str, paragraphs: int, kind: str = "rule") -> str:
+    head = f"---\nid: {ident}\n{kind}: Statement of {ident}.\napplies-to: {glob}\n"
+    if kind == "rule":
+        head += "enforced-by: review: a reading\n"
+    body = "".join(f"## {ident} part {n}\n\n"
+                   + "".join(f"Paragraph {m} of section {n}: " + "word " * 60 + "\n\n" for m in range(4))
+                   for n in range(paragraphs))
+    if kind == "spec":
+        return head + "---\n## What\n\n" + body + "## Why\n\nx\n"
+    return head + "---\n## Good\n\n" + body + "## Bad\n\nx\n"
+
+
+class Slices(unittest.TestCase):
+    """A block over one slice goes out as several, each under the harness's cap, never marking shown what it did not carry."""
+
+    def setUp(self):
+        self.root = repo({**TREE, **{f"docs/rules/area/r{n}.md": big_doc(f"area/r{n}", "src/**/*.cuh", 3) for n in range(8)},
+                          "docs/specs/carry/long.md": big_doc("carry/long", "src/carry/*.cuh", 14, "spec")})
+        patch = mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.call = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Read",
+                     "tool_input": {"file_path": str(self.root / "src/carry/carry.cuh")}}
+
+    def test_a_block_over_one_slice_arrives_as_slices_each_under_the_cap_that_carry_every_doc_whole(self):
+        slices = run_parts(self.root, self.call, 12)
+        self.assertGreater(len(slices), 1)
+        self.assertTrue(all(len(s) < 10_000 for s in slices), [len(s) for s in slices])
+        text = "\n".join(slices)
+        self.assertNotIn("NOT DELIVERED", text)
+        for n in range(8):
+            self.assertEqual(text.count(f"== rule area/r{n}:"), 1)
+            self.assertIn("Paragraph 3 of section 2: ", text)
+        self.assertEqual(run_parts(self.root, self.call, 12), [])
+
+    def test_a_doc_longer_than_a_slice_is_cut_at_its_headings_and_says_it_continues(self):
+        slices = run_parts(self.root, self.call, 12)
+        text = "\n".join(slices)
+        self.assertGreater(text.count("== spec carry/long"), 1, [(len(s), s[:200], s[-300:]) for s in slices])
+        self.assertIn("(continues)", text)
+        self.assertIn("== spec carry/long (continued)", text)
+        for n in range(14):
+            self.assertEqual(text.count(f"## carry/long part {n}\n"), 1)
+        self.assertIn("Paragraph 3 of section 13", text)
+
+    def test_what_the_slices_cannot_carry_is_named_in_the_last_and_not_marked_shown(self):
+        slices = run_parts(self.root, self.call, 3)
+        self.assertTrue(all(len(s) < 10_000 for s in slices))
+        self.assertIn("NOT DELIVERED", slices[-1])
+        left = [n for n in range(8) if f"area/r{n} (docs/rules/area/r{n}.md)" in slices[-1]]
+        self.assertTrue(left)
+        for n in left:
+            self.assertNotIn(f"== rule area/r{n}:", "\n".join(slices))
+        #: a later call that names the file shows them (the delivered ones are not shown again)
+        again = "\n".join(run_parts(self.root, self.call, 12))
+        for n in left:
+            self.assertIn(f"== rule area/r{n}:", again)
+        for n in set(range(8)) - set(left):
+            self.assertNotIn(f"== rule area/r{n}:", again)
+
+    def test_a_folder_reference_is_held_to_the_same_slices(self):
+        folder = {**self.call, "tool_name": "Grep", "tool_input": {"pattern": "x", "path": str(self.root / "src")}}
+        slices = run_parts(self.root, folder, 3)
+        self.assertTrue(all(len(s) < 10_000 for s in slices))
+
+    def test_nothing_matching_prints_nothing_in_any_part(self):
+        call = {**self.call, "tool_name": "Bash", "tool_input": {"command": "bazel --worktree remove"}, "cwd": str(self.root)}
+        self.assertEqual(run_parts(self.root, call, 12), [])
+        self.assertEqual(os.listdir(Path(os.environ["FSLA_RULES_STATE"]) / "calls") if (
+            Path(os.environ["FSLA_RULES_STATE"]) / "calls").is_dir() else [], [])
+
+    def test_the_slices_a_repository_needs_come_from_its_docs(self):
+        from fsla_devtools.rules import load, tracked
+        from fsla_devtools.rules.hook import largest_block, parts_for
+
+        docs, _ = load(self.root)
+        size, path = largest_block(docs, tracked(self.root))
+        self.assertEqual(path, "src/carry/carry.cuh")
+        self.assertGreater(size, sum(len(d.body) for d in docs if d.applies(path)))
+        self.assertEqual(parts_for(1), 2)
+        self.assertEqual(parts_for(12_000), 3)
+        needed = parts_for(size)
+        self.assertNotIn("NOT DELIVERED", "\n".join(run_parts(self.root, self.call, needed)))
 
 
 class ForBriefs(unittest.TestCase):
