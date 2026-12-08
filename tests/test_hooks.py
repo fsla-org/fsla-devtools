@@ -248,6 +248,17 @@ class Dispatcher(unittest.TestCase):
             self.assertEqual(shell("cd csrc && cat k.cu"), ["csrc", "csrc/k.cu", "k.cu"])
             self.assertEqual(shell("bash -c 'cat csrc/k.cu'"), ["csrc/k.cu"])
             self.assertEqual(shell("python3 - <<'EOF'\nopen('tools/new.py', 'w')\nbazel and csrc\nEOF"), ["tools/new.py"])
+            #: a pattern that is only wildcards names no place; one anchored in a place is that place's folder
+            for command in ("ls /abs/dir/*.out /abs/dir/*.log 2>/dev/null", "ls *.out *.log", "grep -c x *", "ls ?",
+                            "ls **/*", "ls ./*.log"):
+                with self.subTest(command):
+                    self.assertEqual([p for p in shell(command) if not p.startswith(("/abs/dir", "/dev/null"))], [])
+            self.assertEqual(shell("ls csrc/*.cu"), ["csrc/*.cu"])
+            self.assertEqual(shell("ls docs/rules/*.md"), ["docs/rules/*.md"])
+            self.assertEqual(shell("ls /abs/dir/*.out"), ["/abs/dir/*.out"])
+            self.assertEqual(paths("Glob", {"pattern": "**/*.py"}), [])
+            self.assertEqual(paths("Glob", {"pattern": "**/*.py", "path": "csrc"}), ["csrc"])
+            self.assertEqual(paths("Grep", {"pattern": "x", "glob": "*.cu"}), [])
             #: a tool field that names a path, and prose that does not
             self.assertEqual(paths("Read", {"file_path": "csrc/k.cu"}), ["csrc/k.cu"])
             grep = {"pattern": "bazel", "path": "csrc", "glob": "*.cu"}
