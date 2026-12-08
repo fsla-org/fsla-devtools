@@ -70,7 +70,7 @@ and the store says what it already holds (a sample's run, or with `unless_stored
 targets' sample directories) is `manual` -- a pattern never writes into the store -- and compatible only while the
 front door sets `//platforms:results_served` (it does with the mount); a machine with no store refuses one by
 `//platforms:no_results_mount_here`. A rule of a workspace's own stores through `store_action(ctx, [sample_dirs])` in
-a rule with `STORE_EXEC_GROUPS` and `STORE_ATTRS`, its macro passing `store_routing(kwargs)`. The mount is the Bazel server's, so every
+a rule with `STORE_EXEC_GROUPS` and `STORE_ATTRS`, its macro passing `store_routing(kwargs)`. Its `requires` (files, none by default) are inputs of the step, which runs only where each was built ([the results store](../results/store.md#the-results-store)). The mount is the Bazel server's, so every
 sandboxed action of the machine sees the directory; the store step alone is routed to write it, and nothing reads it
 as an input. Pointing a machine at another store (a scratch copy of fsla-results) is a dev config change, `store.root`.
 

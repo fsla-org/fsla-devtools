@@ -584,6 +584,23 @@ tree_test(
 )
 
 tree_test(
+    name = "test_store_requires",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_store_requires.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_store_requires.py",
+        "//tests/rules:store_inputs",
+    ],
+    git = True,
+    target_compatible_with = select({
+        "//platforms:serves_results": [],
+        "//conditions:default": ["//platforms:no_results_mount_here"],
+    }),
+)
+
+tree_test(
     name = "test_results_store",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_results_store.py"],
@@ -882,6 +899,7 @@ test_suite(
         ":test_results_dashboard",
         ":test_results_index",
         ":test_results_store",
+        ":test_store_requires",
         ":test_router",
         ":test_rpm_root",
         ":test_rules",

@@ -1,7 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/hermetic.json"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/hermetic.json::mounts"}
-{"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "596929e5572090c4", "target": "docs/specs/measurement/instruments.md#the-store-step"}
+{"pinned_at": "36ed32d802ce", "reviewed": true, "sha256": "15b714750060e9ef", "target": "docs/specs/measurement/instruments.md#the-store-step"}
+{"pinned_at": "36ed32d802ce", "reviewed": true, "sha256": "1409d9e474acf800", "target": "docs/specs/results/store.md#the-results-store"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "dd52d82e3473a717", "target": "docs/specs/router/gpu-routing.md#device-actions"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/platforms.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "2b23ba400a133181", "target": "fsla_devtools/graph/platforms.py::results_mount"}
