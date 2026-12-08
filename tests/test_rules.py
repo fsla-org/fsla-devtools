@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -244,21 +245,30 @@ class Hook(unittest.TestCase):
             call["agent_id"] = agent
         return "\n".join(run_parts(self.root, call))
 
-    def test_a_bash_heredoc_that_rewrites_a_file_shows_the_docs(self):
-        command = (f"python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('{self.root}/src/carry/carry.cuh')\n"
+    def test_a_bash_heredoc_that_rewrites_a_file_the_command_names_shows_the_docs(self):
+        command = (f"python3 - {self.root}/src/carry/carry.cuh <<'EOF'\nimport pathlib, sys\np = pathlib.Path(sys.argv[1])\n"
                    "p.write_text(p.read_text().replace('a', 'b'))\nEOF")
         shown = self.reference("Bash", {"command": command}, cwd=Path("/"))
         self.assertIn("RULES AND SPECS FOR src/carry/carry.cuh", shown)
         self.assertIn("== rule kernels/uniform-switch", shown)
 
-    def test_a_sed_a_checkout_a_read_a_grep_and_an_agent_prompt_each_show_the_docs(self):
+    def test_what_the_body_of_an_inline_script_or_a_message_names_shows_nothing(self):
+        for command in (f"python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('{self.root}/src/carry/carry.cuh')\nEOF",
+                        f"python3 -c \"open('{self.root}/src/carry/carry.cuh')\"",
+                        f"bash -c 'cat {self.root}/src/carry/carry.cuh'",
+                        f"git commit -m 'fix {self.root}/src/carry/carry.cuh'",
+                        "python3 - <<'EOF'\ng.pieces = SHARE * 2 / kLineBytes;\n  g.half_level = 0;\nEOF"):
+            with self.subTest(command):
+                self.assertEqual(self.reference("Bash", {"command": command}, cwd=Path("/")), "")
+
+    def test_a_sed_a_checkout_a_read_a_grep_and_an_edit_each_show_the_docs(self):
         inputs = {
             "sed": ("Bash", {"command": "sed -i 's/a/b/' src/carry/carry.cuh"}),
             "checkout": ("Bash", {"command": "git checkout -- src/carry/carry.cuh"}),
             "read": ("Read", {"file_path": str(self.root / "src/carry/carry.cuh")}),
             "grep": ("Grep", {"pattern": "uniform", "path": str(self.root / "src/carry")}),
             "glob": ("Glob", {"pattern": "src/**/*.cuh"}),
-            "agent": ("Agent", {"prompt": f"Fix the launch in {self.root}/src/carry/carry.cuh, then report."}),
+            "edit": ("Edit", {"file_path": str(self.root / "src/carry/carry.cuh"), "old_string": "a", "new_string": "b"}),
             "mcp": ("mcp__x__y", {"nested": {"files": ["src/intra/intra.cuh"]}}),
         }
         for name, (tool, tool_input) in inputs.items():
@@ -362,19 +372,60 @@ class Slices(unittest.TestCase):
         text = "\n".join(slices)
         self.assertNotIn("NOT DELIVERED", text)
         for n in range(8):
-            self.assertEqual(text.count(f"== rule area/r{n}:"), 1)
+            self.assertEqual(len(re.findall(rf"^== rule area/r{n}(?: \(piece 1 of \d+\))?:", text, re.M)), 1)
             self.assertIn("Paragraph 3 of section 2: ", text)
         self.assertEqual(run_parts(self.root, self.call, 12), [])
 
-    def test_a_doc_longer_than_a_slice_is_cut_at_its_headings_and_says_it_continues(self):
+    def test_a_doc_longer_than_a_slice_is_cut_at_its_headings_into_pieces_that_each_stand_alone(self):
         slices = run_parts(self.root, self.call, 12)
         text = "\n".join(slices)
         self.assertGreater(text.count("== spec carry/long"), 1, [(len(s), s[:200], s[-300:]) for s in slices])
-        self.assertIn("(continues)", text)
-        self.assertIn("== spec carry/long (continued)", text)
+        self.assertNotIn("(continues)", text)
+        self.assertNotIn("(continued)", text)
+        pieces = re.findall(r"^== spec carry/long \(piece (\d+) of (\d+)\): Statement of carry/long\.$", text, re.M)
+        self.assertEqual(sorted(int(n) for n, _ in pieces), list(range(1, len(pieces) + 1)))
+        self.assertEqual({int(m) for _, m in pieces}, {len(pieces)})
         for n in range(14):
             self.assertEqual(text.count(f"## carry/long part {n}\n"), 1)
         self.assertIn("Paragraph 3 of section 13", text)
+
+    def test_slices_arrive_in_no_fixed_order_so_each_opens_with_a_header_and_every_piece_names_its_doc(self):
+        slices = run_parts(self.root, self.call, 12)
+        for number, one in enumerate(slices):
+            with self.subTest(number):
+                self.assertIn("any order", one.split("\n")[0])
+                body = one.split("\n", 1)[1].lstrip("\n")
+                self.assertTrue(body.startswith("== "), body[:80])
+                for piece in re.split(r"\n(?=== (?:rule|spec) )", "\n" + body):
+                    if piece.strip() and not piece.startswith("\nNOT DELIVERED"):
+                        self.assertRegex(piece.strip().split("\n")[0], r"^== (rule|spec) \S+( \(piece \d+ of \d+\))?: ")
+        scrambled = "\n".join(reversed(slices))
+        for n in range(14):
+            self.assertEqual(scrambled.count(f"## carry/long part {n}\n"), 1)
+
+    def test_a_kernel_header_and_its_build_file_edited_together_get_every_doc_whole_in_the_slices_the_docs_derive(self):
+        from fsla_devtools.rules import load, tracked
+        from fsla_devtools.rules.hook import largest_block, parts_for
+
+        tree = {**TREE, "csrc/carry/carry.cuh": "", "csrc/carry/BUILD.bazel": "", "csrc/intra/BUILD.bazel": ""}
+        tree.update({f"docs/specs/kernel/s{n}.md": big_doc(f"kernel/s{n}", "csrc/**", 9, "spec") for n in range(3)})
+        tree.update({f"docs/rules/kernel/r{n}.md": big_doc(f"kernel/r{n}", "csrc/**/*.cuh", 4) for n in range(6)})
+        tree.update({f"docs/rules/build/b{n}.md": big_doc(f"build/b{n}", "**/BUILD.bazel", 2) for n in range(3)})
+        root = repo(tree)
+        with mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()}):
+            docs, _ = load(root)
+            size, _ = largest_block(docs, tracked(root))
+            parts = parts_for(size)
+            call = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(root),
+                    "tool_input": {"command": "git add csrc/carry/carry.cuh csrc/carry/BUILD.bazel"}}
+            slices = run_parts(root, call, parts)
+        text = "\n".join(slices)
+        self.assertNotIn("NOT DELIVERED", text)
+        self.assertLessEqual(len(slices), parts)
+        for ident in [f"spec kernel/s{n}" for n in range(3)] + [f"rule kernel/r{n}" for n in range(6)] + [
+                f"rule build/b{n}" for n in range(3)]:
+            self.assertEqual(len(re.findall(rf"^== {ident}(?: \(piece 1 of \d+\))?:", text, re.M)), 1, ident)
+        self.assertIn("Paragraph 3 of section 8", text)
 
     def test_what_the_slices_cannot_carry_is_named_in_the_last_and_not_marked_shown(self):
         slices = run_parts(self.root, self.call, 3)
@@ -383,13 +434,13 @@ class Slices(unittest.TestCase):
         left = [n for n in range(8) if f"area/r{n} (docs/rules/area/r{n}.md)" in slices[-1]]
         self.assertTrue(left)
         for n in left:
-            self.assertNotIn(f"== rule area/r{n}:", "\n".join(slices))
+            self.assertNotRegex("\n".join(slices), rf"== rule area/r{n}[ :]")
         #: a later call that names the file shows them (the delivered ones are not shown again)
         again = "\n".join(run_parts(self.root, self.call, 12))
         for n in left:
-            self.assertIn(f"== rule area/r{n}:", again)
+            self.assertRegex(again, rf"== rule area/r{n}[ :]")
         for n in set(range(8)) - set(left):
-            self.assertNotIn(f"== rule area/r{n}:", again)
+            self.assertNotRegex(again, rf"== rule area/r{n}[ :]")
 
     def test_a_folder_reference_is_held_to_the_same_slices(self):
         folder = {**self.call, "tool_name": "Grep", "tool_input": {"pattern": "x", "path": str(self.root / "src")}}

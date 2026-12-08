@@ -145,16 +145,16 @@ class Guidance(unittest.TestCase):
         call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.root)}
         return run(guidance, call, self.root, "bazel/table.json")
 
-    def test_any_tool_call_that_references_a_kernel_source_is_given_the_guidance_its_text_fires(self) -> None:
-        rewrite = (f"python3 - <<'EOF'\nfrom pathlib import Path\np = Path('{self.root}/csrc/a.cu')\n"
+    def test_a_call_whose_parameters_reference_a_kernel_source_is_given_the_guidance_its_text_fires(self) -> None:
+        rewrite = (f"python3 - {self.root}/csrc/a.cu <<'EOF'\nfrom pathlib import Path\nimport sys\np = Path(sys.argv[1])\n"
                    "p.write_text(p.read_text().replace('int x;', 'for (int r = 0; r < n; ++r) {}'))\nEOF")
         for name, out in {
-            "heredoc": self.bash(rewrite, Path("/")),
+            "heredoc, the file an argument": self.bash(rewrite, Path("/")),
             "sed": self.bash("sed -i 's/for (int r = 0;/for (int r = 1;/' csrc/a.cu"),
             "relative to a cd": self.bash(f"cd {self.root}/csrc && sed -i 's/for (int r/for (int s/' a.cu", Path("/")),
             "grep over the directory": self.bash("grep -rn 'for (int r' csrc/"),
-            "agent": run(guidance, {"tool_name": "Agent", "cwd": "/", "tool_input": {
-                "prompt": f"In {self.root}/csrc/a.cu make the loop `for (int r = 0; r < n; ++r)` rolled"}},
+            "edit": run(guidance, {"tool_name": "Edit", "cwd": "/", "tool_input": {
+                "file_path": f"{self.root}/csrc/a.cu", "new_string": "for (int r = 0; r < n; ++r) {}"}},
                 self.root, "bazel/table.json"),
         }.items():
             with self.subTest(name):
@@ -164,6 +164,12 @@ class Guidance(unittest.TestCase):
         self.assertIsNone(self.bash("echo 'for (int r = 0; r < n; ++r) {}' > /tmp/x.txt"))
         self.assertIsNone(self.bash("grep -rn 'for (int r' docs/"))
         self.assertIsNone(self.bash("cat csrc/a.cu"))
+        #: a path only the body of an inline script or a prompt names is not a reference
+        script = f"python3 - <<'EOF'\np = '{self.root}/csrc/a.cu'\nx = 'for (int r = 0; r < n; ++r) {{}}'\nEOF"
+        self.assertIsNone(self.bash(script, Path("/")))
+        self.assertIsNone(run(guidance, {"tool_name": "Agent", "cwd": "/", "tool_input": {
+            "prompt": f"In {self.root}/csrc/a.cu make the loop `for (int r = 0; r < n; ++r)` rolled"}},
+            self.root, "bazel/table.json"))
         self.assertIsNone(run(guidance, {"tool_name": "Read", "tool_input": {"file_path": str(self.root / "csrc/a.cu")}},
                               self.root, "bazel/table.json"))
 
@@ -191,7 +197,7 @@ class Guidance(unittest.TestCase):
 
 
 class Dispatcher(unittest.TestCase):
-    def test_every_string_of_any_tool_s_input_is_read_for_the_paths_it_names(self) -> None:
+    def test_the_paths_of_a_tool_s_own_path_fields_and_of_a_command_line_s_arguments_are_read(self) -> None:
         cwd = Path("/work/a")
         cases = {
             "read": ({"tool_name": "Read", "tool_input": {"file_path": "/work/b/csrc/k.cu"}}, "/work/b/csrc/k.cu"),
@@ -199,17 +205,21 @@ class Dispatcher(unittest.TestCase):
             "grep glob": ({"tool_name": "Grep", "tool_input": {"pattern": "x", "glob": "csrc/**/*.cu"}},
                           "/work/a/csrc/**/*.cu"),
             "glob": ({"tool_name": "Glob", "tool_input": {"pattern": "/work/b/csrc/*.cuh"}}, "/work/b/csrc/*.cuh"),
-            "agent": ({"tool_name": "Agent", "tool_input": {"prompt": "fix `/work/b/csrc/k.cu`, then (/work/b/x.md)"}},
-                      "/work/b/csrc/k.cu"),
-            "mcp nested": ({"tool_name": "mcp__s__t", "tool_input": {"a": [{"b": "see tools/x.py:12"}]}},
+            "mcp nested": ({"tool_name": "mcp__s__t", "tool_input": {"a": [{"path": "tools/x.py:12"}]}},
                            "/work/a/tools/x.py"),
+            "edit": ({"tool_name": "Edit", "tool_input": {"file_path": "/work/b/csrc/k.cu", "new_string": "x"}},
+                     "/work/b/csrc/k.cu"),
             "bash": ({"tool_name": "Bash", "tool_input": {"command": "sed -i s/a/b/ --in-place=csrc/k.cu"}},
                      "/work/a/csrc/k.cu"),
             "bash cd": ({"tool_name": "Bash", "tool_input": {"command": "cd /work/b && cat csrc/k.cu"}}, "/work/b/csrc/k.cu"),
             "bash git -C": ({"tool_name": "Bash", "tool_input": {"command": "git -C /work/b checkout -- csrc/k.cu"}},
                             "/work/b/csrc/k.cu"),
-            "bash heredoc": ({"tool_name": "Bash", "tool_input": {
-                "command": "python3 - <<'EOF'\nopen('/work/b/csrc/k.cu', 'w')\nEOF"}}, "/work/b/csrc/k.cu"),
+            "bash heredoc, the file an argument": ({"tool_name": "Bash", "tool_input": {
+                "command": "python3 - /work/b/csrc/k.cu <<'EOF'\nopen('/work/c/k.cu', 'w')\nEOF"}}, "/work/b/csrc/k.cu"),
+            "bash cd then a tool": ({"tool_name": "Bash", "tool_input": {"command": "cd /work/b && tool csrc/k.cu"}},
+                                    "/work/b/csrc/k.cu"),
+            "git diff of paths": ({"tool_name": "Bash", "tool_input": {"command": "git diff --stat a/x.py b/y.py"}},
+                                  "/work/a/b/y.py"),
             "bare name": ({"tool_name": "Bash", "tool_input": {"command": "vim k.cu"}}, "/work/a/k.cu"),
         }
         for name, (call, want) in cases.items():
@@ -246,8 +256,17 @@ class Dispatcher(unittest.TestCase):
             self.assertEqual(shell("grep -n x csrc/k.cu"), ["csrc/k.cu"])
             self.assertEqual(sorted(shell("sort csrc/k.cu > out/log.txt 2>&1")), ["csrc/k.cu", "out/log.txt"])
             self.assertEqual(shell("cd csrc && cat k.cu"), ["csrc", "csrc/k.cu", "k.cu"])
-            self.assertEqual(shell("bash -c 'cat csrc/k.cu'"), ["csrc/k.cu"])
-            self.assertEqual(shell("python3 - <<'EOF'\nopen('tools/new.py', 'w')\nbazel and csrc\nEOF"), ["tools/new.py"])
+            #: text a command carries is no parameter: an inline script, a heredoc body, a message, quoted prose
+            for command in ("bash -c 'cat csrc/k.cu'", "bash -lc \"cat csrc/k.cu\"", "python3 -c 'open(\"tools/new.py\")'",
+                            "python3 - <<'EOF'\nopen('tools/new.py', 'w')\nbazel and csrc\nEOF",
+                            "git commit -m 'edit tools/new.py'", "git commit -am 'edit tools/new.py'",
+                            "git commit --message 'tools/new.py' --allow-empty", "echo 'the file csrc/k.cu is slow'",
+                            "gh pr create --body 'see csrc/k.cu and docs/x.md'", "perl -e 'print \"tools/new.py\"'"):
+                with self.subTest(command):
+                    self.assertEqual(shell(command), [])
+            self.assertEqual(shell("python3 - tools/new.py <<'EOF'\nopen('docs/x.md')\nEOF"), ["tools/new.py"])
+            self.assertEqual(shell("git commit -m 'tools/new.py' csrc/k.cu"), ["csrc/k.cu"])
+            self.assertEqual(shell("git diff --stat csrc bazel"), ["csrc", "bazel"])
             #: a pattern that is only wildcards names no place; one anchored in a place is that place's folder
             for command in ("ls /abs/dir/*.out /abs/dir/*.log 2>/dev/null", "ls *.out *.log", "grep -c x *", "ls ?",
                             "ls **/*", "ls ./*.log"):
@@ -264,8 +283,8 @@ class Dispatcher(unittest.TestCase):
             grep = {"pattern": "bazel", "path": "csrc", "glob": "*.cu"}
             self.assertEqual(sorted(paths("Grep", grep)), ["csrc", "csrc/*.cu"])
             self.assertEqual(paths("Glob", {"pattern": "csrc/**/*.cuh"}), ["csrc/**/*.cuh"])
-            self.assertEqual(paths("Agent", {"prompt": "the bazel folder, csrc, and /abs/to/file.cuh; also csrc/k.cu"}),
-                             ["/abs/to/file.cuh", "csrc/k.cu"])
+            self.assertEqual(paths("Agent", {"prompt": "the bazel folder, csrc, and /abs/to/file.cuh; also csrc/k.cu"}), [])
+            self.assertEqual(paths("mcp__s__t", {"note": "see csrc/k.cu", "file_path": "csrc/k.cu"}), ["csrc/k.cu"])
 
     def test_the_paths_one_call_is_read_for_are_capped(self) -> None:
         text = " ".join(f"/work/b/f{n}.py" for n in range(dispatcher.MAX_PATHS + 50))
