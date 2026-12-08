@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -96,20 +98,25 @@ class Rerun(unittest.TestCase):
 
 class AfterStore(unittest.TestCase):
     """A STORE LANDS WHAT IT STORES: after a build that stored samples, the machine's `front_door.after_store` runs, handed the
-    labels the store step stored now; nothing runs with none configured or nothing stored, and its failure is not the
-    build's."""
+    labels the store step stored now; nothing runs with none configured (said) or nothing stored; a landing that fails or
+    cannot run fails the command, loudly."""
 
-    def build(self, output: str, command):
+    def build(self, output: str, command, said=None):
         ran = []
 
         def fake_run(argv, check=False):
             ran.append(argv)
+            if "missing" in argv[0]:
+                raise FileNotFoundError(argv[0])
             return mock.Mock(returncode=3 if "fail" in argv[0] else 0)
 
         with mock.patch.object(front_door, "_run", lambda argv, err=None, command=None: (0, output)), \
                 mock.patch.object(front_door.config, "machine", lambda key: command), \
-                mock.patch.object(front_door.subprocess, "run", fake_run), mock.patch.object(sys, "stderr", io.StringIO()):
+                mock.patch.object(front_door.subprocess, "run", fake_run), \
+                mock.patch.object(sys, "stderr", io.StringIO()) as err:
             code = front_door.building(["bazel"], "build", ["//x"])
+        if said is not None:
+            said.append(err.getvalue())
         return code, ran
 
     def test_the_landing_runs_once_with_the_labels_stored_now(self):
@@ -122,8 +129,52 @@ class AfterStore(unittest.TestCase):
         self.assertEqual(self.build("INFO: Build completed\n", ["land"]), (0, []))
         self.assertEqual(self.build("stored: @fsla//a:time sample r1\n", None), (0, []))
 
-    def test_a_failed_landing_is_not_the_builds_failure(self):
-        self.assertEqual(self.build("stored: @fsla//a:time sample r1\n", ["fail"])[0], 0)
+    def test_a_landing_that_fails_or_cannot_run_fails_the_command_and_says_so(self):
+        for command, code in ((["fail"], 3), (["missing"], 1)):
+            said = []
+            self.assertEqual(self.build("stored: @fsla//a:time sample r1\n", command, said)[0], code)
+            self.assertIn("unlanded; this command fails", said[0])
+
+    def test_no_landing_configured_is_said_and_is_no_failure(self):
+        said = []
+        self.assertEqual(self.build("stored: @fsla//a:time sample r1\n", None, said), (0, []))
+        self.assertIn("no landing is configured", said[0])
+
+
+class AfterStoreEndToEnd(unittest.TestCase):
+    """The same through the real `_run` on a stand-in Bazel, from a background process with stdin closed and its
+    output redirected to a file (no terminal anywhere): the landing runs, handed the labels, and its failure is the
+    command's exit."""
+
+    def run_build(self, landing_exit: int) -> tuple[int, str, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            bazel = tmp / "bazel"
+            bazel.write_text("#!/bin/sh\necho 'INFO: From Storing //x:time.store:' >&2\n"
+                             "echo 'stored: @fsla//a:time sample r1' >&2\necho 'INFO: Build completed successfully' >&2\n")
+            landing = tmp / "land"
+            landing.write_text(f"#!/bin/sh\necho \"$@\" > {tmp}/landed\nexit {landing_exit}\n")
+            for script in (bazel, landing):
+                script.chmod(0o755)
+            config_dir = tmp / "config"
+            (config_dir / "readers").mkdir(parents=True)
+            (config_dir / "readers" / "front_door.json").write_text(json.dumps({"after_store": [str(landing)]}))
+            log = tmp / "log"
+            with open(log, "wb") as sink:
+                done = subprocess.run(
+                    [sys.executable, "-c", f"import sys; from fsla_devtools.graph import front_door; "
+                     f"sys.exit(front_door.building([{str(bazel)!r}], 'build', ['//x:time.store']))"],
+                    cwd=ROOT, env={**os.environ, "FSLA_DEV_CONFIG": str(config_dir), "PYTHONPATH": str(ROOT)},
+                    stdin=subprocess.DEVNULL, stdout=sink, stderr=sink, start_new_session=True, check=False)
+            landed = (tmp / "landed").read_text() if (tmp / "landed").exists() else ""
+            return done.returncode, log.read_text(), landed
+
+    def test_the_landing_runs_with_the_label_and_a_failure_of_it_is_the_exit(self):
+        code, log, landed = self.run_build(0)
+        self.assertEqual((code, landed.strip()), (0, "@fsla//a:time"), log)
+        code, log, landed = self.run_build(7)
+        self.assertEqual((code, landed.strip()), (7, "@fsla//a:time"), log)
+        self.assertIn("the landing exited 7", log)
 
 
 class WorkspaceRc(unittest.TestCase):
