@@ -218,6 +218,44 @@ class Dispatcher(unittest.TestCase):
         quiet = {"tool_name": "Bash", "cwd": "/work/a", "tool_input": {"command": "echo hi"}}
         self.assertEqual(dispatcher.referenced(quiet), [])
 
+    def test_only_a_path_used_as_a_parameter_is_a_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp).resolve()
+            for folder in ("bazel", "csrc"):
+                (cwd / folder).mkdir()
+            (cwd / "csrc/k.cu").write_text("")
+
+            def paths(tool: str, tool_input: dict) -> list[str]:
+                return [str(p.relative_to(cwd)) if cwd in p.parents or p == cwd else str(p)
+                        for p in dispatcher.referenced({"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)})]
+
+            def shell(command: str) -> list[str]:
+                return paths("Bash", {"command": command})
+
+            #: nothing: the program, a subcommand, a branch, a word of a message, a label, a URL
+            for command in ("bazel --worktree remove", "python3 -c 'print(1)'",
+                            "git checkout -b bazel", 'git commit -m "the bazel folder and csrc"',
+                            "bazel build //bazel:defs.bzl", "bazel test //csrc/...", "curl https://example.com/csrc/k.cu",
+                            "time nohup timeout 5 env A=1 bazel"):
+                with self.subTest(command):
+                    self.assertEqual(shell(command), [])
+            self.assertEqual(shell("cd /nonexistent && bazel --worktree remove"), ["/nonexistent"])
+            self.assertEqual(shell("python3 tool.py"), ["tool.py"])
+            self.assertEqual(shell("ls bazel"), ["bazel"])
+            self.assertEqual(shell("git add -- csrc"), ["csrc"])
+            self.assertEqual(shell("grep -n x csrc/k.cu"), ["csrc/k.cu"])
+            self.assertEqual(sorted(shell("sort csrc/k.cu > out/log.txt 2>&1")), ["csrc/k.cu", "out/log.txt"])
+            self.assertEqual(shell("cd csrc && cat k.cu"), ["csrc", "csrc/k.cu", "k.cu"])
+            self.assertEqual(shell("bash -c 'cat csrc/k.cu'"), ["csrc/k.cu"])
+            self.assertEqual(shell("python3 - <<'EOF'\nopen('tools/new.py', 'w')\nbazel and csrc\nEOF"), ["tools/new.py"])
+            #: a tool field that names a path, and prose that does not
+            self.assertEqual(paths("Read", {"file_path": "csrc/k.cu"}), ["csrc/k.cu"])
+            grep = {"pattern": "bazel", "path": "csrc", "glob": "*.cu"}
+            self.assertEqual(sorted(paths("Grep", grep)), ["csrc", "csrc/*.cu"])
+            self.assertEqual(paths("Glob", {"pattern": "csrc/**/*.cuh"}), ["csrc/**/*.cuh"])
+            self.assertEqual(paths("Agent", {"prompt": "the bazel folder, csrc, and /abs/to/file.cuh; also csrc/k.cu"}),
+                             ["/abs/to/file.cuh", "csrc/k.cu"])
+
     def test_the_paths_one_call_is_read_for_are_capped(self) -> None:
         text = " ".join(f"/work/b/f{n}.py" for n in range(dispatcher.MAX_PATHS + 50))
         call = {"tool_name": "Bash", "cwd": "/work/a", "tool_input": {"command": f"cat {text}"}}
@@ -280,21 +318,36 @@ class Dispatcher(unittest.TestCase):
             checkout = home / "work" / "repo"
             self.assertEqual(install.state(checkout, home), (False, False, False))
             with contextlib.redirect_stdout(io.StringIO()):
-                install.install([str(home / "work")], home)
+                install.install([str(home / "work")], 3, home)
             self.assertEqual(install.state(checkout.resolve(), home), (True, True, True))
             settings = (home / "settings.json").read_text()
             with contextlib.redirect_stdout(io.StringIO()) as said:
-                install.install([str(home / "work")], home)
+                install.install([str(home / "work")], 3, home)
             self.assertEqual(said.getvalue(), "")
             self.assertEqual((home / "settings.json").read_text(), settings)
             self.assertEqual((home / "hooks" / "repo_hooks.py").read_bytes(), Path(dispatcher.__file__).read_bytes())
+
+    def test_the_install_replaces_the_one_run_wiring_with_the_parts_and_keeps_the_other_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            old = {"matcher": "", "hooks": [{"type": "command", "command": 'python3 "$HOME/.claude/hooks/repo_hooks.py"'}]}
+            other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 other.py"}]}
+            (home / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [other, old]}, "theme": "x"}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                install.install([], 3, home)
+            settings = json.loads((home / "settings.json").read_text())
+            commands = [h["command"] for g in settings["hooks"]["PreToolUse"] for h in g["hooks"]]
+            self.assertEqual(commands[0], "python3 other.py")
+            self.assertEqual(commands[1:], [f'python3 "$HOME/.claude/hooks/repo_hooks.py" --part {i} --parts 3'
+                                            for i in range(3)])
+            self.assertEqual(settings["theme"], "x")
 
     def test_a_settings_file_that_does_not_parse_is_refused_not_rewritten(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             (home / "settings.json").write_text("{")
             with self.assertRaisesRegex(SystemExit, "does not parse"):
-                install.install([], home)
+                install.install([], 3, home)
             self.assertEqual((home / "settings.json").read_text(), "{")
 
     def test_a_checkout_outside_the_listed_roots_runs_no_hook(self) -> None:

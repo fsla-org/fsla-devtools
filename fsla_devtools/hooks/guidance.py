@@ -50,6 +50,9 @@ LAST = ("cp", "mv", "install", "ln", "rsync")
 EVERY = ("tee", "touch")
 #: the paths a note names
 NAMED = 5
+#: the characters of added context the guidance notes may take of a call's first slice (the rest is the rules block's: see
+#: `fsla_devtools.rules.hook.GUIDANCE_ROOM`)
+ROOM = 1400
 
 
 def new_text(args: dict) -> str:
@@ -172,6 +175,11 @@ def main(root: Path, table: str | None = None) -> int:
         except Exception:
             continue
     context = "\n\n".join(note for note in notes if note)
+    if len(context) > ROOM:  # the call's one slice of added context carries the rules block too: whole lines, then a count
+        lines = context.split("\n")
+        while len("\n".join(lines)) > ROOM - 120:
+            lines.pop()
+        context = "\n".join(lines) + f"\n(more guidance lines were cut: {table or 'the repository'}'s table holds them all)"
     if context:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": context}}))
     return 0
