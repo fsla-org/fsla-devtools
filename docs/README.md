@@ -12,6 +12,7 @@ Docs are three kinds, and a fact is stated once, by the doc that owns it:
 - [`guides/`](guides/) -- how to do a thing properly: [the bootstrap](guides/bootstrap.md), [the build's
   limit](guides/build-limit.md) and [the tests and the gate](guides/gate.md).
 
-The edit hook shows an agent every rule and spec whose paths an edit touches; `python -m fsla_devtools.rules for PATH`
+The rules hook shows an agent every rule and spec whose paths a tool call references (an edit, a read, a search, a command's
+text, a prompt); `python -m fsla_devtools.rules for PATH`
 lists them. Each repository's docs hold its current state only: what was removed, and why, is in commit messages, and what
 is planned is outside the repository.

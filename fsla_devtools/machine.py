@@ -34,6 +34,7 @@ from pathlib import Path
 
 from fsla_devtools import config, pinned
 from fsla_devtools.config import MACHINE, OWNERS, SPLIT_DIR
+from fsla_devtools.disk.worktrees import repositories
 from fsla_devtools.hooks import install as hooks_install
 
 #: where a repository declares its part of the machine's setup, from its root
@@ -207,12 +208,19 @@ def refuse_unwired(root: Path) -> None:
 
 
 def dispatcher_roots(root: Path) -> list[str]:
-    """The folders the dispatcher may run hooks under: `workspace.hook_roots`, else this repository's checkouts and the
-    worktrees folder."""
+    """The folders the dispatcher may run hooks under: `workspace.hook_roots`, else the checkouts and linked worktrees of
+    every FSLA repository of the machine (`front_door.repositories`), this repository's own, and the worktrees folder. The
+    dispatcher is the user's, one for every repository, so whichever repository runs `init` writes the same roots."""
     configured = get("workspace.hook_roots")
     if configured is not None:
         return sorted({str(Path(r).expanduser()) for r in configured})
-    return sorted({str(c) for c in (*worktrees(root), worktrees_folder(root))})
+    found = [*worktrees(root), worktrees_folder(root)]
+    for repository in repositories(root):
+        try:
+            found += worktrees(repository)
+        except (OSError, subprocess.CalledProcessError):
+            found.append(repository)
+    return sorted({str(c) for c in found})
 
 
 # -- the commands ----------------------------------------------------------------------------------------------------------
