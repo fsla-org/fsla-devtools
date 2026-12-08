@@ -638,6 +638,7 @@ tree_test(
     data = [
         "//fsla_devtools:files",
         "//fsla_devtools/graph:files",
+        "//fsla_devtools/hooks:files",
         "//fsla_devtools/rules:files",
         "//tests:test_rules.py",
         "//:tree",

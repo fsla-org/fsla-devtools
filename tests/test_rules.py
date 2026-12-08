@@ -221,9 +221,104 @@ class Hook(unittest.TestCase):
         self.assertIn("carry/launch", shown)
         self.assertNotIn("kernels/uniform-switch", shown)
 
-    def test_nothing_for_other_tools_and_paths(self):
-        self.assertEqual(self.call("src/carry/carry.cuh", tool="Read"), "")
+    def test_nothing_for_a_path_outside_the_repository(self):
         self.assertEqual(self.call("../elsewhere/x.cuh"), "")
+
+    def reference(self, tool: str, tool_input: dict, cwd: Path | None = None, session="s1", agent=None) -> str:
+        """The context the hook gives a call of any tool, from its recorded input."""
+        call = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input,
+                "cwd": str(cwd or self.root)}
+        if agent:
+            call["agent_id"] = agent
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(hook_main(self.root, io.StringIO(json.dumps(call))), 0)
+        return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"] if out.getvalue() else ""
+
+    def test_a_bash_heredoc_that_rewrites_a_file_shows_the_docs(self):
+        command = (f"python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('{self.root}/src/carry/carry.cuh')\n"
+                   "p.write_text(p.read_text().replace('a', 'b'))\nEOF")
+        shown = self.reference("Bash", {"command": command}, cwd=Path("/"))
+        self.assertIn("RULES AND SPECS FOR src/carry/carry.cuh", shown)
+        self.assertIn("== rule kernels/uniform-switch", shown)
+
+    def test_a_sed_a_checkout_a_read_a_grep_and_an_agent_prompt_each_show_the_docs(self):
+        inputs = {
+            "sed": ("Bash", {"command": "sed -i 's/a/b/' src/carry/carry.cuh"}),
+            "checkout": ("Bash", {"command": "git checkout -- src/carry/carry.cuh"}),
+            "read": ("Read", {"file_path": str(self.root / "src/carry/carry.cuh")}),
+            "grep": ("Grep", {"pattern": "uniform", "path": str(self.root / "src/carry")}),
+            "glob": ("Glob", {"pattern": "src/**/*.cuh"}),
+            "agent": ("Agent", {"prompt": f"Fix the launch in {self.root}/src/carry/carry.cuh, then report."}),
+            "mcp": ("mcp__x__y", {"nested": {"files": ["src/intra/intra.cuh"]}}),
+        }
+        for name, (tool, tool_input) in inputs.items():
+            with self.subTest(name), mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()}):
+                shown = self.reference(tool, tool_input)
+                self.assertIn("kernels/uniform-switch", shown)
+
+    def test_paths_relative_to_a_cd_and_a_git_dash_c_directory_are_the_repository_s(self):
+        shown = self.reference("Bash", {"command": f"cd {self.root}/src && cat carry/carry.cuh"}, cwd=Path("/"))
+        self.assertIn("(src, src/carry/carry.cuh)", shown)
+        with mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()}):
+            shown = self.reference("Bash", {"command": f"git -C {self.root} diff -- src/intra/intra.cuh"}, cwd=Path("/"))
+            self.assertIn("RULES AND SPECS FOR src/intra/intra.cuh", shown)
+
+    def test_a_call_that_names_no_file_of_the_repository_shows_nothing(self):
+        for command in ("echo hello", "nvidia-smi -L", "ls /tmp", "python3 -c 'print(1)'", "cat ../elsewhere/a.cuh"):
+            self.assertEqual(self.reference("Bash", {"command": command}), "", command)
+        other = Path(tempfile.mkdtemp())
+        self.assertEqual(self.reference("Read", {"file_path": str(other / "src/carry/carry.cuh")}), "")
+
+    def test_the_same_path_twice_shows_once(self):
+        first = self.reference("Bash", {"command": "cat src/carry/carry.cuh"})
+        self.assertIn("kernels/uniform-switch", first)
+        self.assertEqual(self.reference("Read", {"file_path": str(self.root / "src/carry/carry.cuh")}), "")
+        self.assertEqual(self.call("src/carry/carry.cuh"), "")
+        again = self.reference("Bash", {"command": "cat src/carry/carry.cuh"}, agent="a1")
+        self.assertTrue(again.startswith("RULES AND SPECS FOR "))
+
+    def test_a_call_naming_forty_files_shows_each_distinct_doc_once_and_names_the_files_it_covers(self):
+        for n in range(40):
+            (self.root / f"src/many/k{n}.cuh").parent.mkdir(exist_ok=True)
+            (self.root / f"src/many/k{n}.cuh").write_text("")
+        names = " ".join(f"src/many/k{n}.cuh" for n in range(40))
+        shown = self.reference("Bash", {"command": f"wc -l {names}"})
+        self.assertEqual(shown.count("== rule kernels/uniform-switch"), 1)
+        self.assertEqual(shown.count("== rule documentation/fresh-with-every-change"), 1)
+        self.assertEqual(shown.count("RULES AND SPECS FOR"), 1)
+        self.assertIn("40 PATHS", shown)
+        self.assertIn("and 34 more", shown)
+        self.assertNotIn("src/many/k39.cuh", shown)
+        self.assertEqual(self.reference("Bash", {"command": f"wc -l {names}"}), "")
+
+    def test_a_referenced_directory_or_glob_shows_the_docs_that_reach_into_it(self):
+        shown = self.reference("Grep", {"pattern": "x", "path": str(self.root / "src")})
+        self.assertIn("kernels/uniform-switch", shown)
+        self.assertIn("carry/launch", shown)
+        with mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()}):
+            shown = self.reference("Grep", {"pattern": "x", "glob": "docs/*.md"})
+            self.assertNotIn("== rule kernels/uniform-switch", shown)
+            self.assertIn("== rule documentation/current-state", shown)
+
+    def test_a_worktree_of_the_repository_is_its_own_root(self):
+        other = repo({**TREE, "docs/rules/kernels/uniform-switch.md": RULE.replace("Every CTA", "Each CTA")})
+        call = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": f"cat {other}/src/carry/carry.cuh"},
+                "cwd": str(self.root)}
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hook_main(other, io.StringIO(json.dumps(call)))
+            self.assertIn("Each CTA-uniform", out.getvalue())
+            out.truncate(0)
+            hook_main(self.root, io.StringIO(json.dumps(call)))
+        self.assertEqual(out.getvalue(), "")
+
+    def test_an_error_in_reading_the_call_shows_nothing(self):
+        for bad in ({"tool_input": 7}, {"tool_input": {"command": ["x"]}, "tool_name": "Bash"}):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(hook_main(self.root, io.StringIO(json.dumps(bad))), 0)
+            self.assertEqual(out.getvalue(), "")
 
     def test_a_broken_call_says_nothing(self):
         out = io.StringIO()

@@ -176,6 +176,17 @@ class Init(Machine):
         config.reload()
         self.assertEqual(machine.dispatcher_roots(self.root), ["/a", "/b"])
 
+    def test_the_dispatcher_roots_hold_every_repository_s_checkouts_and_worktrees_wherever_they_are(self):
+        other = self.tmp / "warpline"
+        other.mkdir()
+        git(other, "init", "-q")
+        git(other, "remote", "add", "origin", "https://github.com/fsla-org/warpline.git")
+        git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start")
+        git(other, "worktree", "add", "-q", "--detach", str(self.tmp / "elsewhere" / "w1"))
+        roots = machine.dispatcher_roots(self.root)
+        for want in (self.root, other, self.tmp / "elsewhere" / "w1", self.tmp / "worktrees"):
+            self.assertIn(str(want), roots)
+
 
 class Settings(Machine):
     def test_show_and_get_print_the_resolved_settings_and_their_source(self):

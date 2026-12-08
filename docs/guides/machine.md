@@ -45,9 +45,20 @@ venv from the devtools its front door runs.
 <a id="action-hooks"></a>
 **The action-hook dispatcher** (`fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`). A rule enforced by
 a hook holds only in a session that fires it, and a session may start in any checkout, so `init` installs the one generic
-dispatcher at the user level and `check` has a row that it is current, wired and rooted. The roots it may run code under are
-`workspace.hook_roots` (null: the repository's checkouts and the worktrees folder, `workspace.worktrees`);
-`~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited. `init` does nothing where `~/.claude` is absent.
+dispatcher at the user level and `check` has a row that it is current, wired and rooted. It runs a checkout's tracked
+`.claude/action-hooks.json` entries in two kinds of checkout. A checkout a call WORKS IN (a Bash command's directory, each `cd` and
+`git -C` in it, an edited file's path) runs every entry whose `matcher` matches the tool, the refusing hooks among them. A
+checkout a call merely REFERENCES -- any word of any string of any tool's input that names one of its paths (a Read's path, a
+Grep's `path` or `glob`, a command's text, an Agent's prompt) -- runs only the entries that declare `"references": true`, the hooks
+that add context (the rules hook, the guidance hook); a referenced checkout's refusing hooks never run for a call that does not
+work there. A worktree is a checkout: a tool call, a sub-agent's included, that references a file of one gets the rules and the
+guidance of that worktree's own tracked hooks, from the fsla-devtools commit the worktree pins.
+
+The roots it may run code under are `workspace.hook_roots` (null: the checkouts and linked worktrees of every FSLA repository of the
+machine, `front_door.repositories`, this repository's own, and the worktrees folder, `workspace.worktrees`);
+`~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited. A checkout outside every root runs nothing, and
+`check` names it (`no listed root holds <checkout>`): a worktree created outside the roots needs `init` again, one created in the
+worktrees folder does not. `init` does nothing where `~/.claude` is absent.
 
 **`clock --mhz N`** locks the SM clock, reads the driver's clock under the lock, and releases it: the round trip a worker makes for
 an action that declares `gpu_clock_lock`. Only after the lock is proven does it write `clock.json`.

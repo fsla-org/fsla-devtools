@@ -1,6 +1,6 @@
 ---
 id: docs/rules-and-specs
-spec: A rule or a spec is one file with a front matter, the shared rules live once here, and the gate's check and the edit hook read the same files.
+spec: A rule or a spec is one file with a front matter, the shared rules live once here, and the gate's check and the rules hook read the same files.
 applies-to:
   - "fsla_devtools/rules/**"
   - "bazel/private/repo/rules_code.bzl"
@@ -12,7 +12,7 @@ applies-to:
 A repository's docs are three kinds: guides (plain pages under docs/guides/: how to do a thing properly), rules (under
 docs/rules/, by area: what every change in their paths must do) and specifications (under docs/specs/, by topic: what
 something is and why it is so). `fsla_devtools.rules` holds the form of a rule and a spec, the rules every repository
-shares, the check each gate runs, the edit hook and the one-liners for a brief. A rule or spec is one file, a front
+shares, the check each gate runs, the rules hook and the one-liners for a brief. A rule or spec is one file, a front
 matter and then its body:
 
 ```
@@ -49,14 +49,28 @@ over the `rules` tag's copy of the code, in the checkout), refuses a file out of
 guide the tree does not hold, an id two docs carry, and a glob of the repository's own docs that matches no tracked file
 (a stale path). A refusal is a line `RULES REFUSED: path: what`.
 
-**The edit hook**, `python -m fsla_devtools.rules hook` (the call on stdin): on an Edit, Write, MultiEdit or NotebookEdit
-of a path of the repository, every rule and spec whose globs match it is put in the agent's context in full -- the
-statement, the enforcement, the guide, the body -- once a session and agent. The shown set is one file per (session id,
+**The rules hook**, `python -m fsla_devtools.rules hook` (the call on stdin): on ANY tool call that references a path of the
+repository, every rule and spec whose globs match it is put in the agent's context in full -- the statement, the
+enforcement, the guide, the body -- once a session and agent. A call references a path when a word of any string of its
+input names one (`fsla_devtools.hooks.dispatcher.referenced`): an Edit's, a Read's or a NotebookEdit's path, a Grep's `path`
+and `glob`, a Glob's pattern, a Bash command's whole text (heredoc bodies and quoted script text included), an Agent's
+prompt, any other tool's string fields, MCP tools' among them, nested ones too. A word is a path when it is absolute or
+`~`-relative, holds a `/`, or is a file name (a known extension, or a file beside the call); a relative one is taken
+against the call's working directory, each directory a command `cd`s into and each `git -C` directory. Nothing is run:
+the text is read. The reading over-matches and never under-matches: a word that may be a path is one. A referenced
+directory or glob (`csrc/`, `csrc/**/*.cu`) shows the docs whose globs reach under it. A call that names no path of the
+repository shows nothing, and an error in reading a call shows nothing and lets the call through.
+
+One call that references many paths shows each DISTINCT doc once, never a block a path: the block's header counts the paths
+and each doc names the ones it covers, at most six of them and the count of the rest. A call is read for at most 400
+distinct paths and 400,000 characters of text. The shown set is one file per (session id,
 agent id) under `$XDG_STATE_HOME/fsla-devtools/rules/` (`~/.local/state` without it; `FSLA_RULES_STATE` names another
-folder): a subagent's call carries its parent's session id and its own `agent_id`, the main thread's none. A doc is
+folder): a subagent's call carries its parent's session id and its own `agent_id`, the main thread's none, so whichever
+tool or repository first references a path, the docs are shown once to each agent until its compaction. A doc is
 keyed by its id and its content's digest, so one edited since it was shown is shown again. On SessionStart with source
-`compact` the hook clears the compacted agent's set, so its next in-scope edit shows the docs again. A repository wires
-it through its hook dispatcher, for PreToolUse (Edit, Write, MultiEdit, NotebookEdit) and SessionStart, as a script of
+`compact` the hook clears the compacted agent's set, so the next call that references an in-scope path shows the docs again. A
+repository wires it through its hook dispatcher, for PreToolUse (every tool, `"matcher": ".*"`, with `"references": true`:
+the dispatcher then runs it in a checkout a call merely references) and SessionStart, as a script of
 its checkout that runs the hook from the fsla-devtools commit the checkout pins (the front door stub's `devtools`):
 
 ```python
