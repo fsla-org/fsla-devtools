@@ -737,6 +737,7 @@ tree_test(
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_starlark_layout.py"],
     data = [
         "//fsla_devtools:files",
+        "//bazel:starlark",
         "//fsla_devtools/graph:files",
         "//tests:test_starlark_layout.py",
     ],
