@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# fsla-devtools' commit check, in the tree: `core.hooksPath` points a checkout here (per worktree). It runs the commit hook
-# (`fsla_devtools.commit_hook`, through this workspace's front door): the content tripwire over the staged diff, then the
-# checks tagged `commit` (`bazel test //... --test_tag_filters=commit`), and refuses the commit where either fails, naming
-# each failing check and the command that reruns it. The gate -- the whole graph less what needs a device,
-# `bazel test --config=gate //...` -- runs in CI on each push to master.
+# THE COMMIT'S CHECKS, IN THE TREE: `core.hooksPath` points a checkout here (per worktree). It runs the commit hook
+# (`fsla_devtools.commit_hook`, through this workspace's front door, `bazel/bazel --pre-commit`): the content tripwire over the
+# staged diff, then the checks tagged `commit` (`bazel test //... --test_tag_filters=commit`), and REFUSES the commit where
+# either fails, naming each failing check and the command that reruns it. The gate -- the whole graph less what needs a
+# device, `bazel test --config=gate //...` -- runs in CI on each push to master.
+#
+# This is fsla-devtools' one copy (`bazel/pre-commit`); every repository's hook is this file byte for byte (its `hook_pre_commit`
+# check). FAILING CLOSED IS THE POINT: no front door refuses the commit rather than letting it through unchecked.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
-#: a refusal names the line and the check
+if [ ! -x "$root/bazel/bazel" ]; then
+  echo "pre-commit hook: refusing -- no front door at $root/bazel/bazel" >&2
+  exit 1
+fi
 exec "$root/bazel/bazel" --pre-commit

@@ -7,6 +7,9 @@ graph, so a workspace's targets can depend on its files (the hermetic check read
 
 exports_files([
     "bazel",
+    "pre-commit",
+    "pre-push",
+    "rules_hook.py",
     "data.BUILD",
     "defs.bzl",
     "extensions.bzl",

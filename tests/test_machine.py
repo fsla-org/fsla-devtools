@@ -97,12 +97,12 @@ class FrontDoor(Machine):
 
 
 class Hooks(Machine):
-    def test_the_hooks_path_and_the_venv_are_set_for_the_worktree_only(self):
-        venv = self.give_venv(self.root)
+    def test_the_hooks_path_is_set_for_the_worktree_only(self):
+        self.give_venv(self.root)
         machine.wire_hooks(self.root, "tools/git-hooks")
         self.assertEqual(git(self.root, "config", "--worktree", "--get", "core.hooksPath"), "tools/git-hooks")
-        self.assertEqual(git(self.root, "config", "--worktree", "--get", "fsla.venv"), str(venv))
-        self.assertEqual(machine.named_venv(self.root), str(venv))
+        self.assertNotEqual(subprocess.run(["git", "-C", str(self.root), "config", "--get", "fsla.venv"],
+                                           capture_output=True).returncode, 0)
         self.assertEqual(git(self.root, "config", "--local", "--get", "extensions.worktreeConfig"), "true")
         local = subprocess.run(["git", "-C", str(self.root), "config", "--local", "--get", "core.hooksPath"],
                                capture_output=True, text=True)

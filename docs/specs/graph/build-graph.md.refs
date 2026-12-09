@@ -1,13 +1,14 @@
 {"python": "3.11"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/hermetic.json"}
+{"pinned_at": "960b34b2e946", "reviewed": true, "sha256": "", "target": "bazel/rules_hook.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/status.sh"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "31f1e2d208df306a", "target": "docs/guides/gate.md#the-tags"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "737b241116a5", "reviewed": true, "sha256": "631a92a0e874d64e", "target": "docs/specs/docs/doc-references.md#the-doc-references"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "e475095e62d4a224", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "4c6563ae082c4db7", "target": "docs/specs/graph/build-graph.md#the-stub"}
+{"pinned_at": "960b34b2e946", "reviewed": true, "sha256": "79af985114e81e89", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "960b34b2e946", "reviewed": true, "sha256": "5a5afe33e375908d", "target": "docs/specs/graph/build-graph.md#the-stub"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a3f457d97e3e6a1c", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}

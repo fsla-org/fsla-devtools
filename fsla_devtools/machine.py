@@ -177,20 +177,12 @@ def link_packages(root: Path) -> list[Path]:
 
 def wire_hooks(checkout: Path, hooks: str) -> None:
     """The commit hooks as a property of the checkout: `core.hooksPath` set per worktree to the tracked hooks `hooks` (the
-    content checks), and `fsla.venv` naming the checkout's own venv, which the graph's dev runs read, so no tool reaches the
-    host's python. Refuses a checkout with no venv of its own."""
+    content checks). Refuses a checkout with no venv of its own."""
     venv = checkout_venv(checkout)
     if venv is None:
         raise SystemExit(f"{checkout} has no venv of its own: bazel run //:dev_env in it")
     subprocess.run(["git", "-C", str(checkout), "config", "extensions.worktreeConfig", "true"], check=True)
     subprocess.run(["git", "-C", str(checkout), "config", "--worktree", "core.hooksPath", hooks], check=True)
-    subprocess.run(["git", "-C", str(checkout), "config", "--worktree", "fsla.venv", str(venv)], check=True)
-
-
-def named_venv(checkout: Path | str) -> str:
-    """The venv a checkout's dev runs read (`git config fsla.venv`), or "" when none is named."""
-    done = subprocess.run(["git", "-C", str(checkout), "config", "--get", "fsla.venv"], capture_output=True, text=True)
-    return done.stdout.strip()
 
 
 def refuse_unwired(root: Path) -> None:
@@ -324,7 +316,7 @@ def cmd_check(root: Path) -> int:
     own = checkout_venv(root)
     if hooks:
         wired = subprocess.run(["git", "-C", str(root), "config", "--get", "core.hooksPath"], capture_output=True, text=True)
-        row(not readable or (wired.stdout.strip() == hooks and own is not None and named_venv(root) == str(own)),
+        row(not readable or (wired.stdout.strip() == hooks and own is not None),
             (f"commit hooks wired in {root.name} (the content checks), its venv {own}" if own
              else f"{root.name} has no venv of its own for its dev runs") if readable else
             f"{root}: no git repository visible here; commits are made where it is",

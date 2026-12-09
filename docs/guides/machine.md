@@ -28,8 +28,7 @@ checkout and from the graph's environment).
   release sha256 verified, and the whole release landed under `machine.tools_dir` in its pin's folder). A pinned tool is
   found by its pin (`pinned.installed`), never recorded in the machine's files.
 - `fsla_devtools` linked into each checkout's own venv (a one-line `.pth` file naming the checkout's own pin's devtools).
-- Each checkout's commit hooks (`hooks`): `core.hooksPath` per worktree, and `fsla.venv` naming the checkout's own `//:dev_env`
-  venv, in every worktree that carries the tracked hook; a checkout with no venv of its own is named and left as it is. The
+- Each checkout's commit hooks (`hooks`): `core.hooksPath` per worktree, in every worktree that carries the tracked hook; a checkout with no venv of its own is named and left as it is. The
   repository's shared hook becomes a refusal (a checkout reaches it only unwired).
 - The action-hook dispatcher, on a machine that has `~/.claude` ([below](#action-hooks)).
 - The clock is not set by `init`, because locking it asks for administrator consent once. `init` ends with `check`.

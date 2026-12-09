@@ -99,11 +99,12 @@ keyed by its id and its content's digest, so one edited since it was shown is sh
 `compact` the hook clears the compacted agent's set, so the next call that references an in-scope path shows the docs again. A
 repository wires it through its hook dispatcher, for PreToolUse (every tool, `"matcher": ".*"`, with `"references": true` and `"parts": true`:
 the dispatcher then runs it in a checkout a call merely references, in every part) and SessionStart, as a script of
-its checkout that runs the hook from the fsla-devtools commit the checkout pins (the front door stub's `devtools`):
+its checkout that runs the hook from the fsla-devtools commit the checkout pins (the front door stub's `devtools`); it is `bazel/rules_hook.py` byte for byte, which the repository's `hook_rules` check holds:
 
 ```python
 #!/usr/bin/env python3
-"""The rules and specs edit hook: fsla_devtools.rules' hook, from the fsla-devtools commit this checkout pins."""
+"""The rules and specs edit hook: fsla_devtools.rules' hook, from the fsla-devtools commit this checkout pins. This is
+fsla-devtools' one copy (`bazel/rules_hook.py`); every repository's `.claude/hooks/rules.py` is this file byte for byte."""
 import importlib.util
 import sys
 from importlib.machinery import SourceFileLoader
