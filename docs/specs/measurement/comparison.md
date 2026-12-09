@@ -89,10 +89,10 @@ comparison(
     test = "tests/oracle/test_oracle_arm.py",
     registry = CELLS,
     arms = [
-        arm("carry-alt-k4-256x256-T2048-dv32-carried"),
-        arm("carry-dense-64x64-T2048-carried", params = {"fold_tile": "shared"}),
-        arm("carry-dead-16x16-T16-carried", refuses = "whole 64-token tiles"),
-        arm("carry-alt-k4-256x256-T1024", teeth = True),
+        arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424"),
+        arm("carry-dense-64x64-T2048-carried-s10952", params = {"fold_tile": "shared"}),
+        arm("carry-dead-16x16-T16-carried-s12256", refuses = "whole 64-token tiles"),
+        arm("carry-alt-k4-256x256-T1024-s26361", teeth = True),
         arm("carry-dense-64x64-T2048", owed = "the readout is a stub", failing = ["num", "den"]),
         drawn(examples = 24),                  # cells drawn from the pair's space, the same 24 every run
         drawn(examples = 24, search = True),   # fresh cells each run: manual, never cached

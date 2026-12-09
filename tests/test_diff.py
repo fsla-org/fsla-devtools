@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 #: two central cells the diffs run over
-ANTI, ONEHOT = "carry-anti-64x64-T1024-carried", "carry-onehot-16x16-T1024"
+ANTI, ONEHOT = "carry-anti-64x64-T1024-carried-s28813", "carry-onehot-16x16-T1024-s64903"
 
 
 class Rules(unittest.TestCase):

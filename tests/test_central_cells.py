@@ -7,16 +7,19 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import torch
 
 from fsla_devtools.cells import FILES, build, carry, cell, central, decode, form, producer
 
 #: THE CORNERS, frozen: a named region of the distribution, once a cell, never leaves the registry.
-CORNERS = ("carry-tied-k4-256x256-T1024", "carry-concentrated-256x256-T1024", "carry-flip-256x256-T1536",
-           "carry-onehot-16x16-T1024", "carry-anti-64x64-T1024-carried", "carry-cold-64x64-T1024-sup0.125-carried",
-           "carry-readonly-64x64-T1024-carried")
+CORNERS = ("carry-tied-k4-256x256-T1024-s35906", "carry-concentrated-256x256-T1024-s24995",
+           "carry-flip-256x256-T1536-s51937", "carry-onehot-16x16-T1024-s64903",
+           "carry-anti-64x64-T1024-carried-s28813", "carry-cold-64x64-T1024-sup0.125-carried-s15479",
+           "carry-readonly-64x64-T1024-carried-s25978")
 DENSE_16 = {"topology": [16, 16], "write": ["dense", "dense"], "read": [["dense", "dense"]]}
 RECORD = {"kind": "carry", "seed": 0, "routing": DENSE_16, "tokens": 16, "tier": "oracle"}
 
@@ -48,11 +51,11 @@ class Records(unittest.TestCase):
             form.cell(None, **dict(RECORD, routing={"topology": [16], "write": ["softmax"], "read": [["dense"]]}))
 
     def test_the_declared_sparsity_is_the_routings_entries(self):
-        self.assertEqual(carry.declared_sparsity(cell("carry-alt-k4-16x16x16-T256")),
+        self.assertEqual(carry.declared_sparsity(cell("carry-alt-k4-16x16x16-T256-s18771")),
                          ((False, True), (True, False), (False, True)))
         #: a tied read level declares what its write side does: both sides of a tied k4 level are sparse
-        self.assertEqual(carry.declared_sparsity(cell("carry-tied-k4-256x256-T1024")), ((True, True), (True, True)))
-        self.assertEqual(carry.declared_sparsity(cell("carry-anti-64x64-T1024-carried")), ((False, False),) * 2)
+        self.assertEqual(carry.declared_sparsity(cell("carry-tied-k4-256x256-T1024-s35906")), ((True, True), (True, True)))
+        self.assertEqual(carry.declared_sparsity(cell("carry-anti-64x64-T1024-carried-s28813")), ((False, False),) * 2)
 
     def test_every_file_loads_into_one_registry_of_the_one_form(self):
         cells = [build(record) for record in central().cells.values()]
@@ -105,14 +108,14 @@ class CarriedOracleCells(unittest.TestCase):
     def test_the_flip_cell_states_its_own_period_and_the_form_states_no_window(self):
         self.assertFalse(hasattr(carry, "WINDOW"))
         self.assertNotIn("WINDOW", carry.__all__)
-        flip = build(central().cell("carry-flip-256x256-T1536"))
+        flip = build(central().cell("carry-flip-256x256-T1536-s51937"))
         self.assertEqual(flip.flip_period, 512)
         for c in map(build, central().cells.values()):
             self.assertEqual(c.draw == "flip", c.flip_period is not None, c.name)
 
     def test_the_flip_draw_flips_level_zeros_write_half_every_period_tokens(self):
         for period in (4, 8):
-            c = dataclasses.replace(build(central().cell("carry-flip-256x256-T1536")), tokens=32, flip_period=period)
+            c = dataclasses.replace(build(central().cell("carry-flip-256x256-T1536-s51937")), tokens=32, flip_period=period)
             drawn = carry.realize(c, device="cpu")
             half = c.routing.topology[0] // 2
             for token in range(c.tokens):
@@ -132,19 +135,45 @@ class Names(unittest.TestCase):
             self.assertEqual(form.name(build(record)), name)
 
     def test_the_grammar_spells_each_field_off_its_standard(self):
-        self.assertEqual(cell("carry-alt-k4-256x256-T1024-q4").group, 4)
-        self.assertEqual(cell("carry-cohort-k16-c64-256x256-T1024").cohort, 64)
-        self.assertEqual(cell("carry-dense-64x64-T256-sup0.25-carried").support, 0.25)
-        self.assertEqual(cell("carry-alt-k4-256x256-T65536-h4").H, 4)
-        decode = cell("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32")
+        self.assertEqual(cell("carry-alt-k4-256x256-T1024-q4-s63104").group, 4)
+        self.assertEqual(cell("carry-cohort-k16-c64-256x256-T1024-s61237").cohort, 64)
+        self.assertEqual(cell("carry-dense-64x64-T256-sup0.25-carried-s48269").support, 0.25)
+        self.assertEqual(cell("carry-alt-k4-256x256-T65536-h4-s28843").H, 4)
+        decode = cell("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4")
         self.assertEqual((decode.H, decode.decode_steps, decode.dtype, decode.gain), (2, 8, "fp32", 1.0))
-        self.assertEqual(cell("layer-dense-softmax-256-T128-h2-dec8-fp32").routing.write, ("softmax",))
-        self.assertEqual(cell("layer-alt-entmax1.5-8x8x8x8-T512-g8").gain, 8.0)
+        self.assertEqual(cell("layer-dense-softmax-256-T128-h2-dec8-fp32-s10").routing.write, ("softmax",))
+        self.assertEqual(cell("layer-alt-entmax1.5-8x8x8x8-T512-g8-s3").gain, 8.0)
         self.assertEqual(cell("producer-w16-s30-masked-a2").routing.write, ("entmax2",))
         self.assertEqual(cell("qkv-L65536-dv64-h4").H, 4)
-        step = cell("decode-alt-k4-256x256-q4-carried-h4")
+        step = cell("decode-alt-k4-256x256-q4-carried-h4-s7106")
         self.assertEqual((step.group, step.H, step.state, step.tokens, step.dv), (4, 4, "carried", 1, 64))
-        self.assertEqual(cell("decode-alt-k4-64x64-q2-dv32").dv, 32)
+        self.assertEqual(cell("decode-alt-k4-64x64-q2-dv32-s7102").dv, 32)
+
+    def test_the_seed_is_the_last_part_of_a_name_unless_it_is_the_kinds_standard(self):
+        self.assertEqual(form.cell(None, **dict(RECORD, seed=1337)).name, "carry-dense-16x16-T16-s1337")
+        self.assertEqual(form.cell(None, **dict(STEP, seed=7101, group=2, state="carried", H=4)).name,
+                         "decode-alt-k4-64x64-q2-carried-h4-s7101")
+        layer = {"topology": [8], "write": ["softmax"], "read": [["softmax"]]}
+        self.assertEqual(form.cell(None, kind="layer", seed=5, tokens=64, routing=layer, dtype="fp32").name,
+                         "layer-dense-softmax-8-T64-h1-fp32-s5")
+        #: a producer's and a QKV cell's standard seeds are not named; any other seed is
+        self.assertEqual(cell("producer-w256-s0.5-dense-a1.5").seed, 20260915)
+        self.assertEqual(cell("qkv-L1024-dv64").seed, 0)
+        self.assertEqual(form.cell(None, kind="qkv", seed=3, tokens=8).name, "qkv-L8-dv64-s3")
+        self.assertEqual(form.cell(None, kind="qkv", seed=0, tokens=8).name, "qkv-L8-dv64")
+
+    def test_vary_over_the_seed_declares_a_cell_per_seed_named_by_its_seed(self):
+        from fsla_devtools.cells import Registry
+
+        doc = {"schema": 1, "data": "fsla_devtools.cells.form:cell",
+               "bases": [{"name": "flat", "kind": "carry", "routing": DENSE_16, "tokens": 16, "tier": "oracle"}],
+               "cells": [{"from": ["flat"], "vary": {"seed": [1, 2, 3]}}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "seeds.json"
+            path.write_text(json.dumps(doc))
+            registry = Registry.load([path])
+        self.assertEqual(sorted(registry.cells), [f"carry-dense-16x16-T16-s{seed}" for seed in (1, 2, 3)])
+        self.assertEqual({build(record).seed for record in registry.cells.values()}, {1, 2, 3})
 
     def test_a_field_the_grammar_cannot_spell_and_a_written_name_that_is_not_the_fields_are_refused(self):
         with self.assertRaisesRegex(ValueError, "no qkv name spells"):
@@ -181,9 +210,9 @@ class Decodes(unittest.TestCase):
             form.cell(None, **dict(STEP, gain=2.0))
 
     def test_a_decode_name_spells_no_tokens(self):
-        self.assertEqual(form.cell(None, **STEP).name, "decode-alt-k4-64x64")
+        self.assertEqual(form.cell(None, **STEP).name, "decode-alt-k4-64x64-s0")
         self.assertEqual(form.cell(None, **dict(STEP, group=2, dv=32, state="carried", H=4)).name,
-                         "decode-alt-k4-64x64-q2-dv32-carried-h4")
+                         "decode-alt-k4-64x64-q2-dv32-carried-h4-s0")
 
     def test_a_decode_cell_draws_its_counts_on_each_head_and_its_state_after_its_operands(self):
         made = form.cell(None, **dict(STEP, group=2, H=2, B=2))

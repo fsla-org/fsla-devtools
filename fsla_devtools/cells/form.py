@@ -32,19 +32,21 @@ does not reach (`carry.CORNERS`) -- and the two DEGENERATE draws state their top
 THE NAME is `name(cell)`:
 
     <kind>-<routing>-<widths>-T<tokens>[-q<group>][-dv<width>][-sup<support>][-<backing>][-<state>][-h<heads>]
-        [-g<gain>][-dec<steps>][-<dtype>]
+        [-g<gain>][-dec<steps>][-<dtype>][-s<seed>]
 
 A DECODE cell is one step, so its name spells no tokens:
 
-    decode-<routing>-<widths>[-q<group>][-dv<width>][-<state>][-h<heads>]
+    decode-<routing>-<widths>[-q<group>][-dv<width>][-<state>][-h<heads>][-s<seed>]
 
 `routing` is the wiring read off the entries -- `dense`, `alt` (the write side sparse at the even levels, the read side
 at the odd), `read` or `write` (that side sparse at level zero alone), `tied` -- and the level operator where it is not
 the wiring's own word (`alt-k4`, `dense-softmax`, `alt-entmax1.5`, `tied-k4`); a cohort draw is `cohort-k<n>-c<run>`, a
 corner its word. `widths` is the topology, `256x256`. A field at its kind's STANDARD (`STANDARD`) is not named; a field
-the grammar does not spell (`UNNAMED`: the seed, the batch, the tier, a layer's hidden width, the note) is
-not named either, and two cells whose names agree are refused when the registry loads. A producer is
-`producer-w<width>-s<gain>-<dense|masked>-a<alpha>` and a QKV cell `qkv-L<tokens>-dv<width>[-h<heads>]`. A field off its
+the grammar does not spell (`UNNAMED`: the batch, the tier, a layer's hidden width, the note) is
+not named either, and two cells whose names agree are refused when the registry loads. THE SEED is a named field,
+`-s<seed>`, last: a kind whose cells all state one seed holds it as its standard (a producer's, a QKV cell's), so its
+names do not carry it. A producer is `producer-w<width>-s<gain>-<dense|masked>-a<alpha>[-s<seed>]` and a QKV cell
+`qkv-L<tokens>-dv<width>[-h<heads>][-s<seed>]`. A field off its
 standard that the grammar has no spelling for is refused (`name` raises), so a name never hides a field.
 
 Standard library only: a registry loads, names and checks its cells without torch.
@@ -170,10 +172,12 @@ READS = {
     "decode": ("routing", "B", "H", "group", "dv", "state"),
 }
 #: a field at its kind's STANDARD is not named: a field's default (`Cell`), except where a kind's standard differs -- a
-#: layer's eight write heads (the pinned layer's shape), a producer's eight logit rows, a decode step's one token
-STANDARD = {"carry": {}, "layer": {"H": 8}, "producer": {"tokens": 8}, "qkv": {}, "decode": {"tokens": 1}}
-#: what a name never spells: the draw's seed, the batch, who a cell is sized for, a layer's hidden width, and the note
-UNNAMED = ("kind", "seed", "B", "tier", "hidden", "note")
+#: layer's eight write heads (the pinned layer's shape), a producer's eight logit rows and its one seed, a qkv cell's one
+#: seed, a decode step's one token
+STANDARD = {"carry": {}, "layer": {"H": 8}, "producer": {"tokens": 8, "seed": 20260915}, "qkv": {"seed": 0},
+            "decode": {"tokens": 1}}
+#: what a name never spells: the batch, who a cell is sized for, a layer's hidden width, and the note
+UNNAMED = ("kind", "B", "tier", "hidden", "note")
 
 
 def _standard(cell: Cell, field: str):
@@ -181,6 +185,11 @@ def _standard(cell: Cell, field: str):
 
 
 _DEFAULTS = {f.name: f.default for f in dataclasses.fields(Cell) if f.default is not dataclasses.MISSING}
+
+
+def _seed(cell: Cell) -> list[str]:
+    """The seed's part of a name: ``s<seed>`` unless it is the kind's standard."""
+    return [] if cell.seed == _standard(cell, "seed") else [f"s{cell.seed}"]
 
 
 def _g(x: float) -> str:
@@ -230,11 +239,12 @@ def name(cell: Cell) -> str:
         (level,) = cell.routing.write
         parts = [f"w{cell.routing.topology[0]}", f"s{_g(cell.gain)}", "masked" if cell.masked else "dense",
                  f"a{_g(entry(level)[1])}"]
-        spelled = {"routing", "gain", "masked"}
+        spelled = {"routing", "gain", "masked", "seed"}
+        parts += _seed(cell)
     elif cell.kind == "qkv":
         heads = [f"h{cell.H}"] if _standard(cell, "H") != cell.H else []
-        parts = [f"L{cell.tokens}", f"dv{cell.dv}", *heads]
-        spelled = {"tokens", "dv", "H"}
+        parts = [f"L{cell.tokens}", f"dv{cell.dv}", *heads, *_seed(cell)]
+        spelled = {"tokens", "dv", "H", "seed"}
     else:
         parts = [_routing_word(cell), "x".join(map(str, cell.routing.topology))]
         spelled = {"routing", "draw", "cohort", "flip_period"}
@@ -256,7 +266,8 @@ def name(cell: Cell) -> str:
 #: a carry, layer or decode name's suffixes, in order: each field spelled where it is off its kind's standard
 _SUFFIXES = (("group", lambda v: f"q{v}"), ("dv", lambda v: f"dv{v}"), ("support", lambda v: f"sup{_g(v)}"),
              ("backing", str), ("state", str), ("H", lambda v: f"h{v}"), ("gain", lambda v: f"g{_g(v)}"),
-             ("decode_steps", lambda v: f"dec{v}"), ("dtype", str))
+             ("decode_steps", lambda v: f"dec{v}"), ("dtype", str),
+             ("seed", lambda v: f"s{v}"))
 
 
 def _routing_word(cell: Cell) -> str:

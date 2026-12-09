@@ -31,9 +31,9 @@ def refuses(record, **_kw) -> dict:
 
 
 def refuses_one(record, **kw) -> dict:
-    """Refuses `carry-anti-64x64-T1024-carried` the way a binary refuses an arm it does not carry, and produces every
+    """Refuses `carry-anti-64x64-T1024-carried-s28813` the way a binary refuses an arm it does not carry, and produces every
     other cell."""
-    if record["name"] == "carry-anti-64x64-T1024-carried":
+    if record["name"] == "carry-anti-64x64-T1024-carried-s28813":
         raise RuntimeError(f"{__file__}: this build carries no arm for {record['name']}")
     return flat(record, **kw)
 

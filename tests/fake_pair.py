@@ -11,10 +11,10 @@ from fsla_devtools.compare import Cell, Clause, Rule
 from fsla_devtools.compare.drawn import Space
 from fsla_devtools.compare.pair import Pair
 
-SERVED = "carry-dense-16x16-T1024"
-REFUSED = "carry-dead-16x16-T16-carried"
+SERVED = "carry-dense-16x16-T1024-s3777"
+REFUSED = "carry-dead-16x16-T16-carried-s12256"
 #: the cells this pair takes: its served one and two it refuses
-TAKES = (SERVED, REFUSED, "carry-deposit-16x16-T16")
+TAKES = (SERVED, REFUSED, "carry-deposit-16x16-T16-s5783")
 REFUSAL = "whole 64-token tiles"
 
 

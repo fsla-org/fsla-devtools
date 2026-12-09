@@ -143,7 +143,7 @@ class TheOneTest(unittest.TestCase):
             check(arm(params={"drop": ["state"]}))
         self.assertIn("the subject produced ['y'] and the reference ['state', 'y']", str(raised.exception))
         with self.assertRaises(AssertionError) as raised:
-            check(arm(cell="carry-dense-64x64-T128-carried"))
+            check(arm(cell="carry-dense-64x64-T128-carried-s24883"))
         self.assertIn("takes no cell", str(raised.exception))
 
     def test_a_refusal_arm_passes_only_by_the_refusal_it_names(self):
@@ -245,7 +245,7 @@ class TheArmTargets(unittest.TestCase):
 
     def test_each_arm_is_a_target_of_its_own_handed_its_arm(self):
         arms = self.arms()
-        self.assertEqual(sorted(arms), sorted([fake_pair.SERVED, fake_pair.REFUSED, "carry-deposit-16x16-T16", "set",
+        self.assertEqual(sorted(arms), sorted([fake_pair.SERVED, fake_pair.REFUSED, "carry-deposit-16x16-T16-s5783", "set",
                                                "drawn", "drawn_search"]))
         self.assertEqual(arms[fake_pair.SERVED][0], {"pair": "tests.fake_pair:PAIR", "cell": fake_pair.SERVED, "params": {},
                                                      "refuses": None, "owed": None, "failing": None,
