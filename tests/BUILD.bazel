@@ -761,6 +761,19 @@ unit_test(
 )
 
 unit_test(
+    name = "test_repo_checks",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_repo_checks.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//bazel:starlark",
+        "//tests:test_repo_checks.py",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_stray_files",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_stray_files.py"],

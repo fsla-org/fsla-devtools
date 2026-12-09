@@ -78,7 +78,8 @@ def repo_checks(
       skip: names of `CHECKS` the repository does not declare through this macro.
     """
     declared = [name for name in CHECKS if name not in skip and (name != "ruff" or ruff != None) and
-                (name != "aggregates" or aggregates != None)]
+                (name != "aggregates" or aggregates != None) and (name != "hook_rules" or rules_hook) and
+                (name not in ["hook_pre_commit", "hook_pre_push"] or hooks)]
     if "bazelversion" in declared:
         bazel_version_test(name = "bazelversion", size = "small", version = version, tags = _tags("bazelversion"))
     if "stub" in declared:
@@ -86,7 +87,7 @@ def repo_checks(
     for name, label, canonical in [("hook_pre_commit", hooks and hooks + "/pre-commit", "//bazel:pre-commit"),
                                    ("hook_pre_push", hooks and hooks + "/pre-push", "//bazel:pre-push"),
                                    ("hook_rules", rules_hook, "//bazel:rules_hook.py")]:
-        if name in declared and label:
+        if name in declared:
             copy_test(name = name, size = "small", copy = label, canonical = Label(canonical), tags = _tags(name))
     if "ruff" in declared:
         tree_test(name = "ruff", size = "small", cmd = ["ruff", "check"] + ruff, data = ruff_data or [tree], venv = venv,
