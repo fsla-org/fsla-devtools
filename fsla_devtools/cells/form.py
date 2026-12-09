@@ -130,6 +130,8 @@ class Cell:
     #: one digit window a sparse level), a corner's word, or a degenerate draw's (`carry.DRAWS`)
     draw: str = "iid"
     cohort: int | None = None
+    #: a `flip` draw's PERIOD: the tokens between flips of level zero's write half (the draw's own, never a device's)
+    flip_period: int | None = None
     #: the leading fraction of each carry level's digits the draw may use (for a `cold` draw: of level zero's writes)
     support: float = 1.0
     #: the state backing a carry cell binds, and whether it enters empty (`fresh`), carries a drawn state (`carried`)
@@ -163,7 +165,8 @@ class Cell:
 
 #: what a kind reads, beside `kind`, `seed`, `tokens` and `note`: every other field is held at its default
 READS = {
-    "carry": ("routing", "H", "group", "dv", "draw", "cohort", "support", "backing", "state", "regime", "tier"),
+    "carry": ("routing", "H", "group", "dv", "draw", "cohort", "flip_period", "support", "backing", "state", "regime",
+              "tier"),
     "layer": ("routing", "B", "H", "group", "dv", "dtype", "hidden", "decode_steps", "gain"),
     "producer": ("routing", "gain", "masked"),
     "qkv": ("B", "H", "dv", "dtype", "causal"),
@@ -238,7 +241,7 @@ def name(cell: Cell) -> str:
         spelled = {"tokens", "dv", "H"}
     else:
         parts = [_routing_word(cell), "x".join(map(str, cell.routing.topology))]
-        spelled = {"routing", "draw", "cohort"}
+        spelled = {"routing", "draw", "cohort", "flip_period"}
         #: a decode cell's one token is its standard, and a decode name spells no tokens (its kind refuses another count)
         if cell.kind != "decode":
             parts.append(f"T{cell.tokens}")

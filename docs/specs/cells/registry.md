@@ -33,8 +33,8 @@ from fsla_devtools.cells import cell, carry
 drawn = carry.realize(cell("carry-alt-k4-256x256-T1024"))   # bf16 read/write levels, gain, v; a carried cell's entry
 ```
 
-Every carry cell but those of the two degenerate draws declares where in the routing distribution it sits on six axes (density,
-coherence, read/write correlation, mass, tail, support; `fsla_devtools.cells.regimes`), and `realize` proves the draw is
+Every carry cell but those of the two degenerate draws declares where in the routing distribution it sits on five axes (density,
+coherence, read/write correlation, mass, support; `fsla_devtools.cells.regimes`), and `realize` proves the draw is
 there before returning it. Every cell states the seed its data is drawn from, so a failure reproduces from the record.
 A base (`bases.json`) is a fragment, never a cell; a derived cell merges the bases its `from` lists in order, and `vary`
 makes one cell per value, each named by its fields. Loading, naming and checking the registry needs only the standard
