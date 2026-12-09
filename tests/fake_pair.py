@@ -8,6 +8,7 @@ import torch
 
 from fsla_devtools.cells import build, central
 from fsla_devtools.compare import Cell, Clause, Rule
+from fsla_devtools.compare.drawn import Space
 from fsla_devtools.compare.pair import Pair
 
 SERVED = "carry-dense-16x16-T1024"
@@ -58,8 +59,12 @@ STATE = Rule("fake state", clauses=(Clause(atol=0.0),))
 #: a rule whose one clause swallows any planted error
 LOOSE = Rule("fake loose", clauses=(Clause(atol=1e9),))
 
+#: the subject's contract as a space: whole 64-token tiles, at most 4096 leaves
+SPACE = Space(depths=(1, 2), widths=(16, 32), dv=(32, 64), tokens=range(64, 257, 64), token_granule=64,
+              states=("none", "fresh", "carried"), wirings=("dense", "alt"), draws=("iid", "cohort"), live=(4,),
+              cohorts=(16,), max_leaves=4096)
 PAIR = Pair(name="fake", cells=cells, prepare=prepare, subject=subject, reference=reference,
-            slots={"y": Y, "state": STATE}, serves=lambda cell: REFUSAL if cell.tokens % 64 else None)
+            slots={"y": Y, "state": STATE}, serves=lambda cell: REFUSAL if cell.tokens % 64 else None, space=SPACE)
 #: the same pair under a rule with no teeth
 TOOTHLESS = Pair(name="toothless", cells=cells, prepare=prepare, subject=subject, reference=reference,
                  slots={"y": LOOSE, "state": STATE}, serves=PAIR.serves)

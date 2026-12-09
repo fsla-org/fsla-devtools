@@ -178,7 +178,7 @@ bundle) or a memory pass, a device action
 stored by its store step (`device_session`), [above](../measurement/timing.md#timing); another workspace's entry
 (`exported_entry`, the `bundle` tag's), [above](../measurement/bundles.md#bundles); a diff side, verdict and gate (`diff_side`, `diff_verdict`,
 `diff_test`), [above](../measurement/diff.md#the-diff); a comparison under the tolerance rules and its arms
-(`comparison`, `arm`), [above](../measurement/comparison.md#the-comparison); an instrument (`instrument`) and a build output's record that `bazel build` stores
+(`comparison`, `arm`, `drawn`), [above](../measurement/comparison.md#the-comparison); an instrument (`instrument`) and a build output's record that `bazel build` stores
 (`results_store`), [above](../measurement/instruments.md#instruments); the store step over any targets' sample directories (`store_samples`, and
 `store_action` for a rule of a workspace's own), [above](../measurement/instruments.md#the-store-step); and the workspace's stamp alone (`workspace_stamp`, `<name>.stamp.json`,
 refusing a workspace that stamps no commit), the provenance of what a program run by `bazel run` measures and stores

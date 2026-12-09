@@ -16,6 +16,7 @@ load(
     "diff_test",
     "device_session",
     "diff_verdict",
+    "drawn",
     "instrument",
     "results_store",
     "timing_bundle",
@@ -107,6 +108,8 @@ comparison(
         arm("carry-dense-16x16-T1024", teeth = True),
         arm("carry-dead-16x16-T16-carried", refuses = "64-token"),
         arm("carry-deposit-16x16-T16"),
+        drawn(examples = 8),
+        drawn(examples = 8, search = True),
     ],
     data = [
         "//tests:compare_arm.py",

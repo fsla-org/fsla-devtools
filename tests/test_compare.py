@@ -170,11 +170,37 @@ class TheOneTest(unittest.TestCase):
 
         with mock.patch.dict(sys.modules, {"pytest": types.SimpleNamespace(xfail=xfail)}):
             with self.assertRaises(XFailed) as raised:
-                check(arm(params={"bump": 1e-3}, owed="the fold is a stub"))
-            self.assertTrue(str(raised.exception).startswith("owed: the fold is a stub (AssertionError: "))
+                check(arm(params={"bump": 1e-3}, owed="the fold is a stub", failing=("y",)))
+            self.assertTrue(str(raised.exception).startswith("owed: the fold is a stub (SlotsFailed: "))
+            with self.assertRaises(XFailed):
+                check(arm(params={"drop": ("state",)}, owed="a slot is missing", raises="AssertionError: .*produced"))
             with self.assertRaises(AssertionError) as raised:
-                check(arm(owed="the fold is a stub"))
+                check(arm(owed="the fold is a stub", failing=("y",)))
         self.assertIn("owed no more", str(raised.exception))
+
+    def test_an_owed_arm_that_fails_another_way_than_it_states_fails_naming_both(self):
+        def xfail(reason):
+            raise AssertionError("an owed arm that fails another way must not xfail")
+
+        with mock.patch.dict(sys.modules, {"pytest": types.SimpleNamespace(xfail=xfail)}):
+            #: the slot that fails is `y`, not `state`
+            with self.assertRaises(AssertionError) as raised:
+                check(arm(params={"bump": 1e-3}, owed="the fold is a stub", failing=("state",)))
+            self.assertIn("owed (the fold is a stub) for the comparison of slots ['state'] fails, and it fails another way",
+                          str(raised.exception))
+            #: both slots fail where only one is stated
+            with self.assertRaises(AssertionError):
+                check(arm(params={"bump": 1e-3}, owed="x", failing=("y", "state")))
+            #: another exception than the stated one
+            with self.assertRaises(AssertionError) as raised:
+                check(arm(params={"drop": ("state",)}, owed="a slot is missing", raises="ValueError: refused"))
+            self.assertIn("fails another way: AssertionError", str(raised.exception))
+        with self.assertRaises(ValueError):
+            arm(owed="no way stated")
+        with self.assertRaises(ValueError):
+            arm(owed="x", failing=("y",), raises="z")
+        with self.assertRaises(ValueError):
+            arm(failing=("y",))
 
     def test_teeth_show_the_first_slots_rule_fails_planted_errors(self):
         check(arm(teeth=True))
@@ -192,7 +218,7 @@ class TheOneTest(unittest.TestCase):
     def test_an_arm_is_read_from_its_target_and_its_form_is_one_of_the_forms(self):
         with mock.patch.dict(os.environ, {ARM_ENV: json.dumps({"pair": "fake_pair:PAIR", "cell": fake_pair.SERVED,
                                                                "params": {}, "refuses": None, "owed": None,
-                                                               "teeth": True})}):
+                                                               "failing": None, "raises": None, "teeth": True})}):
             self.assertEqual(Arm.from_env(), arm(teeth=True))
         with mock.patch.dict(os.environ, {ARM_ENV: ""}), self.assertRaises(RuntimeError):
             Arm.from_env()
@@ -219,11 +245,15 @@ class TheArmTargets(unittest.TestCase):
 
     def test_each_arm_is_a_target_of_its_own_handed_its_arm(self):
         arms = self.arms()
-        self.assertEqual(sorted(arms), sorted([fake_pair.SERVED, fake_pair.REFUSED, "carry-deposit-16x16-T16", "set"]))
+        self.assertEqual(sorted(arms), sorted([fake_pair.SERVED, fake_pair.REFUSED, "carry-deposit-16x16-T16", "set",
+                                               "drawn", "drawn_search"]))
         self.assertEqual(arms[fake_pair.SERVED][0], {"pair": "tests.fake_pair:PAIR", "cell": fake_pair.SERVED, "params": {},
-                                                     "refuses": None, "owed": None, "teeth": True})
+                                                     "refuses": None, "owed": None, "failing": None,
+                                                     "raises": None, "teeth": True})
         self.assertEqual(arms[fake_pair.REFUSED][0]["refuses"], "64-token")
         self.assertEqual(arms["set"][0], {"pair": "tests.fake_pair:PAIR", "cells": "tests.fake_pair:derived_set"})
+        self.assertEqual(arms["drawn"][0], {"pair": "tests.fake_pair:PAIR", "drawn": {"examples": 8, "search": False}})
+        self.assertEqual(arms["drawn_search"][0], {"pair": "tests.fake_pair:PAIR", "drawn": {"examples": 8, "search": True}})
         for _fields, text in arms.values():
             self.assertIn("-m pytest", text)
             self.assertIn("tests/compare_arm.py", text)

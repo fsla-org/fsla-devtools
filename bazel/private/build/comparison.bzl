@@ -13,13 +13,28 @@ ARM_ENV = "FSLA_COMPARISON_ARM"
 _TEST_ONLY = ("size", "timeout", "flaky")
 _BOTH = ("venv", "visibility")
 
-def arm(cell, params = {}, refuses = None, owed = None, teeth = False):
+def arm(cell, params = {}, refuses = None, owed = None, failing = None, raises = None, teeth = False):
     """One arm of a pair: a registry cell by name, the call's parameters (how it runs: never an input, which is the
     cell's), and its form -- `refuses` (the text the subject's refusal must match), `owed` (why the arm fails today; it
-    fails once it passes) or `teeth` (planted errors on the first slot's output)."""
+    fails once it passes, and fails when it fails any way but the stated one: `failing`, the slots whose comparison
+    fails, or `raises`, a regular expression the failure's "<ExceptionName>: <message>" matches; exactly one) or `teeth`
+    (planted errors on the first slot's output)."""
     if refuses != None and (owed != None or teeth):
         fail("arm %s: a refusal arm compares nothing, so it is neither owed nor planted" % cell)
-    return struct(cell = cell, params = params, refuses = refuses, owed = owed, teeth = teeth)
+    if owed != None and ((failing == None) == (raises == None)):
+        fail("arm %s: an owed arm states how it fails, `failing` slots or `raises` text, exactly one" % cell)
+    if owed == None and (failing != None or raises != None):
+        fail("arm %s: `failing` and `raises` say how an owed arm fails, and the arm is not owed" % cell)
+    return struct(cell = cell, params = params, refuses = refuses, owed = owed, failing = failing, raises = raises,
+                  teeth = teeth)
+
+def drawn(examples, search = False):
+    """The DRAWN arm of a pair: `examples` cells drawn from the pair's space (`Pair.space`) through the same test body.
+    Derandomized (`<name>.drawn`: the same cells every run, an ordinary cacheable test) or, with `search`, fresh
+    randomness each run (`<name>.drawn_search`: manual, never cached, for hunting)."""
+    if type(examples) != "int" or examples < 1:
+        fail("a drawn arm draws one or more examples, got %s" % examples)
+    return struct(examples = examples, search = search)
 
 def _arms(name, pair, test, arms, derived, registry, needs, tags, kwargs):
     """A test target an arm (`<name>.<cell>`) and one a derived set (`<name>.<set>`), each handed its arm."""
@@ -28,6 +43,10 @@ def _arms(name, pair, test, arms, derived, registry, needs, tags, kwargs):
     if registry == None:
         fail("%s: a pair's comparison names the registry its arms' cells are read from (`cells.bzl`'s CELLS)" % name)
     seen = {}
+    drawn_arms = [one for one in arms if hasattr(one, "examples")]
+    arms = [one for one in arms if not hasattr(one, "examples")]
+    if len({one.search: True for one in drawn_arms}) != len(drawn_arms):
+        fail("%s: a drawn arm has one derandomized form and one search form, each once" % name)
     for one in arms:
         if one.cell not in registry:
             fail("%s: no cell %s in the registry" % (name, one.cell))
@@ -38,15 +57,19 @@ def _arms(name, pair, test, arms, derived, registry, needs, tags, kwargs):
         if set_name in seen:
             fail("%s: the derived set %s is named as a cell" % (name, set_name))
     declared = [(one.cell, {"cell": one.cell, "params": one.params, "refuses": one.refuses, "owed": one.owed,
-                            "teeth": one.teeth}) for one in arms]
-    declared += [(set_name, {"cells": cells}) for set_name, cells in sorted(derived.items())]
-    for target, fields in declared:
+                            "failing": one.failing, "raises": one.raises, "teeth": one.teeth}, []) for one in arms]
+    declared += [(set_name, {"cells": cells}, []) for set_name, cells in sorted(derived.items())]
+    for one in drawn_arms:
+        #: the search form is never cached (`external` reruns it), and is `manual`: a run names it
+        declared.append(("drawn_search" if one.search else "drawn", {"drawn": {"examples": one.examples, "search": one.search}},
+                         ["manual", "external"] if one.search else []))
+    for target, fields, extra in declared:
         pytest_tier(
             name = "%s.%s" % (name, target),
             tests = [test],
             test_env = {ARM_ENV: json.encode({"pair": pair} | fields)},
             needs = needs,
-            tags = tags,
+            tags = tags + extra,
             **kwargs
         )
 

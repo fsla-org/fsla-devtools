@@ -3,7 +3,9 @@
   "repositories": {},
   "environment": {},
   "tools": {},
-  "opt_outs": {},
+  "opt_outs": {
+    "@@//tests/rules:fake_arms.drawn_search": "a comparison's search arm draws fresh cells each run, so it carries `external` to run every time it is named: its result must never be replayed from a cache"
+  },
   "runs": {
     "//:results": "THE STORE'S RECORDS: reads the stored records (the index, the dashboard, a verdict); it measures nothing"
   }
