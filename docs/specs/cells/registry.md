@@ -33,13 +33,13 @@ from fsla_devtools.cells import cell, carry
 drawn = carry.realize(cell("carry-alt-k4-256x256-T1024"))   # bf16 read/write levels, gain, v; a carried cell's entry
 ```
 
-Every carry cell but those of the two degenerate draws declares where in the routing distribution it sits on five axes (density,
-coherence, read/write correlation, mass, support; `fsla_devtools.cells.regimes`), and `realize` proves the draw is
-there before returning it. Every cell states the seed its data is drawn from, so a failure reproduces from the record.
+A cell declares no property of its draw: what each draw gives -- the supports of its sides, their coherence over tokens,
+the live digits of a `k<n>` level -- is the generator's, held by unit tests of `fsla_devtools.cells.carry.realize` over
+every draw kind and routing form the registry uses (`tests/test_cell_generators.py`). Every cell states the seed its data is drawn from, so a failure reproduces from the record.
 A base (`bases.json`) is a fragment, never a cell; a derived cell merges the bases its `from` lists in order, and `vary`
 makes one cell per value, each named by its fields. Loading, naming and checking the registry needs only the standard
 library; realizing a cell needs torch.
 
 ## Why
 
-No why is stated beyond the what.
+Blake (2026-12-09): "its not clear to me why the cell system needs to declare expected disturbitons and such. that should be a unit test of the cells generator, not a test on the cell itself after its generated".

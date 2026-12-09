@@ -183,6 +183,19 @@ unit_test(
 )
 
 unit_test(
+    name = "test_cell_generators",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_cell_generators.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/cells:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_cell_generators.py",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_central_cells",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_central_cells.py"],

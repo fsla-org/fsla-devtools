@@ -13,7 +13,7 @@ from fsla_devtools.cells import build, carry, cell, central, decode, layer, qkv
 
 
 class Realized(unittest.TestCase):
-    def test_every_carry_cell_realizes_in_its_regime_and_reproduces_from_its_name(self):
+    def test_every_carry_cell_realizes_and_reproduces_from_its_name(self):
         for c in map(build, central().cells.values()):
             if c.kind != "carry":
                 continue
