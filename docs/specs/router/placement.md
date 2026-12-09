@@ -82,7 +82,7 @@ changed, reads it again (`Placer.reload`: whole first, a config it refuses leavi
 prices, caps and book, BuildBuddy's plan, the desk's slots, the time value -- with no restart of the router; an
 executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`).
 
-**A test's XML spawn** (Bazel's `generate-xml.sh`, run on the test's own platform with no timeout: T108's finding) is CPU
+**A test's XML spawn** (Bazel's `generate-xml.sh`, run on the test's own platform with no timeout) is CPU
 work: its program, which the fork names in the place request, places it on the desk's worker as CPU work (every GPU
 route's first candidate), else on a box already up, never starting one; an executor's entrypoint runs it under
 `boxes.XML_SECS` (300 s) where it has no timeout of its own, so it never holds a box without one.
@@ -107,7 +107,7 @@ settings' rate), a
 Nebius box's from its spot price (`billing v1alpha1 spot-price list`) under its policy's cap, plus the disk; else each
 provider's estimate, its settings' rates. Every session is still booked at the settings' cap prices.
 
-**<a id="holds"></a>The money's holds** (T320, 2026-12-02: session 6 was refused on every GPU step -- "its book has $0.35 left
+**<a id="holds"></a>The money's holds** (2026-12-02: session 6 was refused on every GPU step -- "its book has $0.35 left
 of its $113.30 ceiling (placed steps hold $35.47)" -- with ~$1.40 spent: 34 placed steps whose end was never heard held
 their worst cases, their Bazel clients long gone): a placed step holds its worst case against its provider's ceiling, the
 month's cap and a start's cap until **it ends**, and every way it can end releases the hold: the fork's `done` (a
@@ -122,7 +122,7 @@ client_gone|expired` in `router/placements.jsonl`, so a `place` without a `done`
 one-shot reconcile is `bazel --gpu reconcile` (the placer's `reap` op: it lets go what is stale now and says what the
 steps still in flight hold of each executor); the drain counts only steps whose client lives.
 
-**<a id="deadline"></a>The place path answers from memory, in milliseconds** (T342, 2026-12-02: "router placer did not answer
+**<a id="deadline"></a>The place path answers from memory, in milliseconds** (2026-12-02: "router placer did not answer
 within 10 s" rejected four gates and 2,190 `BrokenPipeError` tracebacks filled `placer.log`: the fork's scheduler gave up
 on a place, and the placer wrote its answer to a closed pipe). Measured in the placer's own log (`waited_us`, the time a
 place waited for the placer's lock): 2,920 places arrived in about two seconds, each one's work was a pass over every

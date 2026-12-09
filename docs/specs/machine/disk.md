@@ -74,7 +74,7 @@ minutes outlast a server that exits after three, and the cache stood at 14 GiB a
 28 GB without it). Null leaves either unbounded. An idle Bazel server exits after `front_door.server_idle_secs` (180, `startup --max_idle_secs`; null leaves Bazel's three
 hours; a command's own `--max_idle_secs` wins, the merge queue's lanes' five minutes).
 
-**A Bazel server returns its free heap** (T299; the machine's rc, `startup --host_jvm_args`). A server's G1 heap stays
+**A Bazel server returns its free heap** (the machine's rc, `startup --host_jvm_args`). A server's G1 heap stays
 committed at its high-water mark -- measured on idle servers, 137 to 205 MB live of 532 to 729 MB committed, in
 processes of 1.6 to 2.4 GB -- and the build slice (`fsla-build.slice`) fills with it. The rc asks G1 to collect an idle
 JVM periodically and to keep little free after a collection: `front_door.server_gc_interval_secs` (60,

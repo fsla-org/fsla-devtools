@@ -45,7 +45,7 @@ order while it fits beside the holders: a larger request at the head holds back 
 never starved, and one larger than the whole budget is refused. `hold` takes it FIRST, before the GPU, the quiet lock
 and the clock, so a step waiting for memory holds nothing else: its action's `EstimatedMemory` (`--memory`), else its
 slot's share of the budget (`--memory-budget` over `--memory-slots`), a need past the whole budget or no size refused
-at once. The memory lock is one of the locks the front door requires of the agent (`agent.NEEDED`, T299): an agent older than
+at once. The memory lock is one of the locks the front door requires of the agent (`agent.NEEDED`): an agent older than
 the lock (it offers no `memory_lock`) is retired and replaced at the next command's start once nothing is held of it,
 never killed, so no step runs without it past that command (a step run by an agent that predates it still runs without
 it, said on its stderr, its container's limit the ceiling).

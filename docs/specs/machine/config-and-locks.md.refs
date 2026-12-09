@@ -1,16 +1,16 @@
 {"python": "3.11"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
-{"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "9d83de51a1c71864", "target": "docs/specs/graph/build-graph.md#bazel-run"}
-{"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "a7515290ad674a3e", "target": "docs/specs/graph/remote.md#remote"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "da3918b9c324a057", "target": "docs/specs/graph/build-graph.md#bazel-run"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "04ff93e812199ec5", "target": "docs/specs/machine/disk.md#the-cache-tiers"}
-{"pinned_at": "1e5e13f7fff6", "reviewed": true, "sha256": "afc2c354f653232f", "target": "docs/specs/machine/disk.md#the-machines-disk"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "64d995bb6a01a247", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "43fdca41f6073134", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "c20a89eee5dc4711", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
-{"pinned_at": "6fa830c1dc61", "reviewed": true, "sha256": "dfbdef7924efa457", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "9a4bb4ad9ef7", "reviewed": true, "sha256": "ad9fd1fa5d75e638", "target": "docs/specs/router/router.md#configuration"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "94ab249bc1ed7daa", "target": "docs/specs/router/router.md#the-router"}
-{"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "92dd52e75d33bcaf", "target": "docs/specs/router/worker.md#the-one-worker"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a0df547002bed8a6", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "b9a0cc11b492b506", "target": "docs/specs/router/router.md#configuration"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "67cc521965e5cb77", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "a9bf2723b87effc6", "target": "fsla_devtools/agent/server.py::REFUSED"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "101f1927b6d1caa1", "target": "fsla_devtools/config.py::MACHINE"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "6db6c0e5b7d614c8", "target": "fsla_devtools/locks/clock.py::locked"}

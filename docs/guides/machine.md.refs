@@ -2,7 +2,7 @@
 {"pinned_at": "3370a5509cd6", "reviewed": true, "sha256": "", "target": ".claude/action-hooks.json"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "docs/guides/bootstrap.md"}
 {"pinned_at": "f20413c1d594", "reviewed": true, "sha256": "ca8ed9dd82574e60", "target": "docs/guides/machine.md#action-hooks"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "4659d0f0530178ff", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a3f457d97e3e6a1c", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "518d33c14e32376a", "target": "fsla_devtools/agent/__init__.py::checks"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "fsla_devtools/hooks/dispatcher.py"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "fsla_devtools/machine.py"}

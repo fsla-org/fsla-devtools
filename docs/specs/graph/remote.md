@@ -14,8 +14,8 @@ A worktree's output base holds what the checkout runs, not the graph's intermedi
 downloads the outputs of the targets it was asked for and what a local action or test reads; every other output stays
 in the cache) and `--experimental_remote_cache_eviction_retries=5` (an output the cache evicted mid-build is rebuilt and
 the build retried). Both are Bazel 9's defaults, written so a user rc read before the machine's cannot widen them; with
-no remote cache they change nothing. The rc also writes `--remote_retries=25` and `--remote_retry_max_delay=10s` (T313: Bazel's default, 5
-retries capped at 5 s, gives up after about 10 s, while a router restart -- a devtools landing moves `router.devtools`,
+no remote cache they change nothing. The rc also writes `--remote_retries=25` and `--remote_retry_max_delay=10s` (Bazel's default, 5
+retries capped at 5 s, gives up after about 10 s, while a router restart -- a devtools landing moves `machine.devtools`,
 and the next front door restarts NativeLink under every other build -- closes the endpoint for 13 to 107 s, and every
 in-flight call failed `Exit 34: UNAVAILABLE: io exception`): one call retries for about 3 minutes and an action the
 restart killed runs again. It covers a transient loss of the router's endpoint; a router down longer, and an action that
@@ -29,9 +29,7 @@ repository, rc, command line or Bazel process holds one.
 The machine has ONE build path (Blake, 2026-11-29: one development path, the router every developer runs), `router.remote`
 `"router"`: every command through NativeLink on this machine ([below](../router/router.md#the-router)), every action on its workers. The
 default machine config is LOCAL-ONLY, no account: one cache tier under `~/.cache/fsla/nativelink` and the desk's own
-workers (`config.ROUTER_DEFAULT`, the sample `samples/dev-config/local/readers/router.json`). The plain local path -- local Bazel
-in the hermetic sandbox and its shell layer -- and the direct executor (`host.remote_executor`, `host.buildbuddy_key_file`)
-are gone; a config naming them is refused.
+workers (`config.ROUTER_DEFAULT`, the sample `samples/dev-config/local/readers/router.json`).
 
 | `router.json` key | default | the machine rc writes |
 |---|---|---|

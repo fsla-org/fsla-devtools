@@ -1,12 +1,12 @@
 {"python": "3.11"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "64d995bb6a01a247", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
-{"pinned_at": "6fa830c1dc61", "reviewed": true, "sha256": "93a2f12e165744c1", "target": "docs/specs/router/gpu-boxes.md#budget"}
-{"pinned_at": "90b1ee2bafe7", "reviewed": true, "sha256": "407408e0f345b8f6", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "43fdca41f6073134", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "69c6492b4cfec920", "target": "docs/specs/router/gpu-boxes.md#budget"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "d27975bac54a9395", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
 {"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "3216b0132bf220b1", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
-{"pinned_at": "6fa830c1dc61", "reviewed": true, "sha256": "dfbdef7924efa457", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9c1de0e92c046e7a", "target": "docs/specs/router/router.md#the-reach-table"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "94ab249bc1ed7daa", "target": "docs/specs/router/router.md#the-router"}
-{"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "92dd52e75d33bcaf", "target": "docs/specs/router/worker.md#the-one-worker"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a0df547002bed8a6", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "2de84f1582b4840b", "target": "docs/specs/router/router.md#the-reach-table"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "67cc521965e5cb77", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_modal.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_nebius.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_sandbox.py"}

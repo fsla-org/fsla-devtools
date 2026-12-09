@@ -25,7 +25,7 @@ checkout it runs from (an rc file of the workspace's own) -- the pinned commit's
 `workspace.devtools`, so a change made there is the one the graph runs -- takes no lock of the machine's for a command
 (every action's worker takes its own: [the machine's locks](../machine/config-and-locks.md#the-dev-config-and-the-machines-locks)) and holds the
 build's limit ([below](../../guides/build-limit.md#the-builds-limit)). Every action runs on the router's workers
-([the one worker](../router/worker.md#the-one-worker)); there is no plain local sandbox and no shell layer.
+([the one worker](../router/worker.md#the-one-worker)).
 
 <a id="bazel-run"></a>**`bazel run` gets the opt-outs' treatment** (Blake, 2026-11-29): a program it starts escapes the
 worker, the sandbox and the router, so everything that computes a result is an action instead. An allowlist's `runs`
@@ -35,7 +35,7 @@ and git config, a formatter edits the source tree, a page reads stored records) 
 the list (`fsla_devtools.hermetic.runs`): an entry with no why, one naming no target (a run target is one of the check's
 `targets`, so its needs are read), and one whose target declares a need the terminal does not meet (its constraints of
 `@fsla_devtools//platforms` matched against the terminal's capabilities, none: `fsla_devtools.needs.unmet`, the
-router's own capability match) are refused. Refusing a run at the command is the machine scheduler's (T168).
+router's own capability match) are refused. Refusing a run at the command is the machine scheduler's.
 
 <a id="the-stub"></a>**The stub.** Every repository's `bazel/bazel` is a copy of this repository's (`bazel/bazel`,
 standard library only, since it runs before any environment exists). It reads the checkout's pin -- its `MODULE.bazel`'s
@@ -108,8 +108,7 @@ this module for `rctx.which("<tool>")` and `rctx.execute(["<tool>", ...])`, each
 `.bazelrc` keeps rules_cc from detecting the machine's compiler (`BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`). With `sandbox = True`
 the workspace's actions all run ON THE ROUTER'S WORKERS (Blake, 2026-11-29: one development path): its own
 `.bazelrc` holds `fsla_devtools.hermetic.SANDBOX_FLAGS` -- `--spawn_strategy=remote,local`, every action on a worker and
-here only an opt-out -- and none of the plain local sandbox's flags (`PLAIN_FLAGS`: the hermetic linux-sandbox and its
-mount pairs, gone with the shell layer: what an action sees is its worker's image, [the one worker](../router/worker.md#the-one-worker));
+here only an opt-out; what an action sees is its worker's image, [the one worker](../router/worker.md#the-one-worker);
 every opt-out tag (`no-sandbox`, `local`, `requires-network`, `no-remote-exec`, `external`, read from each target's
 `tags` by the aspect) is an `opt_outs` entry, by label or by `kind:<rule>`; an action's own `execution_requirements`
 opt-out (`no-sandbox`, `no-remote-exec`, `no-cache`, ...), which the aspect cannot read, is read from the `.bzl` sources
