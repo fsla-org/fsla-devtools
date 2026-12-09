@@ -10,8 +10,7 @@ coincide, supports that never persist), which is why the coherent, tied, anti an
 rather than something a random draw is hoped to reach.
 
 Every check reads the per-level amplitudes and never a leaf product, so proving a 65536-token, 65536-leaf cell costs a
-pass over its `L x sum_l B_l` digits. Symbols: ``L`` tokens, ``B_l`` level ``l``'s digit count, ``W`` the token window
-the cells are stated against (`fsla_devtools.cells.carry.WINDOW`).
+pass over its `L x sum_l B_l` digits. Symbols: ``L`` tokens, ``B_l`` level ``l``'s digit count.
 """
 from __future__ import annotations
 
@@ -31,8 +30,6 @@ REGIME_AXES: Mapping[str, tuple[str, ...]] = {
     #: how a row's amplitude is spread; `cold_read` reads leaves no token of the sequence writes, against an entry
     #: state that makes those reads observable.
     "mass": ("spread", "concentrated", "cold_read"),
-    #: `L` a whole number of windows, or a partial last window.
-    "tail": ("divisible", "ragged"),
     #: a token's live digits per level: exactly one on some side at every level, some, or all everywhere.
     "support": ("singleton", "partial", "full"),
 }
@@ -115,8 +112,6 @@ def check(axis: str, value: str, view) -> str | None:
     """None when the draw demonstrates ``(axis, value)``; otherwise what it shows instead."""
     import torch
 
-    from .carry import WINDOW
-
     sides = _sides(view)
     if axis == "density":
         zeros = any(bool((level == 0).any()) for _, levels in sides for level in levels)
@@ -148,9 +143,6 @@ def check(axis: str, value: str, view) -> str | None:
         if value == "spread":
             return None if mean <= SPREAD_AT_MOST else f"concentration {mean:.2f}"
         return None if mean >= CONCENTRATED_AT_LEAST else f"concentration {mean:.2f}"
-    if axis == "tail":
-        ragged = view.cell.tokens % WINDOW != 0
-        return None if ragged == (value == "ragged") else f"L = {view.cell.tokens} under W = {WINDOW}"
     if axis == "support":
         counts = {side: [(level != 0).sum(dim=-1) for level in levels] for side, levels in sides}
         widths = [level.shape[-1] for level in sides[0][1]]

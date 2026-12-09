@@ -2,8 +2,8 @@
  "schema": 1,
  "note": "THE BASE REGISTRY: fragments cells derive from (fsla_devtools.cells), each a family's shared fields: a derived cell names its bases (`from`) and varies the rest (`vary`).",
  "bases": [
-  {"name": "write-k4-256-T2048-carried", "kind": "carry", "routing": {"topology": [256], "write": ["k4"], "read": [["dense"]]}, "tokens": 2048, "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "tail": "divisible", "support": "partial"}},
-  {"name": "alt-k4-16x16x16-carried", "kind": "carry", "routing": {"topology": [16, 16, 16], "write": ["k4", "dense", "k4"], "read": [["dense", "k4", "dense"]]}, "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "tail": "divisible", "support": "partial"}},
-  {"name": "alt-k2-16x16x16x16-T2048-carried", "kind": "carry", "routing": {"topology": [16, 16, 16, 16], "write": ["k2", "dense", "k2", "dense"], "read": [["dense", "k2", "dense", "k2"]]}, "tokens": 2048, "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "tail": "divisible", "support": "partial"}}
+  {"name": "write-k4-256-T2048-carried", "kind": "carry", "routing": {"topology": [256], "write": ["k4"], "read": [["dense"]]}, "tokens": 2048, "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "support": "partial"}},
+  {"name": "alt-k4-16x16x16-carried", "kind": "carry", "routing": {"topology": [16, 16, 16], "write": ["k4", "dense", "k4"], "read": [["dense", "k4", "dense"]]}, "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "support": "partial"}},
+  {"name": "alt-k2-16x16x16x16-T2048-carried", "kind": "carry", "routing": {"topology": [16, 16, 16, 16], "write": ["k2", "dense", "k2", "dense"], "read": [["dense", "k2", "dense", "k2"]]}, "tokens": 2048, "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "support": "partial"}}
  ]
 }

@@ -33,10 +33,6 @@ BACKINGS = ("dense", "paged")
 STATES = ("none", "fresh", "carried")
 #: who a cell is sized for: `oracle`, small enough for an fp64 reference; `probe`, a measurement's size; `both`
 TIERS = ("oracle", "probe", "both")
-#: THE TOKEN WINDOW the `tail` regime and the `flip` draw are stated against: FSLA's carry kernel window
-#: (`fsla.ops.carry.WINDOW`; fsla's tests hold the two equal). A cell's input does not change with it, only what the
-#: two claims mean.
-WINDOW = 512
 #: THE ONE TOKEN a ``deposit`` draw makes live. Not the window's first: a token index a kernel's segment layout has to
 #: place correctly is what makes the cell a test of the layout rather than of its origin.
 DEPOSIT_TOKEN = 5
@@ -64,6 +60,10 @@ def check(cell) -> None:
         raise ValueError(f"a grouped cell is a per-level draw; got group {cell.group} on a {cell.draw} draw")
     if (cell.draw == "cohort") != (cell.cohort is not None):
         raise ValueError("a cohort draw carries a cohort and nothing else does")
+    if (cell.draw == "flip") != (cell.flip_period is not None):
+        raise ValueError("a flip draw carries its flip period and nothing else does")
+    if cell.flip_period is not None and cell.flip_period < 1:
+        raise ValueError(f"a flip period is one or more tokens; got {cell.flip_period}")
     if (cell.draw in DEGENERATE) != (cell.regime is None):
         raise ValueError(f"a {cell.draw} draw {'declares no' if cell.draw in DEGENERATE else 'states its'} regime")
     for axis, value in cell.regime or ():
@@ -198,8 +198,8 @@ def _corner(cell, shape, gen, device):
     its second half, so no token reads a leaf it writes and every read leaf is cold. ``cold``: level zero's write side is
     confined to its leading ``support`` fraction under dense reads. ``readonly``: every token writes leaf zero and nothing
     else. ``concentrated``: every row carries 0.9 of its mass on one digit. ``onehot``: one live digit per row on both
-    sides. ``flip``: level zero's write support is its first half of digits in even windows (`WINDOW`) and its second
-    half in odd ones, so which window last wrote a leaf changes exactly at a window line.
+    sides. ``flip``: level zero's write support is its first half of digits in even runs of `flip_period` tokens and its second
+    half in odd ones, so which run last wrote a leaf changes exactly at a multiple of the period.
     """
     import torch
 
@@ -236,7 +236,7 @@ def _corner(cell, shape, gen, device):
         for level in write:
             level[..., 0] = 1.0
     elif cell.draw == "flip":
-        odd = (torch.arange(shape[1], device=device) // WINDOW) % 2 == 1
+        odd = (torch.arange(shape[1], device=device) // cell.flip_period) % 2 == 1
         mask = torch.where(odd.view(1, -1, 1, 1), half(w0, second=True), half(w0, second=False))
         write[0] = _masked(shape + (w0,), mask, gen, device)
     return tuple(read), tuple(write)
@@ -300,5 +300,5 @@ def realize(cell, B: int = 1, H: int | None = None, device: str = "cuda") -> Rea
     return drawn
 
 
-__all__ = ["BACKINGS", "CORNERS", "DEGENERATE", "DEPOSIT_TOKEN", "DRAWS", "STATES", "TIERS", "WINDOW", "RealizedCell",
+__all__ = ["BACKINGS", "CORNERS", "DEGENERATE", "DEPOSIT_TOKEN", "DRAWS", "STATES", "TIERS", "RealizedCell",
            "check", "clustered", "declared_sparsity", "realize", "simplex"]

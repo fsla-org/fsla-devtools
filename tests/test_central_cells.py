@@ -19,7 +19,6 @@ CORNERS = ("carry-tied-k4-256x256-T1024", "carry-concentrated-256x256-T1024", "c
            "carry-onehot-16x16-T1024", "carry-anti-64x64-T1024-carried", "carry-cold-64x64-T1024-sup0.125-carried",
            "carry-readonly-64x64-T1024-carried")
 T, WIDTH = 64, 8
-WINDOW = carry.WINDOW
 
 
 def _simplex(p=1.0, seed=0, shape=(1, T, 1, WIDTH)):
@@ -65,8 +64,6 @@ CASES = {
     ("mass", "spread"): (_view(DENSE, OTHER), _view(_one_hot(1), _one_hot(2))),
     ("mass", "concentrated"): (_view(_one_hot(1), _one_hot(2)), _view(DENSE, OTHER)),
     ("mass", "cold_read"): (_view(DENSE, _one_hot(digit=0), entry=ENTRY), _view(DENSE, OTHER, entry=ENTRY)),
-    ("tail", "divisible"): (_view(DENSE, OTHER, tokens=2 * WINDOW), _view(DENSE, OTHER, tokens=WINDOW + 1)),
-    ("tail", "ragged"): (_view(DENSE, OTHER, tokens=WINDOW + 1), _view(DENSE, OTHER, tokens=2 * WINDOW)),
     ("support", "singleton"): (_view(DENSE, _one_hot(2)), _view(DENSE, OTHER)),
     ("support", "partial"): (_view(SPARSE, OTHER), _view(DENSE, OTHER)),
     ("support", "full"): (_view(DENSE, OTHER), _view(SPARSE, OTHER)),
@@ -182,10 +179,26 @@ class CarriedOracleCells(unittest.TestCase):
         for family in families.values():
             self.assertEqual(len({dataclasses.replace(c, dv=64) for c in family}), 1)
 
-    def test_a_cells_tail_is_its_length_against_the_window(self):
+    def test_the_flip_cell_states_its_own_period_and_the_form_states_no_window(self):
+        self.assertFalse(hasattr(carry, "WINDOW"))
+        self.assertNotIn("WINDOW", carry.__all__)
+        self.assertNotIn("tail", REGIME_AXES)
+        flip = build(central().cell("carry-flip-256x256-T1536"))
+        self.assertEqual(flip.flip_period, 512)
         for c in map(build, central().cells.values()):
+            self.assertEqual(c.draw == "flip", c.flip_period is not None, c.name)
             if c.kind == "carry" and c.regime is not None:
-                self.assertEqual(dict(c.regime)["tail"] == "ragged", c.tokens % WINDOW != 0, c.name)
+                self.assertEqual([axis for axis, _ in c.regime], list(REGIME_AXES), c.name)
+
+    def test_the_flip_draw_flips_level_zeros_write_half_every_period_tokens(self):
+        for period in (4, 8):
+            c = dataclasses.replace(build(central().cell("carry-flip-256x256-T1536")), tokens=32, flip_period=period)
+            drawn = carry.realize(c, device="cpu")
+            half = c.routing.topology[0] // 2
+            for token in range(c.tokens):
+                live = drawn.write[0][0, token, 0] != 0
+                first, second = bool(live[:half].any()), bool(live[half:].any())
+                self.assertEqual((first, second), (token // period % 2 == 0, token // period % 2 == 1), (period, token))
 
 
 class Names(unittest.TestCase):
@@ -292,3 +305,4 @@ class Producers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
