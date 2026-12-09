@@ -1,11 +1,11 @@
 {"python": "3.11"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/hermetic.json::mounts"}
-{"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "2d345c7755deeb93", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "64d995bb6a01a247", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "e475095e62d4a224", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "43fdca41f6073134", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "36ed32d802ce", "reviewed": true, "sha256": "15b714750060e9ef", "target": "docs/specs/measurement/instruments.md#the-store-step"}
-{"pinned_at": "6fa830c1dc61", "reviewed": true, "sha256": "dfbdef7924efa457", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "bb03f4aa56fe215b", "target": "docs/specs/router/router.md#the-desk-s-cards"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "94ab249bc1ed7daa", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a0df547002bed8a6", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "aa03a4b61f96a752", "target": "docs/specs/router/router.md#the-desk-s-cards"}
+{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "67cc521965e5cb77", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/platforms.py"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "2178ac75cc8745bc", "target": "fsla_devtools/graph/platforms.py::sandbox_lines"}
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "b2460525305a2e1f", "target": "fsla_devtools/graph/platforms.py::unserved_hint"}

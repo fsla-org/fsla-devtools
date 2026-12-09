@@ -43,19 +43,19 @@ FEATURES ITS PROVIDER'S ENTRY NAMES (amendment 6, `sandbox`): `filesystem`, linu
 action's directory, which holds its declared inputs, the image's `/bin`, `/usr`, `/lib`, `/lib64` and user database,
 the agent's directory, a GPU worker's device nodes; nothing else of the container), and `network`, its own network
 namespace; `[]`, the hardened container alone. The desk and a box run both; Modal `[]` -- under its gVisor runtime
-neither holds (T166's live proof, 2026-11-29: an action wrote `/usr`, linux-sandbox's read-only binds not holding and the
-sandbox's root not read-only; T52's check: its own network namespace mounts a sysfs gVisor refuses), so its actions run
+neither holds (the live proof of 2026-11-29: an action wrote `/usr`, linux-sandbox's read-only binds not holding and the
+sandbox's root not read-only; its own network namespace mounts a sysfs gVisor refuses), so its actions run
 in the hardened sandbox alone, its firewall holding it to the router and BuildBuddy. A provider's entry names only the
 features its actions hold (`sandbox_holds`; an entry naming another is refused): a declared feature is a guarantee. Measured on the desk (2026-11-29, WSL, Docker Desktop): an action
 under linux-sandbox in a warm worker container starts in 9-19 ms, against 0.45-0.7 s for a container an action.
 
-**The desk worker's work directory is emptied when the worker starts** (T324; `worker_program.clear_work`, before NativeLink
+**The desk worker's work directory is emptied when the worker starts** (`worker_program.clear_work`, before NativeLink
 runs): a folder a killed or crashed action left is never collected otherwise, and piled up. Its store is bounded by
 `router.router.desk.work_gb` and evicts least recently used first ([where the caches live](../machine/disk.md#the-cache-tiers)).
 
 ### <a id="the-directory-cache"></a>The directory cache
 
-**Every worker caches its input directories** (T157; `worker.directory_cache`, `directory_cache` in
+**Every worker caches its input directories** (`worker.directory_cache`, `directory_cache` in
 each worker's NativeLink config, desk and providers alike): an input made of directories -- the venv -- is laid out once
 per REAPI `Directory` digest under `<state>/directory_cache` (the work directory's sibling: one filesystem) and hardlinked
 into each action's directory, its CAS files not looked up, fetched and linked one by one each action;

@@ -37,10 +37,10 @@ which the router holds to the provider's schema (`box_nebius.SETTINGS`; `samples
 | `stopped_keep_secs` | every provider's: how long its last box stays stopped before the router ends it (21600 s): [the scaler's down](#stopped-lifetime) |
 | `ssh_key` | the key root on the box takes (its `.pub` goes into cloud-init) |
 | `platform`, `preset`, `disk_gib`, `max_dph`, `disk_dph`, `minutes`, `cli` | the box's shape (`gpu-h100-sxm`, `1gpu-16vcpu-200gb`, 100 GiB), its cap price ($2.50 a GPU-hour, the most a running hour is counted at; $0.02 the disk), a start's cap, its absolute end (720 min, 12 hours: both idle guards proven on a real box, 2026-11-29 -- the minder stopping the idle box at its hold, and, the desk gone mid-session, the box powering itself off at its own; a start by hand books its whole cap as its worst case, so a book under $30 of headroom names a shorter `minutes`), the CLI |
-| `max_boxes` | the boxes the entry runs at once (1; Blake, T401: "the same total time just on two boxes, that's fine"): the section below |
+| `max_boxes` | the boxes the entry runs at once (1; Blake: "the same total time just on two boxes, that's fine"): the section below |
 | `billing_contract` | the billing contract whose FOCUS export reconciles the book ([placement](placement.md#placement)); none: the book is not reconciled |
 
-**More than one box of a provider** (`max_boxes`, T401; Blake: GPU steps that queued for one box's card -- clock-locked timed runs
+**More than one box of a provider** (`max_boxes`; Blake: GPU steps that queued for one box's card -- clock-locked timed runs
 hold it whole -- may as well run on a second box, "the same total time, just on two boxes"). An entry naming `max_boxes: N` is N
 executors of its kind to the router (`router.providers`): the first named by the kind (`nebius`: its state, `gpu/nebius.json`, as
 before), the others `<kind>-2`, ... (`router.instance_name`), each its own VM, state file and logs, scheduler and worker API
@@ -53,7 +53,7 @@ has (`Placer._queue`), so a GPU step whose wait for the busy box exceeds a box's
 on demand (`bazel --gpu --provider <kind>-2 start`, detached, for a GPU step alone), and a step whose wait is shorter queues; a
 box already starting is waited for and never started again, and no more than `max_boxes` exist. Each box stops by the same idle
 hold, its own minder's (`gpu.mind`: the hold from the cold starts, an idle box stopped, a box that ends itself booked). THE BOX
-AFFINITY (T391) binds a group to one executor and its box id: a group on the second box stays there, and is lost only with that
+AFFINITY binds a group to one executor and its box id: a group on the second box stays there, and is lost only with that
 box. `bazel --gpu status` lists each box, `--provider <kind>-2` names one, `bazel --gpu boxes` and the box watch list every
 box by its provider's id and name. Modal's entry takes the same key (each sandbox a box: a sandbox's start is the box's); the
 count is a ceiling on boxes the router runs, never a target. A change of `max_boxes` adds or drops executors, so the router
@@ -147,7 +147,7 @@ starts (`gpu.warm`; a start that stopped at an image this recipe has not prepare
 archive by its URLs, checks its digest, unpacks it and stores every file as a blob of the provider's own store that
 outlives a box, at NativeLink's layout (`d2/<sha256>-<size>-0`, which the store loads at its start) -- a box's worker
 CAS on its disk; Modal's Volume's CAS, from the GPU sandbox itself, whose network is open, over ssh before its worker
-starts (no sandbox of its own: T435, Blake 2026-12-03, "delete this overly complex cpu warmup"; T430's baked image saved
+starts (no sandbox of its own: Blake 2026-12-03, "delete this overly complex cpu warmup"; a baked image saved
 nothing measured). It is idempotent (an archive whose
 marker is there and whose blobs the store holds is not fetched; a held blob is never written again), bounded (no
 archive is fetched once the store holds its bound: the box's `gpu.BOX_CAS_GB`, the Volume's `cache_max_gb`, whose sweep
@@ -155,18 +155,17 @@ drops the marker of an archive it evicted a blob of) and never fails a start (a 
 before). Its window is the start's `warm` (`began`, `ended`, what it fetched and stored), taken out of the cold start's
 wait and billed start (`gpu.cold_start`'s `warm_secs`), so the idle hold never learns it. What no lock names crosses the link as before: the workspace's own files and what it
 builds, and rules_python's interpreter (its URL is in rules_python's source). Measured on the desk with a stand-in
-box's worker (fsla-scratch `workflows/c7074ef4/provider-warmup-progress.md`, 2026-11-29): a cold start of fsla's
+box's worker (2026-11-29): a cold start of fsla's
 sm_90a tiers read 6,563 MB from the router with an empty store and 115 MB after the warm-up (111 archives, 3,391 MB
 from their origins, 6,685 MB stored): the interpreter ~83 MB, fsla's own files ~28 MB.
 
-**No page-cache read** (T404, in place of T390's): the cold first action's staging is the box's disk, not its page
+**No page-cache read**: the cold first action's staging is the box's disk, not its page
 cache -- every input of a Bazel action is executable, so the worker writes each its own 0555 copy, and the copies and
 its directory cache are wiped at each worker start; on the 100 GiB network SSD (~60 MB/s read and write combined,
-measured on a resume, fsla-scratch `workflows/c7074ef4/T404-climb.md`) the 5.7 GB environment's read and write are
-~190 s, and a read of the whole CAS beside it (T390's, 16.7 GB) only shared that ceiling, for minutes after the resume.
+measured on a resume) the 5.7 GB environment's read and write are
+~190 s, and a read of the whole CAS beside it (16.7 GB) only shared that ceiling, for minutes after the resume.
 
-**Modal** (`fsla_devtools.graph.box_modal`; `samples/dev-config/modal/readers/router.json`; measured 2026-11-29 in
-fsla-scratch `workflows/c7074ef4/modal-provider-progress.md`). Its calls go through Modal's own client, run by that
+**Modal** (`fsla_devtools.graph.box_modal`; `samples/dev-config/modal/readers/router.json`; measured 2026-11-29). Its calls go through Modal's own client, run by that
 client's interpreter (`box_modal_sdk`), which reads its token from its own config. A box is a Modal Sandbox:
 - **the thin image**: the pinned devbox_base by its digest, openssh-server added without upgrading any of its
   packages, the pinned NativeLink; it changes only with those pins. The action's entrypoint, the worker's launcher,
@@ -206,7 +205,7 @@ with the entry's `ceiling` -- a start with no book and no ceiling is refused. Ev
 file lock (`.<book>.lock`), so two worktrees booking at once lose no session, and its new text is synced, renamed over
 it and its directory synced. When `bazel --gpu destroy` books a session, the book is committed in the git checkout that
 holds it, found from the book's own absolute path (never the command's directory or a `GIT_*` variable: a booking made
-by a command running in another repository's worktree commits nowhere else; T344), that file alone, and pushed where
+by a command running in another repository's worktree commits nowhere else), that file alone, and pushed where
 that commit is the branch's only one ahead of its upstream; a book in no checkout is left as it is (`Book.publish`). Shown both ways in `samples/dev-config/modal/readers/router.json` (Modal by its
 ceiling, the box by its path).
 
@@ -249,15 +248,15 @@ beside the box's state) records it in the box's state, and its session's record 
 (`cold_starts`), with the time the box was held idle (`idle_minutes`, booked as running time). The hold is the median
 of the last five cold starts of the kind it avoids (the provider's `avoids`: a Nebius box's is a resume, since an idle
 one is stopped; Modal's a sandbox on the warm Volume), its provider's declared cold start until three exist
-(`cold_start_secs`: Modal 94 s, T416's measured cold session (24 s queue, 60 s of staging from the Volume); a Nebius box
+(`cold_start_secs`: Modal 94 s, a measured cold session (24 s queue, 60 s of staging from the Volume); a Nebius box
 320 s, a resume's 75 s and a first run's 245 s over a warm one), clamped to [30 s, `idle_max_secs`, 600 by default];
 the entry's `idle_secs` replaces it; and no hold passes what is left of the box's lifetime (its start's `minutes`) or
 of the money (the book's ceiling and a start's own cap, less the session so far, at the provider's price of a running
 second: `gpu.hold_bound`). The minder stops a box that does not end itself -- its disk kept -- once no action is in
 flight and none began for the hold -- a step the router placed on the box and that has not begun there yet (its inputs'
-survey, its scheduler's queue) is in flight, for `boxlog.PLACED_SECS` after its place (T404: a box stopped 25 s after a
+survey, its scheduler's queue) is in flight, for `boxlog.PLACED_SECS` after its place (a box stopped 25 s after a
 step was placed on it sent the step to a second, new box and a cold staging); a Modal sandbox is given its hold at its start and ends itself at it.
-**What the placer prices a start at** (T427; T414 found it placing a new VM at 261 s on a mixed median, then the start took 535 s,
+**What the placer prices a start at** (a new VM placed at 261 s on a mixed median took 535 s to start,
 245 s of it re-preparing the image a pin had changed). Each start is priced from the samples of its own kind alone
 (`placement.start_medians`): a resume of a stopped box (`resume_stopped`), a create from the image (`from_image`), and a
 create or resume that REBUILDS the image (a sample the start labelled `rebuilt`: `gpu.refreshed` re-prepared and saved
@@ -269,7 +268,7 @@ its own. The rebuild is priced where the placer's choice would trigger it (`gpu.
 (`recipe_digest_of` the platforms' grants) is not the one recorded for what the start boots -- a stopped box's own
 (`state["recipe"]`, set where a start or `prepare` prepared it), else the newest saved image's (`gpu.note_image`, written
 where an image is saved) -- and a start with no rebuild sample of its own is priced at the plain start's plus
-`placement.IMAGE_REBUILD_SECS` (245 s, T414). Unknown is not priced. The idle hold above is unchanged.
+`placement.IMAGE_REBUILD_SECS` (245 s). Unknown is not priced. The idle hold above is unchanged.
 
 <a id="a-commands-idle-hold"></a>A COMMAND MAY NAME ITS OWN HOLD: the front door's `--gpu_idle_hold_min=<minutes>` (0: none) reaches
 the router as a header of each of the command's actions (`x-fsla-idle-hold`, in seconds), and a box those steps ran on is held that long after its last
@@ -281,7 +280,7 @@ neither, so the box ends itself once no action is in flight and none began for i
 (`boxes.IDLE_MARGIN_SECS`) -- a box powers itself off (stopped, its disk kept; the next start resumes it), a sandbox
 ends its session and stops -- the hold written to the box at its start and at each change (`/etc/fsla-box/idle-hold`);
 a hold absent or not a number ends nothing, and the box's own `shutdown -h` at its start's cap is its absolute end.
-Proven on real boxes (2026-11-29, fsla-scratch `workflows/c7074ef4/gpu-night-progress.md`): a Nebius H100 cut off from
+Proven on real boxes (2026-11-29): a Nebius H100 cut off from
 the desk mid-session (its minder and tunnels killed) powered itself off at its hold of 320 s and the margin after its
 last action, the guest's own power-off and the provider's STOPPING then 4 minutes more; a Modal sandbox ended itself
 at its hold of 94 s and the margin. `bazel --gpu prepare` starts the guard on the box it prepares, not only from its
@@ -346,15 +345,15 @@ why it differs from the ask: cut by the box's lifetime or the money left, or a l
 The provider's watchdog deletes the box
 at the cap, and the box holds its own `shutdown -h` at the same cap. The state (`gpu/<kind>.json` in the router's state
 directory, `gpu.state_path`) names each provider's box, so
-a second start takes the same box, never a second one; a box its own guard stopped is resumed. A BOX IS ITS ROUTER'S
-(T52): the router's state directory is what makes a router one (its lock, its state, its placer, its desk), so a session's
+a second start takes the same box, never a second one; a box its own guard stopped is resumed. A BOX IS ITS ROUTER'S:
+the router's state directory is what makes a router one (its lock, its state, its placer, its desk), so a session's
 private router (a dev config and build cache of its own) and the machine's never see each other's boxes, and neither
 refuses the other's starts; a box recorded where an older devtools kept the state (`machine.build_cache`'s `gpu/`,
 `gpu.legacy_path`) refuses a start of its kind until that box is ended and its file removed.
 
 ### <a id="preemption"></a>Preemption
 
-A SPOT PREEMPTION IS NORMAL, NOT A FAULT (Blake, 2026-12-02: "Spot boxes stay, made resumable"; T373). A preemption is told from a
+A SPOT PREEMPTION IS NORMAL, NOT A FAULT (Blake, 2026-12-02: "Spot boxes stay, made resumable"). A preemption is told from a
 fault by the provider's own record: the box ran (STARTING or RUNNING read) and reads STOPPED by two reads with no stop of ours, or the
 provider's CLI says it preempted the start (Nebius's `instance was preempted`, exit 62). Any other STOPPED, an ERROR, or a refusal that
 is no capacity is a fault. A start that meets a preemption (`boxes.Preempted`) keeps the box's state `stopped` (its disk kept, no
@@ -368,23 +367,23 @@ for real faults. No preemption rate is priced into the router's cost.
 Blake (2026-12-01): "Why do we have to manually kill the box, why can't we like tell the router the box timeout or
 something and override the default per command".
 
-THE UPLOAD PATH (T379, T393, 2026-12-02: outputs a GPU action uploaded failed, `KeepAliveTimedOut` in the worker's
+THE UPLOAD PATH (2026-12-02: outputs a GPU action uploaded failed, `KeepAliveTimedOut` in the worker's
 `GrpcStore::write`, the router's bytestream write ending "broken pipe"): a worker's output crosses its relays and one ssh
-tunnel's TCP flow into the router's worker-API server. T393's box run measured that flow at 0.30-0.36 MB/s at a 175 ms
-round trip, the WAN flow's own limit (~60 KB in flight) whatever the HTTP/2 window; T379's 8 MiB stream and 32 MiB
+tunnel's TCP flow into the router's worker-API server. A box run measured that flow at 0.30-0.36 MB/s at a 175 ms
+round trip, the WAN flow's own limit (~60 KB in flight) whatever the HTTP/2 window; an 8 MiB stream and 32 MiB
 connection windows only let the worker queue ~7 MB in the relays and ssh buffers ahead of its own ping, which then waited
 ~20 s, the worker's client timeout, and a healthy upload died while the router answered in under 0.25 s. So the server's
 windows are 2 MiB a stream and 2 MiB a connection, the queue a ping waits behind (`router.ping_wait_secs`, 7 s at the
 measured rate), with pings of 15 s and a 120 s timeout (`router.upload_listener`); the worker's own client pings every
 30 s with a 60 s timeout on each endpoint (`gpu.WORKER_PING_SECS`, `gpu.WORKER_PING_TIMEOUT_SECS`); the tunnels' ssh has
 a two-minute `ServerAlive` budget (`gpu.TUNNEL_OPTIONS`). A blob is one stream of one flow, counted at `router.UPLOAD_MB_S`
-= 2.5 MB/s (0.3 MB/s under CUBIC, T393; the box sends with BBR and fq, `gpu.net_step`, T396): the largest output an action uploads in its time is `router.largest_upload_mb` (600 s, the worker's upload
+= 2.5 MB/s (0.3 MB/s under CUBIC; the box sends with BBR and fq, `gpu.net_step`): the largest output an action uploads in its time is `router.largest_upload_mb` (600 s, the worker's upload
 limit: 1500 MB).
 
 ### <a id="stopped-lifetime"></a>The scaler's down
 
-A box's lifetime is the router's alone (Blake, 2026-12-03, T415). Scale-up is T401's (`max_boxes`: another box where steps
-wait on a busy one longer than a box starts). Scale-down has no timer: when a box's idle hold ends (the minder's check) it is DESTROYED if it is an extra box -- another box of its provider's entry holding a state was USED MORE RECENTLY (`gpu.is_extra`, T427,
+A box's lifetime is the router's alone (Blake, 2026-12-03). Scale-up is `max_boxes` (another box where steps
+wait on a busy one longer than a box starts). Scale-down has no timer: when a box's idle hold ends (the minder's check) it is DESTROYED if it is an extra box -- another box of its provider's entry holding a state was USED MORE RECENTLY (`gpu.is_extra`,
 Blake 2026-12-03: `gpu.last_used`, the box's last action's begin as the minder records it, a running box in use now, a tie to
 the newer-created box, so the box holding the freshest copies of the staged inputs is the one kept) -- and STOPPED if it is the provider's most recently used. The provider's last
 box is therefore never destroyed for being idle: it stops (a running box lives to its lifetime, `minutes`, 12 hours, and is retired as ever), and the next demand resumes it or creates from the image. A box already stopped and extra (a spare left by a
