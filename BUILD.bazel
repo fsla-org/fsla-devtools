@@ -70,6 +70,7 @@ repo_checks(
         "//tests/rules:pooled.program",
         "//tests/rules:planted_test",
         "//tests/rules:probe",
+        "//tests/rules:ruled_flat_test",
         "//tests/rules:session.program",
         "//tests/rules:session_split.action0.program",
         "//tests/rules:session_split.action1.program",

@@ -147,6 +147,47 @@ class Records(unittest.TestCase):
         self.assertFalse(missing, f"no registry cell demonstrates {sorted(missing)}")
 
 
+def _shares(dv: int) -> set[int]:
+    """The carry's channel shares of a value width: its stored width (whole 32-channel groups) in slices of 64, a last
+    slice of 32 where the groups are odd."""
+    stored = -(-dv // 32) * 32
+    return {64} if stored % 64 == 0 else ({32} | ({64} if stored > 32 else set()))
+
+
+class CarriedOracleCells(unittest.TestCase):
+    """THE EXIT STATE'S CELLS: a carried state is held to the reference at every depth and channel share."""
+
+    def carried(self):
+        return [c for c in map(build, central().cells.values())
+                if c.kind == "carry" and c.tier in ("oracle", "both") and c.state == "carried"]
+
+    def test_every_depth_has_a_carried_oracle_cell_at_both_channel_shares(self):
+        shares = {}
+        for c in self.carried():
+            shares.setdefault(len(c.routing.topology), set()).update(_shares(c.dv))
+        self.assertEqual(shares, {depth: {32, 64} for depth in (1, 2, 3, 4)})
+
+    def test_the_identity_and_the_single_deposit_have_cells_of_one_whole_tile(self):
+        whole = {c.draw for c in self.carried() if c.tokens == 64 and c.routing.topology == (16, 16)}
+        self.assertLessEqual({"dead", "deposit"}, whole)
+
+    def test_a_derived_family_shares_its_seed_so_its_cells_differ_by_their_value_width_alone(self):
+        registry = central()
+        families = {}
+        for name, bases in registry.derived.items():
+            c = build(registry.cell(name))
+            families.setdefault((bases, c.tokens, c.seed), []).append(c)
+        widths = sorted(sorted(c.dv for c in family) for family in families.values() if len(family) > 1)
+        self.assertEqual(widths, [[32, 40, 64], [32, 64], [32, 96]])
+        for family in families.values():
+            self.assertEqual(len({dataclasses.replace(c, dv=64) for c in family}), 1)
+
+    def test_a_cells_tail_is_its_length_against_the_window(self):
+        for c in map(build, central().cells.values()):
+            if c.kind == "carry" and c.regime is not None:
+                self.assertEqual(dict(c.regime)["tail"] == "ragged", c.tokens % WINDOW != 0, c.name)
+
+
 class Names(unittest.TestCase):
     """THE NAME IS COMPUTED: `form.name` of the cell's own fields, never a hand's."""
 

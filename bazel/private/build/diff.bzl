@@ -42,6 +42,10 @@ def _diff_verdict_impl(ctx):
         "--threads",
         str(ctx.attr.threads),
     ]
+    if ctx.attr.rules:
+        if ctx.attr.strategy != "per-slot":
+            fail("%s: a tolerance rule is the per-slot strategy's; this verdict is %s" % (ctx.label, ctx.attr.strategy))
+        args += ["--rules", json.encode(ctx.attr.rules)]
     placed = {}
     for path, f in runfiles_placed(ctx, left.runfiles) + runfiles_placed(ctx, right.runfiles):
         placed[path] = f
@@ -61,6 +65,9 @@ _ATTRS = {
     "right": attr.label(mandatory = True, providers = [TimingEntryInfo], doc = "a diff side over the same cells"),
     "strategy": attr.string(mandatory = True, values = ["bit-identical", "per-slot", "support-equal"]),
     "params": attr.string(default = "{}", doc = "the strategy's parameters, as JSON"),
+    "rules": attr.string_dict(doc = "per-slot: a quantity's tolerance rule, `module:RULE` (a " +
+                                    "`fsla_devtools.compare.Rule`) of the right side's bundle, which the reference " +
+                                    "side evaluates on its own output"),
     "expect": attr.string(default = "same", values = ["same", "different"], doc = "the claim: an invariant kept, " +
                                                                                    "or a planted difference seen"),
     "minimum": attr.int(default = 1, doc = "the quantities it must compare for its verdict to mean anything"),

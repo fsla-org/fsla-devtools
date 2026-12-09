@@ -8,11 +8,13 @@ what bound it -- and never raises on a difference: what a difference MEANS is th
     bit-identical   every slot equal, byte for byte. The rule for a change that claims to have moved no number: an
                     addressing change, a rename, a host refactor. No tolerance, because a tolerance would let exactly
                     the difference the claim denies through.
-    per-slot        THE ORACLE RULE (`tests/oracle/fixtures.py` states it for the batteries, this mirrors it): a slot
-                    of size `s` may be off by `max(r*s, a)` under each clause `(r, a)` of its output kind, and by
-                    `rtol * envelope` where the output is multilinear; the allowance is the SMALLEST of those terms,
-                    so every clause holds and the tightest one binds. A slot whose allowance is zero must be exact,
-                    and a slot that is not finite on either side fails.
+    per-slot        THE TOLERANCE RULE, PER SLOT (`fsla_devtools.compare`, the one primitive every comparison under a
+                    rule calls): a slot of size `s` may be off by `max(r*s, a)` under each clause `(r, a)` of its
+                    output kind, and by `rtol * envelope` where the output is multilinear; or, where the reference side
+                    evaluated a workspace's rule on its own output (`allowances`, `named`: the verdict's `rules`),
+                    by each of that rule's clauses. The allowance is the SMALLEST clause's, so every clause holds and
+                    the tightest one binds. A slot whose allowance is zero must be exact, and a slot that is not finite
+                    on either side fails.
     support-equal   the same slots are nonzero on both sides, and the values on that shared support are within a
                     tolerance. The rule for a sparse producer, where WHICH slots survive is the claim and the surviving
                     values are ordinary arithmetic.
@@ -56,32 +58,42 @@ def bit_identical(a, b, **_params) -> dict:
     return {"same": False, "why": "not bit-identical", **_worst(err, torch.zeros_like(err), bad, a.shape)}
 
 
-def per_slot(a, b, *, clauses, rtol=None, envelope=None, derived_atol=0.0, **_params) -> dict:
+def per_slot(a, b, *, clauses=(), rtol=None, envelope=None, derived_atol=0.0, allowances=None, named=None,
+             **_params) -> dict:
     """`b` IS THE REFERENCE: the allowance is stated in terms of the reference's own slot sizes, so the two sides are
-    not interchangeable here the way they are under bit-identity."""
+    not interchangeable here the way they are under bit-identity. The clauses are the stated ones (`clauses`, `rtol`
+    with its `envelope`), or the reference side's own rule's: ``allowances``, each clause's allowance per slot stacked,
+    and ``named``, each clause as a failure names it."""
+    from ..compare import Clause, clause_allowances, judge
+
     if a.shape != b.shape:
         return _shape_verdict(a, b)
     a, b = a.double(), b.double()
-    s = b.abs()
-    terms = [torch.clamp(float(r) * s, min=float(at) + float(derived_atol)) for r, at in clauses]
-    if rtol is not None:
-        if envelope is None:
-            raise ValueError("a multilinear output states an envelope, and this comparison was given none")
-        terms.append(float(rtol) * envelope.double())
-    if not terms:
-        raise ValueError("a per-slot comparison needs at least one clause; none was declared")
-    allowance, binding = torch.stack(terms).min(dim=0)
-    err = (a - b).abs()
-    bad = ~(err <= allowance)
-    if not bool(bad.any()):
-        return {"same": True, "slots": int(err.numel()), "failed": 0,
-                "worst_ratio": float(torch.where(err == 0, torch.zeros_like(err), err / allowance)
-                                     .nan_to_num(nan=0.0).max())}
-    worst = _worst(err, allowance, bad, a.shape)
-    term = int(binding.flatten()[int(torch.argmax(torch.where(err == 0, torch.zeros_like(err), err / allowance)
-                                                  .nan_to_num(nan=math.inf).flatten()))])
-    worst["bound_by"] = "the envelope" if term == len(clauses) else f"clause {tuple(clauses[term])}"
-    return {"same": False, "why": "outside the allowance", **worst}
+    if allowances is None:
+        stated = [Clause(atol=float(at) + float(derived_atol), rtol=float(r)) for r, at in clauses]
+        named = [f"clause {tuple(c)}" for c in clauses]
+        if rtol is not None:
+            if envelope is None:
+                raise ValueError("a multilinear output states an envelope, and this comparison was given none")
+            stated.append(Clause(atol=float(rtol) * envelope.double()))
+            named.append("the envelope")
+        if not stated:
+            raise ValueError("a per-slot comparison needs at least one clause; none was declared")
+        allowances = clause_allowances(b, stated)
+    allowances = allowances.double().to(b.device)
+    if allowances.shape[0] == 0:
+        #: a rule that returned no clause allows any finite error
+        allowance, binding = torch.full_like(b, math.inf), torch.zeros_like(b, dtype=torch.long)
+    else:
+        allowance, binding = allowances.min(dim=0)
+    judged = judge(a, b, allowance, binding)
+    if not bool(judged.bad.any()):
+        return {"same": True, "slots": int(judged.err.numel()), "failed": 0, "worst_ratio": float(judged.ratio.max())}
+    i = judged.worst
+    return {"same": False, "why": "outside the allowance", "at": list(judged.at(i, a.shape)),
+            "error": float(judged.err.flatten()[i]), "allowance": float(allowance.flatten()[i]),
+            "ratio": float(judged.ratio.flatten()[i]), "failed": judged.failed, "slots": int(judged.err.numel()),
+            "bound_by": named[int(binding.flatten()[i])]}
 
 
 def support_equal(a, b, *, rtol=0.0, atol=0.0, **_params) -> dict:

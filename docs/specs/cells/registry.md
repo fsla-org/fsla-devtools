@@ -21,7 +21,11 @@ write side does on each level, what each read head of a group does -- so a layer
 same way. A cell's NAME is computed from its fields by one function (`form.name`: `carry-alt-k4-256x256-T1024`,
 `layer-dense-softmax-64x64-T512`, `qkv-L1024-dv64`, `decode-alt-k4-256x256-carried-h4`) and never written by hand. A record holds the input and never how a package runs it -- a kernel's
 launch shape, an attention backend, a call count are an arm's -- so two arms on one cell read the same tensors, and when
-the registry changes, a package that no longer fits it is what changes.
+the registry changes, a package that no longer fits it is what changes. Whether a package serves a cell is the
+package's too: a cell a kernel refuses (`carry-dead-16x16-T16-carried`, a call that is not whole 64-token tiles) stays
+a cell, and the kernel's arm on it is a refusal ([the comparison](../measurement/comparison.md#the-comparison)). A carry
+cell whose `state` is not `none` is a STATEFUL call: a `fresh` cell enters a zero state, a `carried` one its drawn
+entry.
 
 ```python
 from fsla_devtools.cells import cell, carry
@@ -29,7 +33,7 @@ from fsla_devtools.cells import cell, carry
 drawn = carry.realize(cell("carry-alt-k4-256x256-T1024"))   # bf16 read/write levels, gain, v; a carried cell's entry
 ```
 
-Every carry cell but the two degenerate ones declares where in the routing distribution it sits on six axes (density,
+Every carry cell but those of the two degenerate draws declares where in the routing distribution it sits on six axes (density,
 coherence, read/write correlation, mass, tail, support; `fsla_devtools.cells.regimes`), and `realize` proves the draw is
 there before returning it. Every cell states the seed its data is drawn from, so a failure reproduces from the record.
 A base (`bases.json`) is a fragment, never a cell; a derived cell merges the bases its `from` lists in order, and `vary`

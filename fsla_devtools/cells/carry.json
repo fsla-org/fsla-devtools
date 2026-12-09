@@ -54,6 +54,14 @@
   {"kind": "carry", "seed": 64903, "routing": {"topology": [16, 16]}, "tokens": 1024, "draw": "onehot", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "concentrated", "tail": "divisible", "support": "singleton"}},
   {"kind": "carry", "seed": 28813, "routing": {"topology": [64, 64]}, "tokens": 1024, "draw": "anti", "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "anti", "mass": "cold_read", "tail": "divisible", "support": "partial"}},
   {"kind": "carry", "seed": 15479, "routing": {"topology": [64, 64]}, "tokens": 1024, "draw": "cold", "support": 0.125, "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "iid", "rw_correlation": "independent", "mass": "cold_read", "tail": "divisible", "support": "partial"}},
-  {"kind": "carry", "seed": 25978, "routing": {"topology": [64, 64]}, "tokens": 1024, "draw": "readonly", "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "coherent", "rw_correlation": "independent", "mass": "cold_read", "tail": "divisible", "support": "singleton"}}
+  {"kind": "carry", "seed": 25978, "routing": {"topology": [64, 64]}, "tokens": 1024, "draw": "readonly", "state": "carried", "tier": "oracle", "regime": {"density": "sparse", "coherence": "coherent", "rw_correlation": "independent", "mass": "cold_read", "tail": "divisible", "support": "singleton"}},
+  {"from": ["write-k4-256-T2048-carried"], "seed": 27004, "vary": {"dv": [64, 32]}},
+  {"from": ["alt-k4-16x16x16-carried"], "seed": 57279, "tokens": 1536},
+  {"from": ["alt-k4-16x16x16-carried"], "seed": 4178, "tokens": 2048, "vary": {"dv": [32, 96]}},
+  {"from": ["alt-k2-16x16x16x16-T2048-carried"], "seed": 41239, "vary": {"dv": [64, 32, 40]}},
+  {"kind": "carry", "seed": 28992, "routing": {"topology": [16, 16, 16], "write": ["dense", "dense", "dense"], "read": [["dense", "dense", "dense"]]}, "tokens": 2048, "state": "carried", "tier": "oracle", "regime": {"density": "dense", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "tail": "divisible", "support": "full"}},
+  {"kind": "carry", "seed": 10952, "routing": {"topology": [64, 64], "write": ["dense", "dense"], "read": [["dense", "dense"]]}, "tokens": 2048, "state": "carried", "tier": "oracle", "regime": {"density": "dense", "coherence": "iid", "rw_correlation": "independent", "mass": "spread", "tail": "divisible", "support": "full"}},
+  {"kind": "carry", "seed": 17184, "routing": {"topology": [16, 16]}, "tokens": 64, "draw": "dead", "state": "carried", "tier": "oracle", "regime": null},
+  {"kind": "carry", "seed": 45305, "routing": {"topology": [16, 16]}, "tokens": 64, "draw": "deposit", "state": "carried", "tier": "oracle", "regime": null}
  ]
 }

@@ -8,10 +8,11 @@
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "3370a5509cd6", "reviewed": true, "sha256": "eb8740230c4cbd19", "target": "docs/specs/docs/rules-and-specs.md#the-rules-and-specifications"}
-{"pinned_at": "960b34b2e946", "reviewed": true, "sha256": "79af985114e81e89", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "960b34b2e946", "reviewed": true, "sha256": "2d0a162f859ad5e7", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
+{"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "ee45c59c20b5b273", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "e8b66b5a8c18a6d3", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "5359d6ecee1e9ae3", "target": "docs/specs/machine/config-and-locks.md#the-machine-commands"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "43fdca41f6073134", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
+{"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "2b6671d3849def2d", "target": "docs/specs/measurement/comparison.md#the-comparison"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "f0324c8c86dbd017", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "09e431ff1241f66f", "target": "docs/specs/router/gpu-boxes.md#the-warm-up"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a0df547002bed8a6", "target": "docs/specs/router/placement.md#placement"}
@@ -22,6 +23,7 @@
 {"pinned_at": "7c72ab658f9e", "reviewed": true, "sha256": "", "target": "fsla_devtools/agent/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/__init__.py"}
 {"pinned_at": "247bad65e5e6", "reviewed": true, "sha256": "", "target": "fsla_devtools/checks/__init__.py"}
+{"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "", "target": "fsla_devtools/compare/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/config.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/diff/__init__.py"}
 {"pinned_at": "6bc741919b34", "reviewed": true, "sha256": "", "target": "fsla_devtools/disk/__init__.py"}

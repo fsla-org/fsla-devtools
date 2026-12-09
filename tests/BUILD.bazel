@@ -163,6 +163,26 @@ unit_test(
 )
 
 unit_test(
+    name = "test_compare",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_compare.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/cells:files",
+        "//fsla_devtools/compare:files",
+        "//fsla_devtools/graph:files",
+        "//tests:compare_arm.py",
+        "//tests:test_compare.py",
+        "//tests:fakes",
+        "//tests/rules:fake_arms.carry-dead-16x16-T16-carried",
+        "//tests/rules:fake_arms.carry-dense-16x16-T1024",
+        "//tests/rules:fake_arms.carry-deposit-16x16-T16",
+        "//tests/rules:fake_arms.set",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_central_cells",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_central_cells.py"],
@@ -216,6 +236,7 @@ unit_test(
         "//fsla_devtools:files",
         "//fsla_devtools/agent:files",
         "//fsla_devtools/cells:files",
+        "//fsla_devtools/compare:files",
         "//fsla_devtools/diff:files",
         "//fsla_devtools/disk:files",
         "//fsla_devtools/graph:files",

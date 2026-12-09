@@ -1,8 +1,8 @@
 """THE DIFF'S VERDICT: two sides produced, each on its own bundle's interpreter, and compared cell by cell and quantity
 by quantity under one rule (`strategies.py`); and a diff's gate over that verdict.
 
-    TOOL --left DESC --right DESC --strategy S [--params JSON] [--expect same|different] [--minimum N]
-         [--threads N] --json OUT                                             # the verdict, an instrument's tool
+    TOOL --left DESC --right DESC --strategy S [--params JSON] [--rules JSON] [--expect same|different]
+         [--minimum N] [--threads N] --json OUT                               # the verdict, an instrument's tool
     python -m fsla_devtools.diff.verdict --check --runfiles DIR --spec PATH    # a `diff_test`
 
 `bazel/defs.bzl`'s `diff_verdict` is an instrument whose tool is this: it runs in the instrument's tree, where both
@@ -11,6 +11,10 @@ tensors go to a scratch directory that never outlives the run), then compares. O
 seeing no device; over a side on the device it is a DEVICE ACTION (`diff_verdict(needs = [...])`, routed by its needs
 like a device test), its worker holding what its needs name (it takes no lock of its own), the verdict recording the
 devices it ran on. Its output is a build output like a host verdict's, so the gate and the store read it.
+
+THE RULES. Under `per-slot`, `rules` names a quantity's tolerance rule (`module:RULE`, a `fsla_devtools.compare.Rule` of
+the reference's bundle): the RIGHT side is the reference, and it evaluates each rule on its own output in its own
+process (`side.ruled`), so a rule is read where the reference lives and the verdict compares under its clauses.
 
 THE CLAIM. `expect` "same" is a gate on an invariant (a refactor that changed no number, a kernel inside its oracle's
 band), "different" the non-vacuity half -- a planted difference that must be seen. A cell either side failed to
@@ -34,14 +38,15 @@ from ..timing import interpreter
 from .strategies import compare as apply_strategy
 
 
-def _side(description: Path, tree: Path, out: Path, threads: int) -> dict:
+def _side(description: Path, tree: Path, out: Path, threads: int, rules: dict | None = None) -> dict:
     d = json.loads(description.read_text())
     tree = tree.absolute()  # the side runs with cwd=root: a relative interpreter or tree path would resolve under it
     root = tree / d["bundle"]["root"]
     env = {**os.environ, "PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1"}
     done = subprocess.run([interpreter(tree, d["bundle"]["venv"]), "-m", "fsla_devtools.diff.side", "--description",
                            str(description.absolute()), "--tree", str(tree), "--out", str(out),
-                           "--threads", str(threads)], cwd=root, env=env, check=False)
+                           "--threads", str(threads), *(["--rules", json.dumps(rules)] if rules else [])],
+                          cwd=root, env=env, check=False)
     if done.returncode:
         raise SystemExit(f"the side {d['owner']} exited {done.returncode}")
     side = json.loads((out / "side.json").read_text())
@@ -81,10 +86,12 @@ def compare(left: dict, right: dict, *, strategy: str, params: dict, expect: str
             unusable.append(name)
             continue
         a, b = _load(left, name), _load(right, name)
-        #: a quantity named as another's ENVELOPE is a bound the reference side supplies, never a thing compared
+        #: a quantity named as another's ENVELOPE, or a rule's (`<q>:<part>`), is a bound the reference side supplies,
+        #: never a thing compared
         envelopes = {params.get("envelope_from")} | {q.get("envelope_from") for q in params.get("per_quantity", {}).values()}
+        ruled = sides["right"].get("rules", {})
         verdicts = {}
-        for quantity in sorted((set(a) | set(b)) - envelopes):
+        for quantity in sorted(q for q in (set(a) | set(b)) - envelopes if ":" not in q):
             if quantity not in a or quantity not in b:
                 verdicts[quantity] = {"same": False, "why": f"only {'left' if quantity in a else 'right'} produced it"}
                 continue
@@ -93,6 +100,8 @@ def compare(left: dict, right: dict, *, strategy: str, params: dict, expect: str
             envelope = rule.pop("envelope_from", None)
             if envelope is not None:
                 rule["envelope"] = b[envelope]
+            if quantity in ruled:
+                rule["allowances"], rule["named"] = b[f"{quantity}:clauses"], ruled[quantity]["clauses"]
             verdicts[quantity] = apply_strategy(strategy, a[quantity], b[quantity], rule)
         same = all(v.get("same") for v in verdicts.values())
         cells[name] = {"status": "ok", "same": same, "quantities": verdicts}
@@ -128,15 +137,21 @@ def message(out: dict) -> str:
 
 
 def verdict(left: Path, right: Path, *, strategy: str, params: dict, expect: str, minimum: int, threads: int,
-            tree: Path = Path("."), read_devices=None) -> dict:
+            tree: Path = Path("."), read_devices=None, rules: dict | None = None) -> dict:
     """Both sides produced into a scratch directory of this run, then compared; over a side on the device, the devices
-    it ran on recorded (`read_devices`, `nvidia-smi` by default)."""
+    it ran on recorded (`read_devices`, `nvidia-smi` by default). ``rules`` (a quantity to its `module:RULE`) are the
+    right side's, the reference's, evaluated in its process."""
     from ..timing.session import devices as smi
 
+    if rules and strategy != "per-slot":
+        raise SystemExit(f"a tolerance rule is the per-slot strategy's; this verdict is {strategy} and names {sorted(rules)}")
     devices = any(json.loads(p.read_text()).get("device") for p in (left, right))
     with tempfile.TemporaryDirectory(prefix="diff-") as scratch:
-        sides = [_side(p, tree, Path(scratch) / name, threads) for p, name in ((left, "left"), (right, "right"))]
+        sides = [_side(p, tree, Path(scratch) / name, threads, rules if name == "right" else None)
+                 for p, name in ((left, "left"), (right, "right"))]
         out = compare(*sides, strategy=strategy, params=params, expect=expect, minimum=minimum)
+    if rules:
+        out["rules"] = rules
     if devices:
         out["devices"] = (read_devices or smi)()
     return out
@@ -161,6 +176,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--right", type=Path)
     ap.add_argument("--strategy")
     ap.add_argument("--params", default="{}")
+    ap.add_argument("--rules", default="{}", help="a quantity's tolerance rule, module:RULE of the reference's bundle")
     ap.add_argument("--expect", default="same", choices=("same", "different"))
     ap.add_argument("--minimum", type=int, default=1)
     ap.add_argument("--threads", type=int, default=1)
@@ -170,7 +186,7 @@ def main(argv: list[str]) -> int:
         runfiles = a.runfiles.absolute()
         return check(runfiles, json.loads((runfiles / a.spec).read_text()))
     out = verdict(a.left, a.right, strategy=a.strategy, params=json.loads(a.params), expect=a.expect, minimum=a.minimum,
-                  threads=a.threads)
+                  threads=a.threads, rules=json.loads(a.rules))
     a.json.write_text(json.dumps(out, sort_keys=True))
     return 0
 
