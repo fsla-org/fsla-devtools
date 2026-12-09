@@ -16,6 +16,7 @@ from unittest import mock
 
 from test_results_index import isolate_cache
 
+from fsla_devtools.cells import canonical
 from fsla_devtools.results import index
 from fsla_devtools.results import store as store_module
 from fsla_devtools.results.store import Store
@@ -165,13 +166,13 @@ RUNS = itertools.count()
 
 def plant(root: Path, *, tip_ms: float, master_ms: float = 1.0, tip_sha: str | None = "a", drift: float = 1.0,
           tip_owner: str = "tip/carry_forward", tip_level: str = "kernel", device: str = "gpu",
-          spread: tuple[float | None, float | None] = (None, None)) -> None:
+          spread: tuple[float | None, float | None] = (None, None), cell: str = "dense") -> None:
     """One stored session: tip and master timing `carry_forward` on `dense` with a host drift both share and a per-round
     swing, the attention reference on its own cell, and a tip registration that could not run; `spread` the tip's and
     master's spreads across processes (none: one process a bundle)."""
-    members = [{"id": "m0", "owner": tip_owner, "cell": "dense", "status": "ok",
+    members = [{"id": "m0", "owner": tip_owner, "cell": cell, "status": "ok",
                 "built": {"device": device, "level": tip_level}, "pooled": {"ms": tip_ms, "spread_ms": spread[0]}},
-               {"id": "m1", "owner": "master/carry_forward", "cell": "dense", "status": "ok",
+               {"id": "m1", "owner": "master/carry_forward", "cell": cell, "status": "ok",
                 "built": {"device": device, "level": "kernel"}, "pooled": {"ms": master_ms, "spread_ms": spread[1]}},
                {"id": "m2", "owner": "bench/flash", "cell": "q", "status": "ok",
                 "built": {"device": device, "level": "layer"}},
@@ -220,6 +221,28 @@ class VerdictQuery(unittest.TestCase):
                          ("regression", 2, "carry_forward", "dense", "tip"))
         self.assertAlmostEqual(got["ratio"], 1.6)
         self.assertEqual(got["significance"]["verdict"], "b_slower")
+
+    def test_a_session_stored_under_an_old_cell_name_pairs_with_one_under_its_new_name(self):
+        old = "carry-dense-16x16-T1024"
+        new = canonical(old)
+        self.assertNotEqual(old, new)
+        plant(self.root, tip_ms=1.0, cell=old)
+        plant(self.root, tip_ms=1.0, cell=new)
+        (got,) = verdicts(self.root, reference="master")
+        self.assertEqual((got["cell"], got["n_sessions"]), (new, 2))
+        for name in (old, new):
+            self.assertEqual([r["n_sessions"] for r in verdicts(self.root, reference="master", cell=name)], [2])
+        self.assertEqual(verdicts(self.root, reference="master", cell="dense"), [])
+        #: nothing stored moved: the members keep the name they were stored under
+        stored = index.query("SELECT DISTINCT cell, canonical_cell FROM timing_members WHERE arm = 'carry_forward' "
+                             "ORDER BY cell", root=self.root)[1]
+        self.assertEqual(stored, sorted([(old, new), (new, new)]))
+        #: `--where cell=...` finds a sample of either name
+        Store("@fsla//measure:grid", self.root).put({"config": "c", "cell": old}, output={"x": 1})
+        for name in (old, new):
+            cond, params = index.matching("@fsla//measure:grid", {"cell": name})
+            self.assertEqual(len(index.query(f"SELECT 1 FROM samples s WHERE {cond}", tuple(params), root=self.root)[1]), 1)
+        self.assertEqual(index.query("SELECT cell, canonical_cell FROM cells", root=self.root)[1], [(old, new)])
 
     def test_host_drift_both_arms_share_is_no_regression(self):
         plant(self.root, tip_ms=1.0)

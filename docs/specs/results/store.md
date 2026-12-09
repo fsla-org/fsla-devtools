@@ -85,6 +85,8 @@ repository's own index is a build output (`results_index`, `bazel/defs.bzl`), ne
 | `diff_cells` | every diff's samples (an output with `cells`, at its target's label) | cell and quantity of a stored diff: the claim and whether it `held`, the cell's status (`ok`, `unusable`, `refused`) and why, and the quantity's verdict with why it differs and its worst slot |
 | `cells` | rented-box and local grids | stored grid cell: bench, config, cell, image or local checkouts, row |
 
+THE CELLS' RENAMES (`fsla_devtools/cells/renames.json`) are read as data, never written into a sample: the index holds them as `cell_names`, and `timing_members`, `timing_samples`, `memory_rows`, `diff_cells` and `cells` give a `canonical_cell` beside the stored `cell`. `verdict` pairs members, `--cell` selects, `--where cell=...` matches and the dashboard groups by the canonical name, so a sample stored under an old name and one under its new name are of one cell; `check(root)` reads the samples as stored.
+
 `//:results` (`repo_checks`' run target, in every repository, on the graph's environment) is the store's command line, its
 arguments after `--`:
 

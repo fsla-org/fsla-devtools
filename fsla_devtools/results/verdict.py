@@ -216,7 +216,8 @@ def classify(sessions: list[dict]) -> dict:
             "n_sessions": len(sessions), "persistence": lasting, "significance": significance}
 
 
-_MEMBERS = """SELECT target, run, utc, member, label, arm, cell, level, git_sha, diff_sha256, device, spread_ms
+_MEMBERS = """SELECT target, run, utc, member, label, arm, canonical_cell AS cell, level, git_sha, diff_sha256,
+                     device, spread_ms
               FROM timing_members WHERE status = 'ok' AND git_sha IS NOT NULL ORDER BY utc, target, run"""
 _SAMPLES = "SELECT target, run, member, round, ms FROM timing_samples"
 
@@ -230,6 +231,9 @@ def verdicts(root: Path | str | None = None, *, reference: str, candidate: str |
              arm: str | None = None) -> list[dict]:
     """Every unit's verdict against `reference`, in the order of their newest sessions; a refused pair is a row of its
     own (`verdict` `refused`, its `reason`), and the rest are judged."""
+    from fsla_devtools.cells import canonical
+
+    cell = None if cell is None else canonical(cell)
     columns, rows = index.query(_MEMBERS, root=root)
     members = [dict(zip(columns, row, strict=True)) for row in rows]
     rounds: dict[tuple, dict[int, list[float]]] = {}

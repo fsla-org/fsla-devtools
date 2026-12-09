@@ -20,11 +20,14 @@ from pathlib import Path
 from . import index
 
 _RUNS = "SELECT run, max(utc) FROM timing_members GROUP BY run ORDER BY max(utc) DESC"
-_MEMBERS = """SELECT target, run, key, utc, session, member, label, arm, cell, level, status, error, git_sha, device
+_MEMBERS = """SELECT target, run, key, utc, session, member, label, arm, canonical_cell AS cell, level, status, error,
+                     git_sha, device
               FROM timing_members WHERE run = ? ORDER BY session, cell, label"""
 _SAMPLES = "SELECT target, run, member, round, ms FROM timing_samples WHERE run = ?"
-_MEMORY = "SELECT label, arm, cell, peak_bytes, peak_reserved_total_bytes FROM memory_rows WHERE run = ? AND status = 'ok'"
-_DIFFS = """SELECT target, run, strategy, expect, held, compared, quantities, minimum, cell, cell_status, why, quantity,
+_MEMORY = """SELECT label, arm, canonical_cell AS cell, peak_bytes, peak_reserved_total_bytes
+             FROM memory_rows WHERE run = ? AND status = 'ok'"""
+_DIFFS = """SELECT target, run, strategy, expect, held, compared, quantities, minimum, canonical_cell AS cell,
+                   cell_status, why, quantity,
                    same, quantity_why, ratio, bound_by FROM diff_cells WHERE run = ? ORDER BY target, cell, quantity"""
 
 _STYLE = """

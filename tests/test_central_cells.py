@@ -149,6 +149,19 @@ class Names(unittest.TestCase):
         self.assertEqual((step.group, step.H, step.state, step.tokens, step.dv), (4, 4, "carried", 1, 64))
         self.assertEqual(cell("decode-alt-k4-64x64-q2-dv32-s7102").dv, 32)
 
+    def test_every_renamed_cell_maps_to_a_cell_the_registry_holds_and_no_new_name_is_an_old_one(self):
+        from fsla_devtools.cells import canonical, renames
+
+        moved = renames()
+        self.assertEqual(len(moved), 97)
+        self.assertLessEqual(set(moved.values()), set(central().cells))
+        self.assertFalse(set(moved) & set(central().cells), "an old name is a cell again")
+        self.assertFalse(set(moved) & set(moved.values()))
+        for old, new in moved.items():
+            self.assertEqual(old, new.rsplit("-s", 1)[0], "a rename only adds the seed")
+            self.assertEqual(canonical(old), new)
+            self.assertEqual(canonical(new), new)
+
     def test_the_seed_is_the_last_part_of_a_name_unless_it_is_the_kinds_standard(self):
         self.assertEqual(form.cell(None, **dict(RECORD, seed=1337)).name, "carry-dense-16x16-T16-s1337")
         self.assertEqual(form.cell(None, **dict(STEP, seed=7101, group=2, state="carried", H=4)).name,

@@ -598,6 +598,7 @@ unit_test(
         "//fsla_devtools/results:files",
         "//tests:test_record.py",
         "//fsla_devtools/results/views:files",
+        "//fsla_devtools/cells:files",
     ],
     git = True,
 )
@@ -629,6 +630,7 @@ unit_test(
         "//tests:test_results_index.py",
         "//tests:test_verdict.py",
         "//fsla_devtools/results/views:files",
+        "//fsla_devtools/cells:files",
     ],
     git = True,
 )
@@ -646,6 +648,7 @@ unit_test(
         "//fsla_devtools/results:files",
         "//tests:test_results_index.py",
         "//fsla_devtools/results/views:files",
+        "//fsla_devtools/cells:files",
     ],
     git = True,
 )
@@ -892,6 +895,7 @@ unit_test(
         "//tests:test_verdict.py",
         "//tests:test_results_index.py",
         "//fsla_devtools/results/views:files",
+        "//fsla_devtools/cells:files",
         "//tests:fakes",
     ],
     git = True,

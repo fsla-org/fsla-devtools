@@ -169,6 +169,18 @@ def cell(name: str):
     return build(central().cell(name))
 
 
+@cache
+def renames() -> dict[str, str]:
+    """Every cell name that moved, old -> new (`renames.json`): a sample stored under an old name is of the cell its new
+    name names."""
+    return json.loads(Path(__file__).with_name("renames.json").read_text())["renames"]
+
+
+def canonical(name: str) -> str:
+    """The name a cell has now: ``name`` itself unless it is an old name of a renamed cell."""
+    return renames().get(name, name)
+
+
 def draw_digest() -> str:
     """sha256 over this package's own `.py` and `.json` files, name and bytes each: what a cell's data is drawn BY. A
     worker reports it, so one drawing with other code than its description names is refused instead of compared."""

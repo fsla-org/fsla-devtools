@@ -5,6 +5,7 @@ SELECT s.label AS target, s.key, s.utc, s.ok,
        json_extract(s.semantics, '$.bench') AS bench,
        json_extract(s.semantics, '$.config') AS config,
        json_extract(s.semantics, '$.cell') AS cell,
+       COALESCE((SELECT canonical FROM cell_names WHERE stored = json_extract(s.semantics, '$.cell')), json_extract(s.semantics, '$.cell')) AS canonical_cell,
        json_extract(s.semantics, '$.image') AS image,
        json_extract(s.semantics, '$.local') AS local,
        s.output, s.error

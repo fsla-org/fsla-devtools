@@ -37,7 +37,7 @@ A cell declares no property of its draw: what each draw gives -- the supports of
 the live digits of a `k<n>` level -- is the generator's, held by unit tests of `fsla_devtools.cells.carry.realize` over
 every draw kind and routing form the registry uses (`tests/test_cell_generators.py`). Every cell states the seed its data is drawn from, so a failure reproduces from the record.
 A base (`bases.json`) is a fragment, never a cell; a derived cell merges the bases its `from` lists in order, and `vary`
-makes one cell per value, each named by its fields (`vary` over `seed` declares a cell per seed). Loading, naming and checking the registry needs only the standard
+makes one cell per value, each named by its fields (`vary` over `seed` declares a cell per seed). `fsla_devtools/cells/renames.json` holds every name a cell had before the seed joined its name (old -> new), which `fsla_devtools.cells.canonical` resolves: a sample stored under an old name is of the cell its new name names. Loading, naming and checking the registry needs only the standard
 library; realizing a cell needs torch.
 
 ## Why
