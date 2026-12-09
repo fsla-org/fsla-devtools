@@ -271,8 +271,8 @@ its own. The rebuild is priced where the placer's choice would trigger it (`gpu.
 where an image is saved) -- and a start with no rebuild sample of its own is priced at the plain start's plus
 `placement.IMAGE_REBUILD_SECS` (245 s, T414). Unknown is not priced. The idle hold above is unchanged.
 
-<a id="a-commands-idle-hold"></a>A COMMAND MAY NAME ITS OWN HOLD: the front door's `--gpu_idle_hold=<minutes>` (0: none) reaches
-the router as a header of each of the command's actions, and a box those steps ran on is held that long after its last
+<a id="a-commands-idle-hold"></a>A COMMAND MAY NAME ITS OWN HOLD: the front door's `--gpu_idle_hold_min=<minutes>` (0: none) reaches
+the router as a header of each of the command's actions (`x-fsla-idle-hold`, in seconds), and a box those steps ran on is held that long after its last
 one in place of the default, then ended by the router; no recipe starts or destroys a box by hand.
 
 **The box's own idle guard** (`boxes.IDLE_GUARD`, `fsla-box-idle`: a unit of the prepared image from every boot, and
@@ -333,12 +333,16 @@ are the provider's rate over its minutes, `estimated`: the providers bill by the
 by the box); a box the provider lists that the log never knew, seen in two polls running and named by no state of this
 machine, is recorded as a `start` with `found` and flagged by `bazel --gpu boxes`. A listing that did not answer is skipped,
 never read as empty.
-A COMMAND'S OWN IDLE HOLD: `--gpu_idle_hold=<minutes>` on a build or test command (0: none) is how long a box its steps ran
-on stays after its last step, carried as the `x-fsla-idle-hold` header (no part of any action's key) and logged on the
+A COMMAND'S OWN IDLE HOLD: `--gpu_idle_hold_min=<minutes>` on a build or test command (0: none) is how long a box its steps ran
+on stays after its last step, carried as the `x-fsla-idle-hold` header, in seconds (no part of any action's key) and logged on the
 `place` line. The box keeps the longest hold any command asked within the last hour (the log's `HoldWatch`), else the default
 hold, never past the box's lifetime or the money left; a hold of 0 is 30 s (`ZERO_HOLD_SECS`: the settle between
 a command's steps) and waits for an action that began after the ask. The minder (and a Modal sandbox, given its hold at
-its start by `--idle-hold`) ends the box itself, so no recipe starts or destroys one by hand.
+its start by `--idle-hold`, in seconds) ends the box itself, so no recipe starts or destroys one by hand.
+The old spelling `--gpu_idle_hold` is refused, naming the new one. THE FRONT DOOR SAYS WHAT IT UNDERSTOOD on the command's stderr before
+the build's output (`placement.understood`): the hold in minutes and seconds, and a hold past the provider's `idle_max_secs` says so;
+and, for a provider its steps were placed on, the hold the minder logs in force (`placement.hold_in_force`, the `Announcer`), with
+why it differs from the ask: cut by the box's lifetime or the money left, or a longer hold another command asked within the hour.
 The provider's watchdog deletes the box
 at the cap, and the box holds its own `shutdown -h` at the same cap. The state (`gpu/<kind>.json` in the router's state
 directory, `gpu.state_path`) names each provider's box, so

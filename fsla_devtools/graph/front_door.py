@@ -348,7 +348,8 @@ def announcement(record: dict) -> str:
 class Announcer(threading.Thread):
     """Prints, on the command's own output, each box the router starts on demand for a step of this command: the
     placer's log (`placements.jsonl`) read from where it was at the command's start, the "start" records naming
-    `command` (the id the front door sent in `placement.COMMAND_HEADER`)."""
+    `command` (the id the front door sent in `placement.COMMAND_HEADER`), and, where the command asked an idle hold,
+    the hold in force the box's minder logs for a provider its steps were placed on (`placement.hold_in_force`)."""
 
     def __init__(self, command: str, out, log: Path | None = None):
         super().__init__(daemon=True)
@@ -356,6 +357,10 @@ class Announcer(threading.Thread):
         self.log = log if log is not None else router.state_dir() / "placements.jsonl"
         self.at = self.log.stat().st_size if self.log.exists() else 0
         self.stop = threading.Event()
+        #: the idle hold this command asked of each provider its steps were placed on (a "place" record's `idle_hold_s`),
+        #: and the holds in force already printed
+        self.asked: dict[str, int] = {}
+        self.said: set[tuple[str, int]] = set()
 
     def poll(self) -> None:
         try:
@@ -375,6 +380,15 @@ class Announcer(threading.Thread):
                 if record.get("op") == "start" and record.get("command") == self.command:
                     self.out.write(announcement(record).encode())
                     self.out.flush()
+                elif record.get("op") == "place" and record.get("command") == self.command:
+                    if record.get("idle_hold_s") is not None and record.get("box"):
+                        self.asked[router.kind_of_name(str(record["box"]))] = int(record["idle_hold_s"])
+                elif record.get("op") == "box" and record.get("event") == "hold" and record.get("provider") in self.asked:
+                    key = (record["provider"], int(record["hold"]))
+                    if key not in self.said:
+                        self.said.add(key)
+                        self.out.write(placement.hold_in_force(self.asked[record["provider"]], record).encode())
+                        self.out.flush()
 
     def run(self) -> None:
         while not self.stop.wait(0.5):
@@ -597,11 +611,14 @@ def main(argv: list[str], workspace: Path) -> int:
         #: the client answers these itself, starting no server: it reads the word as the command, so a startup option
         #: after it (the build limit's, the rcs') is an unrecognized option and one before `--version` an unknown one
         os.execv(real, [real, *argv])
-    #: THE COMMAND'S TIME VALUE (`--gpu_urgency`, the front door's own): a header the router's placement reads, no part
+    #: THE COMMAND'S TIME VALUE (`--gpu_urgency_dph`, the front door's own): a header the router's placement reads, no part
     #: of any action's key (fsla_devtools.graph.placement.urgency_flags)
     rest, urgency = placement.urgency_flags(rest)
-    #: ITS OWN IDLE HOLD (`--gpu_idle_hold=<minutes>`, 0: none): how long a box its steps ran on stays after its last
+    #: ITS OWN IDLE HOLD (`--gpu_idle_hold_min=<minutes>`, 0: none): how long a box its steps ran on stays after its last
     rest, hold = placement.idle_hold_flags(rest)
+    #: WHAT IT UNDERSTOOD of either, on the command's own output, before the build's
+    for line in placement.understood(urgency, hold):
+        print(line, file=sys.stderr, flush=True)
     #: THE COMMAND'S ID and process, with which the router's log names a box it starts for this command's step and the
     #: actions it places for it (`Announcer`, `boxlog`)
     announce = uuid.uuid4().hex[:12] if command in BUILDS or command in TESTS else None

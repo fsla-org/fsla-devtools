@@ -202,11 +202,11 @@ _HOST: dict[str, Key] = {
                          "[]: this machine's own platform alone"),
     #: THE TIME VALUE (Blake, 2026-11-29: "we are always billing for my time rate, and then sometimes billing the
     #: providers rate, and just pick the smallest"): the router places a step, CPU or GPU, where its waiting at this
-    #: rate plus the executor's money is least (fsla_devtools.graph.placement); one command's by `--gpu_urgency`
+    #: rate plus the executor's money is least (fsla_devtools.graph.placement); one command's by `--gpu_urgency_dph`
     "gpu_time_value_dph": Key("float", 30.0, "dollars an hour of waiting for a step's result, which the router's "
                               "placement weighs against a provider's price (a placeholder: set it to what your "
-                              "time is worth); one command's by the front door's `--gpu_urgency=batch` (0: the "
-                              "cheapest money alone) or `--gpu_urgency=<dollars an hour>`"),
+                              "time is worth); one command's by the front door's `--gpu_urgency_dph=batch` (0: the "
+                              "cheapest money alone) or `--gpu_urgency_dph=<dollars an hour>`"),
     #: A STORE LANDS WHAT IT STORES (Blake, 2026-12-05): the machine's own landing of a stored sample, which the front door
     #: runs after a build that stored one -- devtools names no repository and no process of its own
     "after_store": Key("argv?", None, "the command the front door runs after a build or test that stored a sample, "

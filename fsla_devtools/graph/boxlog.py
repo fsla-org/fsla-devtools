@@ -11,7 +11,7 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
 - `place`: an action placed (the placer's): `operation`, `step` (its digest), `program` (its mnemonic), `needs`,
   `chosen` (the executor), `box` (its provider's kind), `command` (the requesting command's id, `placement.COMMAND_HEADER`)
   and `pid` (its front door's process, `placement.PID_HEADER`), `timeout_s`; `done` ends it (`outcome`, `duration_s`);
-  and `idle_hold_s`: the idle hold its command asked (`--gpu_idle_hold`, seconds; null where it asked none);
+  and `idle_hold_s`: the idle hold its command asked (`--gpu_idle_hold_min`, logged in seconds; null where it asked none);
 - `start`: a box started on demand for a step (the placer's; the command's output announces it);
 - `box`: a box's lifecycle, each its `event` with `provider`, `box` (its id) and `name`:
   `start` (`command`, `pid`, `minutes`; `resumed` for a stopped box resumed), `ready` (its worker registered), `idle`

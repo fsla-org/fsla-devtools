@@ -576,6 +576,30 @@ class Announced(unittest.TestCase):
             note.poll()
             self.assertEqual(out.getvalue().decode().count("gpu: starting"), 1)
 
+    def test_the_hold_in_force_of_a_provider_the_command_was_placed_on_is_printed_once_with_why(self):
+        import io
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "placements.jsonl"
+            log.write_text("")
+            out = io.BytesIO()
+            note = front_door.Announcer("mine", out, log)
+            rows = [{"op": "box", "event": "hold", "provider": "nebius", "hold": 30, "asked": None},
+                    {"op": "place", "command": "mine", "box": "nebius", "idle_hold_s": 1200},
+                    {"op": "box", "event": "hold", "provider": "modal", "hold": 99, "asked": 99},
+                    {"op": "box", "event": "hold", "provider": "nebius", "hold": 240, "asked": 1200},
+                    {"op": "box", "event": "hold", "provider": "nebius", "hold": 240, "asked": 1200}]
+            log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            note.at = 0
+            note.poll()
+            text = out.getvalue().decode()
+            self.assertEqual(text.count("gpu: the nebius box"), 1)
+            self.assertIn("held 4 min (240 s)", text)
+            self.assertIn("cut from the asked 20 min (1200 s)", text)
+            self.assertNotIn("modal", text)
+
     def test_a_box_started_for_the_command_is_printed_on_its_output_and_another_command_s_is_not(self):
         import io
         import json
