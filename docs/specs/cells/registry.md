@@ -18,11 +18,11 @@ queries, keys and values) and `decode.json` (one decode step's input: the token'
 or `k<n>` live digits a level-side -- on its write heads and the `group` read heads a write head, its values, and the
 state it steps from, `fresh` or `carried`). A cell's routing is stated in FSLA's own terms -- the topology, what the
 write side does on each level, what each read head of a group does -- so a layer, a carry and a decode cell state it the
-same way. A cell's NAME is computed from its fields by one function (`form.name`: `carry-alt-k4-256x256-T1024`,
-`layer-dense-softmax-64x64-T512`, `qkv-L1024-dv64`, `decode-alt-k4-256x256-carried-h4`) and never written by hand. A record holds the input and never how a package runs it -- a kernel's
+same way. A cell's NAME is computed from its fields by one function (`form.name`: `carry-alt-k4-256x256-T1024-s26361`,
+`layer-dense-softmax-64x64-T512-s2`, `qkv-L1024-dv64`, `decode-alt-k4-256x256-carried-h4-s7106`) and never written by hand; its last part is THE SEED, `-s<seed>` (`carry-alt-k4-256x256-T1024-s7101`), unless every cell of a kind states one seed, which is then the kind's standard and is not named (a producer's, a QKV cell's). A record holds the input and never how a package runs it -- a kernel's
 launch shape, an attention backend, a call count are an arm's -- so two arms on one cell read the same tensors, and when
 the registry changes, a package that no longer fits it is what changes. Whether a package serves a cell is the
-package's too: a cell a kernel refuses (`carry-dead-16x16-T16-carried`, a call that is not whole 64-token tiles) stays
+package's too: a cell a kernel refuses (`carry-dead-16x16-T16-carried-s12256`, a call that is not whole 64-token tiles) stays
 a cell, and the kernel's arm on it is a refusal ([the comparison](../measurement/comparison.md#the-comparison)). A carry
 cell whose `state` is not `none` is a STATEFUL call: a `fresh` cell enters a zero state, a `carried` one its drawn
 entry.
@@ -30,16 +30,20 @@ entry.
 ```python
 from fsla_devtools.cells import cell, carry
 
-drawn = carry.realize(cell("carry-alt-k4-256x256-T1024"))   # bf16 read/write levels, gain, v; a carried cell's entry
+drawn = carry.realize(cell("carry-alt-k4-256x256-T1024-s26361"))   # bf16 read/write levels, gain, v; a carried cell's entry
 ```
 
 A cell declares no property of its draw: what each draw gives -- the supports of its sides, their coherence over tokens,
 the live digits of a `k<n>` level -- is the generator's, held by unit tests of `fsla_devtools.cells.carry.realize` over
 every draw kind and routing form the registry uses (`tests/test_cell_generators.py`). Every cell states the seed its data is drawn from, so a failure reproduces from the record.
 A base (`bases.json`) is a fragment, never a cell; a derived cell merges the bases its `from` lists in order, and `vary`
-makes one cell per value, each named by its fields. Loading, naming and checking the registry needs only the standard
+makes one cell per value, each named by its fields (`vary` over `seed` declares a cell per seed). `fsla_devtools/cells/renames.json` holds every name a cell had before the seed joined its name (old -> new), which `fsla_devtools.cells.canonical` resolves: a sample stored under an old name is of the cell its new name names. Loading, naming and checking the registry needs only the standard
 library; realizing a cell needs torch.
 
 ## Why
+
+Blake (2026-12-09): "should we just include seed in cell names like s1337 or whatever ... and addressed cells from bazel".
+
+Blake (2026-12-09): "i think a sonnet agent could handle that and whatever backfills are needed".
 
 Blake (2026-12-09): "its not clear to me why the cell system needs to declare expected disturbitons and such. that should be a unit test of the cells generator, not a test on the cell itself after its generated".

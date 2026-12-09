@@ -20,7 +20,7 @@ SELECT target, key, utc, run, session, instrument, rounds, reps, processes, spli
             ELSE rtrim(prefix, '/') END AS label,
        CASE WHEN instr(owner, '//') > 0 THEN substr(owner, instr(owner, ':') + 1)
             ELSE substr(owner, length(prefix) + 1) END AS arm,
-       cell, level, status, error, device, torch, pooled_ms, spread_ms,
+       cell, COALESCE((SELECT canonical FROM cell_names WHERE stored = cell), cell) AS canonical_cell, level, status, error, device, torch, pooled_ms, spread_ms,
        json_extract(provenance, '$.checkouts."' || owner || '".git_sha') AS git_sha,
        json_extract(provenance, '$.checkouts."' || owner || '".diff_sha256') AS diff_sha256,
        json_extract(provenance, '$.checkouts."' || owner || '".checkout') AS checkout

@@ -5,6 +5,9 @@
 `semantics`, `provenance`, `output` (a JSON output's text) and `extra` (whatever else a tool kept on the sample) are
 JSON, read with SQLite's JSON functions -- `json_extract(semantics, '$.cell')`, `json_each(output)` -- so the table
 knows no tool's shape. A tool's shape is a VIEW: each `views/*.sql` of this package is run after the table is filled.
+`cell_names` holds the cells' renames (`fsla_devtools.cells.renames`), so a view that exposes a cell also gives its
+`canonical_cell`: a sample
+stored under an old name and one under the new name of the same cell are of one cell. No sample is rewritten.
 The database is rebuilt incrementally: a sample file whose size or modification time changed is read again, a vanished
 one dropped. It refuses a sample of a format it does not know.
 
@@ -33,6 +36,7 @@ CREATE TABLE IF NOT EXISTS samples(label TEXT, run TEXT, key TEXT, ok INTEGER, u
                                    provenance TEXT, error TEXT, output_path TEXT, output TEXT, extra TEXT,
                                    PRIMARY KEY (label, run));
 CREATE INDEX IF NOT EXISTS samples_by_label ON samples(label, utc);
+CREATE TABLE IF NOT EXISTS cell_names(stored TEXT PRIMARY KEY, canonical TEXT);
 """
 
 
@@ -70,6 +74,11 @@ def build(root: Path | str | None = None, db: Path | str | None = None, views: P
         con.execute("DELETE FROM files WHERE path = ?", (rel,))
     for rel in changed:
         _load(con, root, rel, present[rel])
+    #: the cells' renames, so a view names a cell by its current name beside the stored one (`canonical_cell`)
+    from fsla_devtools.cells import renames
+
+    con.execute("DELETE FROM cell_names")
+    con.executemany("INSERT INTO cell_names VALUES (?, ?)", sorted(renames().items()))
     pending = sorted(views.glob("*.sql")) if views.is_dir() else []
     #: every view this database holds is dropped first, so a view that left the package leaves the database too
     for (name,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'view'").fetchall():
@@ -121,10 +130,18 @@ def query(sql: str, params: tuple = (), root: Path | str | None = None, db: Path
 def matching(label: str, where: dict[str, str]) -> tuple[str, list]:
     """The SQL condition for samples of `label` whose semantics hold each `path=value` (a dotted path into the
     semantics; the value compared as text)."""
+    from fsla_devtools.cells import canonical
+
     clauses, params = ["s.label = ?"], [label]
     for path, value in where.items():
         if not all(part.isidentifier() for part in path.split(".")):
             raise ValueError(f"--where {path!r} is not a dotted path of names")
-        clauses.append(f"CAST(json_extract(s.semantics, '$.{path}') AS TEXT) = ?")
+        text = f"CAST(json_extract(s.semantics, '$.{path}') AS TEXT)"
+        if path.split(".")[-1] == "cell":
+            #: a cell is selected by its current name: a sample stored under an old name is found by either
+            clauses.append(f"COALESCE((SELECT canonical FROM cell_names WHERE stored = {text}), {text}) = ?")
+            value = canonical(value)
+        else:
+            clauses.append(f"{text} = ?")
         params.append(value)
     return " AND ".join(clauses), params

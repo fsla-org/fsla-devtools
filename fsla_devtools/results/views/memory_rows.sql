@@ -9,7 +9,7 @@ SELECT target, key, utc, run, owner,
             ELSE rtrim(prefix, '/') END AS label,
        CASE WHEN instr(owner, '//') > 0 THEN substr(owner, instr(owner, ':') + 1)
             ELSE substr(owner, length(prefix) + 1) END AS arm,
-       cell,
+       cell, COALESCE((SELECT canonical FROM cell_names WHERE stored = cell), cell) AS canonical_cell,
        status, error, calls, peak_allocated_bytes, peak_reserved_bytes, allocated_after_bytes,
        allocated_before_build_bytes, outside_allocator_bytes,
        peak_allocated_bytes + outside_allocator_bytes AS peak_bytes,

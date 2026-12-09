@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "25db586efc25", "reviewed": true, "sha256": "e8efa77760e7951e", "target": "docs/specs/graph/build-graph.md#bazel-run"}
 {"pinned_at": "36ed32d802ce", "reviewed": true, "sha256": "15b714750060e9ef", "target": "docs/specs/measurement/instruments.md#the-store-step"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "5d28f6b56a549128", "target": "docs/specs/results/store.md#the-results-store"}
+{"pinned_at": "0b29ad39a9f1", "reviewed": true, "sha256": "73aaf43af68f169b", "target": "docs/specs/results/store.md#the-results-store"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "dd52d82e3473a717", "target": "docs/specs/router/gpu-routing.md#device-actions"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "11a7543413d117b5", "target": "docs/specs/router/router.md#affinity"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
