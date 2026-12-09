@@ -190,6 +190,25 @@ class Verdict(unittest.TestCase):
         self.assertTrue(tight["cells"][ANTI]["quantities"]["state"]["same"])  #: the default rule holds elsewhere
         self.assertEqual(tight["cells"][ANTI]["quantities"]["y"]["bound_by"], "clause (0.0001, 0.0)")
 
+    def test_a_rule_of_the_references_bundle_is_read_by_the_reference_side_and_bounds_the_verdict(self):
+        """THE RULE IS EVALUATED WHERE THE REFERENCE LIVES: the right side runs `module:RULE` of its own bundle on its own
+        output and the cell its executor emitted, and the verdict compares under that rule's clauses."""
+        right = self.side("b", "right", executor="fake_sides:ruled")
+        rules = {"y": "fake_sides:RULE"}
+        exact = {"clauses": [[0.0, 0.0]]}
+        held = self.run_verdict(self.side("a", "left", executor="fake_sides:ruled", params={"bump": 1e-3}), right,
+                                "per-slot", exact, rules=rules)
+        self.assertTrue(held["held"])
+        self.assertEqual(sorted(held["cells"][ANTI]["quantities"]), ["state", "y"])
+        self.assertEqual(held["rules"], rules)
+        out = self.run_verdict(self.side("a", "left", executor="fake_sides:ruled", params={"bump": 5e-3}), right,
+                               "per-slot", exact, rules=rules)
+        self.assertFalse(out["held"])
+        self.assertEqual(out["cells"][ANTI]["quantities"]["y"]["bound_by"], "clause (atol per slot, rtol None)")
+        self.assertAlmostEqual(out["cells"][ANTI]["quantities"]["y"]["allowance"], 2e-3)
+        with self.assertRaises(SystemExit):
+            self.run_verdict(self.side("a", "left", executor="fake_sides:ruled"), right, "bit-identical", rules=rules)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,8 +9,8 @@ backing (`dense` or `paged`) and whether it enters empty (`fresh`), carries a dr
 and never how a kernel runs it: a launch shape, a window grid or a stream count is the arm's, so two kernels timed on
 one cell read the same tensors.
 
-Every cell but the two degenerate ones states where in the routing distribution it sits (`regime`, on every axis of
-`fsla_devtools.cells.regimes.REGIME_AXES`), and `realize` proves it before any reader sees the draw.
+Every cell but those of the two degenerate draws states where in the routing distribution it sits (`regime`, on every
+axis of `fsla_devtools.cells.regimes.REGIME_AXES`), and `realize` proves it before any reader sees the draw.
 
 Symbols, each at first use: ``D`` = routing depth, ``B_l`` = level ``l``'s digit count, ``N = prod_l B_l`` = leaf
 capacity, ``DV`` = the value width, ``L`` = tokens, ``BH`` = batch times heads, ``k_tok`` = a token's nonzero digits

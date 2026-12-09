@@ -10,6 +10,12 @@ was produced (its draw digest, each quantity's shape and dtype) or why not -- a 
 domain failure and the rest still run. `binds` NAMES THE LIBRARY THE SIDE IS SUPPOSED TO BE RUNNING: each module must
 load from inside the bundle, or the side fails, since a side that imported another tree would compare that tree with
 itself.
+
+THE REFERENCE SIDE'S RULES (`--rules`, the verdict's `rules`: a quantity to a `module:RULE` of the bundle, a
+`fsla_devtools.compare.Rule`): each is evaluated here, in the bundle that holds it, on the side's own output and the
+cell its executor emitted beside it (quantities `<q>:magnitudes` and `<q>:upstream_atol`), and the side writes each
+clause's allowance per slot (`<q>:clauses`) and, in `side.json`, the rule's name and its clauses as a failure names
+them. A quantity named `<q>:<part>` is a rule's and is never compared.
 """
 from __future__ import annotations
 
@@ -40,7 +46,29 @@ def binding(binds: list[str], root: Path) -> dict[str, str]:
     return out
 
 
-def produce(description: dict, tree: Path, out: Path, threads: int) -> dict:
+def ruled(quantities: dict, rules: dict[str, str]) -> tuple[dict, dict]:
+    """The rules evaluated on this side's own output: ``({<q>:clauses: each clause's allowance per slot}, {q: the rule's
+    name and its clauses named})`` for each ruled quantity the side produced."""
+    import torch
+
+    from ..compare import Cell, clause_allowances, describe
+
+    stacks, named = {}, {}
+    for quantity, ref in sorted(rules.items()):
+        if quantity not in quantities:
+            continue
+        rule = _load(ref)
+        reference = quantities[quantity].double()
+        cell = Cell(magnitudes=quantities.get(f"{quantity}:magnitudes"),
+                    upstream_atol=quantities.get(f"{quantity}:upstream_atol", 0.0))
+        clauses = rule(reference, cell)
+        stacks[f"{quantity}:clauses"] = (clause_allowances(reference, clauses) if clauses
+                                         else torch.empty((0, *reference.shape), dtype=torch.float64))
+        named[quantity] = {"rule": rule.name, "clauses": [describe(c) for c in clauses]}
+    return stacks, named
+
+
+def produce(description: dict, tree: Path, out: Path, threads: int, rules: dict[str, str] | None = None) -> dict:
     import torch
 
     torch.set_num_threads(max(1, threads))
@@ -60,9 +88,13 @@ def produce(description: dict, tree: Path, out: Path, threads: int) -> dict:
         if not isinstance(quantities, dict) or not quantities:
             raise TypeError(f"{description['executor']} returned {type(quantities).__name__} for {name}; a side returns "
                             "a non-empty {name: tensor}")
+        stacks, named = ruled(quantities, rules or {})
+        quantities = {**quantities, **stacks}
         torch.save({k: v.detach().cpu() for k, v in quantities.items()}, out / f"{name}.pt")
         cells[name] = {"status": "ok", "file": f"{name}.pt", "draw": record.get("draw"),
                        "quantities": {k: {"shape": list(v.shape), "dtype": str(v.dtype)} for k, v in quantities.items()}}
+        if named:
+            cells[name]["rules"] = named
     return {"owner": description["owner"], "executor": description["executor"], "binding": bound, "cells": cells}
 
 
@@ -72,9 +104,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--tree", type=Path, required=True, help="the runfiles tree the description's paths are in")
     ap.add_argument("--out", type=Path, required=True, help="the directory its tensors and side.json go to")
     ap.add_argument("--threads", type=int, default=1, help="torch's threads")
+    ap.add_argument("--rules", default="{}", help="the reference side's rules, a quantity to its module:RULE, as JSON")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
-    side = produce(json.loads(a.description.read_text()), a.tree, a.out, a.threads)
+    side = produce(json.loads(a.description.read_text()), a.tree, a.out, a.threads, json.loads(a.rules))
     (a.out / "side.json").write_text(json.dumps(side, sort_keys=True))
     return 0
 
@@ -83,4 +116,4 @@ if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
 
-__all__ = ["binding", "main", "produce"]
+__all__ = ["binding", "main", "produce", "ruled"]

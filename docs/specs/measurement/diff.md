@@ -13,10 +13,13 @@ applies-to:
 `fsla_devtools.diff` asks it once. A `diff_side` (`bazel/defs.bzl`) is one side of a comparison: an executor
 (`module:function`, given a cell's description, returning `{name: tensor}`) over cells in a bundle, `device` for one on
 the device; another commit's side is an `exported_entry` of its bundle. `diff_verdict` takes two sides and one named
-STRATEGY -- `bit-identical` (a change that claims to have moved no number), `per-slot` (the oracle's clause rule: a slot
-of size `s` may be off by `max(r*s, a)` under each `(r, a)` clause of its output kind, and by `rtol * envelope` where
-the output is multilinear, the smallest term binding), `support-equal` (which slots survive is the claim, then their
-values) -- and states what it EXPECTS: `same` is a gate on an invariant, `different` is the non-vacuity half, where a
+STRATEGY -- `bit-identical` (a change that claims to have moved no number), `per-slot` (the tolerance rule per slot,
+[the comparison](comparison.md#the-comparison)'s one primitive: a slot of size `s` may be off by `max(r*s, a)` under
+each `(r, a)` clause of its output kind, and by `rtol * envelope` where the output is multilinear, the smallest term
+binding; or, a quantity's rule named in the verdict's `rules` (`module:RULE` of the reference's bundle), by that rule's
+clauses, which the RIGHT side, the reference, evaluates in its own process on its own output and the cell its executor
+emits beside it, `<q>:magnitudes` and `<q>:upstream_atol`), `support-equal` (which slots survive is the claim, then
+their values) -- and states what it EXPECTS: `same` is a gate on an invariant, `different` is the non-vacuity half, where a
 mutant that goes unseen is the failure. The verdict is an INSTRUMENT whose tool is `fsla_devtools.diff.verdict`: it
 starts `fsla_devtools.diff.side` for each side on the side's bundle's interpreter, in the bundle, and compares what they
 produced. Over host sides it is an action, cached on both bundles and the comparing environment, its sides at

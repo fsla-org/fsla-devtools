@@ -25,8 +25,8 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
 - the hermetic check (`hermetic_test`, and a package's tests' `package_hermetic_test`): `private/build/hermetic.bzl`
 - the Starlark layout lint (`starlark_layout_test`): `private/build/layout.bzl`
 - the measurement rules: a cell (`cell.bzl`), bundles and entries (`timing.bzl`), device sessions
-  (`session.bzl`), instruments (`instrument.bzl`), the diff (`diff.bzl`) and the results store (`results.bzl`), each under
-  `private/build/`
+  (`session.bzl`), instruments (`instrument.bzl`), the diff (`diff.bzl`), a comparison under the tolerance rules and its
+  arms (`comparison.bzl`: `comparison`, `arm`) and the results store (`results.bzl`), each under `private/build/`
 
     load("@fsla_devtools//bazel:defs.bzl", "tree_test", "timing_entry")
 """
@@ -43,6 +43,7 @@ load(
 )
 load("//bazel/private/build:checks.bzl", _repo_checks = "repo_checks")
 load("//bazel/private/build:committed.bzl", _committed_file = "committed_file", _lock_update = "lock_update")
+load("//bazel/private/build:comparison.bzl", _arm = "arm", _comparison = "comparison")
 load("//bazel/private/build:common.bzl", _VENV_ATTR = "VENV_ATTR", _environment = "environment", _venv_line = "venv_line")
 load("//bazel/private/build:diff.bzl", _diff_test = "diff_test", _diff_verdict = "diff_verdict")
 load(
@@ -190,6 +191,8 @@ InstrumentInfo = _InstrumentInfo
 instrument = _instrument
 diff_verdict = _diff_verdict
 diff_test = _diff_test
+comparison = _comparison
+arm = _arm
 workspace_stamp = _workspace_stamp
 results_store = _results_store
 results_index = _results_index

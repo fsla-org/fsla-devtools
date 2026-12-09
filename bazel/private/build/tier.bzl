@@ -25,7 +25,7 @@ cp -rL "$TEST_SRCDIR/_main" "$tree"
 rm -f "$tree/$TEST_BINARY"
 cd "$tree"
 {machine}export PATH="$venv/bin:/usr/bin:/bin" PYTHONPATH="$tree{pythonpath}" PYTHONDONTWRITEBYTECODE=1
-{toolkit}{repos}{run}"""
+{toolkit}{repos}{exports}{run}"""
 
 #: the graph's copy of a pinned CUDA toolkit, the tree its nvcc runs in, handed to the tests (`FSLA_CUDA_HOME`)
 _TOOLKIT = 'export FSLA_CUDA_HOME="$(dirname "$(dirname "$(readlink -f "$TEST_SRCDIR/_main/{nvcc}")")")"\n'
@@ -113,8 +113,12 @@ def _tier_impl(ctx):
     else:
         #: a CPU tier: the machine's own, the flag the front door sets (`//platforms:dev_config`), an input of its pass
         config = config_line((ctx.files._dev_config or [None])[0], own)
+    for key in ctx.attr.test_env:
+        if not key or not (key[0].isalpha() or key[0] == "_") or not key.replace("_", "a").isalnum():
+            fail("%s: %r is not a variable's name" % (ctx.label, key))
+    exports = "".join(["export %s=%s\n" % (key, shell.quote(value)) for key, value in sorted(ctx.attr.test_env.items())])
     body = _TIER.format(venv = venv_line(env), config = config, machine = "" if device else _NO_DEVICE, toolkit = toolkit,
-                        repos = repos, run = run, pythonpath = pythonpath)
+                        repos = repos, exports = exports, run = run, pythonpath = pythonpath)
     ctx.actions.write(script, body, is_executable = True)
     files = depset(ctx.files.data + ctx.files.toolkit + own, transitive = carried)
     out = [DefaultInfo(executable = script, runfiles = ctx.runfiles(transitive_files = files).merge(env.runfiles))]
@@ -130,6 +134,8 @@ _TIER_ATTRS = {
     "cmd": attr.string_list(doc = "a lane's command, in place of pytest, run from the copy's root; a word `{name}` " +
                                   "is the path of the tool binary of that name"),
     "tools": attr.label_keyed_string_dict(allow_files = True, doc = "the command's tools: each label's binary, by its name"),
+    "test_env": attr.string_dict(doc = "variables the script exports before it runs the tests: a declaration's data " +
+                                       "for its test (a comparison's arm), never a path of the machine"),
     "data": attr.label_list(allow_files = True, doc = "what it reads: the tree and what the graph builds for it"),
     "repos": attr.label_keyed_string_dict(allow_files = True, doc = REPOS_DOC),
     "pythonpath": attr.label_keyed_string_dict(allow_files = True, doc = "other repositories' trees the tests import " +
