@@ -9,9 +9,6 @@ backing (`dense` or `paged`) and whether it enters empty (`fresh`), carries a dr
 and never how a kernel runs it: a launch shape, a window grid or a stream count is the arm's, so two kernels timed on
 one cell read the same tensors.
 
-Every cell but those of the two degenerate draws states where in the routing distribution it sits (`regime`, on every
-axis of `fsla_devtools.cells.regimes.REGIME_AXES`), and `realize` proves it before any reader sees the draw.
-
 Symbols, each at first use: ``D`` = routing depth, ``B_l`` = level ``l``'s digit count, ``N = prod_l B_l`` = leaf
 capacity, ``DV`` = the value width, ``L`` = tokens, ``BH`` = batch times heads, ``k_tok`` = a token's nonzero digits
 on a sparse level (a `k<n>` entry: a property of the draw, never told to a kernel).
@@ -26,7 +23,7 @@ from dataclasses import dataclass
 #: the support structures a carry draw takes: `iid` (each level-side its routing entry's draw, every token alone),
 #: `cohort` (runs of `cohort` tokens share one digit window a sparse level), the CORNERS and the DEGENERATE draws
 CORNERS = ("anti", "cold", "readonly", "concentrated", "onehot", "flip")
-#: the draws with no support to sample, which state it themselves and declare no regime
+#: the draws with no support to sample, which state it themselves
 DEGENERATE = ("dead", "deposit")
 DRAWS = ("iid", "cohort", *CORNERS, *DEGENERATE)
 BACKINGS = ("dense", "paged")
@@ -41,9 +38,7 @@ DEPOSIT_TOKEN = 5
 def check(cell) -> None:
     """A carry cell's own rules (`form.cell` calls it): a per-level draw states one write entry and one read tuple a
     level (one tuple, or one a read head of its group), a corner or degenerate draw its topology alone; a cohort draw
-    carries its run; every draw but a degenerate one states its regime."""
-    from .regimes import REGIME_AXES
-
+    carries its run."""
     r = cell.routing
     if r is None or not r.topology:
         raise ValueError("a carry cell states its routing's topology")
@@ -64,11 +59,6 @@ def check(cell) -> None:
         raise ValueError("a flip draw carries its flip period and nothing else does")
     if cell.flip_period is not None and cell.flip_period < 1:
         raise ValueError(f"a flip period is one or more tokens; got {cell.flip_period}")
-    if (cell.draw in DEGENERATE) != (cell.regime is None):
-        raise ValueError(f"a {cell.draw} draw {'declares no' if cell.draw in DEGENERATE else 'states its'} regime")
-    for axis, value in cell.regime or ():
-        if value not in REGIME_AXES[axis]:
-            raise ValueError(f"{value!r} is not a value of the {axis} axis {REGIME_AXES[axis]}")
 
 
 def declared_sparsity(cell) -> tuple[tuple[bool, bool], ...]:
@@ -293,10 +283,6 @@ def realize(cell, B: int = 1, H: int | None = None, device: str = "cuda") -> Rea
                                         generator=gen)
         entry_state[..., cell.dv] = entry_state[..., cell.dv].abs()
         drawn = dataclasses.replace(drawn, entry=entry_state.to(torch.float32))
-    if cell.regime is not None:
-        from .regimes import prove
-
-        prove(drawn)
     return drawn
 
 

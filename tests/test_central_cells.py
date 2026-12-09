@@ -1,103 +1,31 @@
 """The central registry: every file loads into the one form, every name is computed from its cell's fields and no record
-writes one, a record holds its input and nothing a package runs it with, the regime checks have teeth, and the frozen
-corners stay. Needs torch, on the host: the cells' realization on the device is `tests/device_cells.py`.
+writes one, a record holds its input and nothing a package runs it with or says of its draw, and the frozen corners
+stay. Needs torch, on the host: the draws' properties are `tests/test_cell_generators.py`'s and the cells' realization
+on the device is `tests/device_cells.py`.
 `python -m unittest tests.test_central_cells`"""
 from __future__ import annotations
 
 import dataclasses
 import json
 import unittest
-from types import SimpleNamespace
 
 import torch
 
 from fsla_devtools.cells import FILES, build, carry, cell, central, decode, form, producer
-from fsla_devtools.cells.regimes import REGIME_AXES, View, check
 
 #: THE CORNERS, frozen: a named region of the distribution, once a cell, never leaves the registry.
 CORNERS = ("carry-tied-k4-256x256-T1024", "carry-concentrated-256x256-T1024", "carry-flip-256x256-T1536",
            "carry-onehot-16x16-T1024", "carry-anti-64x64-T1024-carried", "carry-cold-64x64-T1024-sup0.125-carried",
            "carry-readonly-64x64-T1024-carried")
-T, WIDTH = 64, 8
-
-
-def _simplex(p=1.0, seed=0, shape=(1, T, 1, WIDTH)):
-    gen = torch.Generator().manual_seed(seed)
-    x = torch.rand(shape, dtype=torch.float64, generator=gen)
-    if p < 1.0:
-        x = x * (torch.rand(shape, dtype=torch.float64, generator=gen) < p)
-        x[..., 0] = x[..., 0] + (x.sum(-1) == 0)
-    return x / x.sum(-1, keepdim=True)
-
-
-def _one_hot(seed=0, digit=None):
-    gen = torch.Generator().manual_seed(seed)
-    idx = torch.randint(0, WIDTH, (1, T, 1, 1), generator=gen) if digit is None else torch.full((1, T, 1, 1), digit)
-    return torch.zeros(1, T, 1, WIDTH, dtype=torch.float64).scatter_(-1, idx, 1.0)
-
-
-def _half(second, seed):
-    x = _simplex(seed=seed)
-    x[..., WIDTH // 2:] *= float(second)
-    x[..., :WIDTH // 2] *= float(not second)
-    return x / x.sum(-1, keepdim=True)
-
-
-def _view(read, write, tokens=T, entry=None):
-    return View(SimpleNamespace(tokens=tokens), (read,), (write,), entry)
-
-
-DENSE, OTHER = _simplex(seed=1), _simplex(seed=2)
-SPARSE = _simplex(0.4, seed=3)
-CONSTANT = _simplex(seed=4)[:, :1].expand(1, T, 1, WIDTH)
-ENTRY = torch.ones(1, WIDTH, 2)
-
-#: For every (axis, value): a view that demonstrates it, and one that does not.
-CASES = {
-    ("density", "dense"): (_view(DENSE, OTHER), _view(SPARSE, OTHER)),
-    ("density", "sparse"): (_view(SPARSE, OTHER), _view(DENSE, OTHER)),
-    ("coherence", "iid"): (_view(DENSE, OTHER), _view(CONSTANT, OTHER)),
-    ("coherence", "coherent"): (_view(CONSTANT, OTHER), _view(DENSE, OTHER)),
-    ("rw_correlation", "tied"): (_view(DENSE, DENSE), _view(DENSE, OTHER)),
-    ("rw_correlation", "independent"): (_view(DENSE, OTHER), _view(DENSE, DENSE)),
-    ("rw_correlation", "anti"): (_view(_half(False, 5), _half(True, 6)), _view(DENSE, OTHER)),
-    ("mass", "spread"): (_view(DENSE, OTHER), _view(_one_hot(1), _one_hot(2))),
-    ("mass", "concentrated"): (_view(_one_hot(1), _one_hot(2)), _view(DENSE, OTHER)),
-    ("mass", "cold_read"): (_view(DENSE, _one_hot(digit=0), entry=ENTRY), _view(DENSE, OTHER, entry=ENTRY)),
-    ("support", "singleton"): (_view(DENSE, _one_hot(2)), _view(DENSE, OTHER)),
-    ("support", "partial"): (_view(SPARSE, OTHER), _view(DENSE, OTHER)),
-    ("support", "full"): (_view(DENSE, OTHER), _view(SPARSE, OTHER)),
-}
-
 DENSE_16 = {"topology": [16, 16], "write": ["dense", "dense"], "read": [["dense", "dense"]]}
-RECORD = {"kind": "carry", "seed": 0, "routing": DENSE_16, "tokens": 16, "tier": "oracle", "regime": None}
-REGIME = {axis: values[0] for axis, values in REGIME_AXES.items()}
-
-
-class RegimeChecks(unittest.TestCase):
-    def test_every_value_of_every_axis_has_a_case_and_nothing_else_does(self):
-        self.assertEqual(set(CASES), {(axis, value) for axis, values in REGIME_AXES.items() for value in values})
-        with self.assertRaises(KeyError):
-            check("temperature", "hot", CASES[("density", "dense")][0])
-
-    def test_a_check_accepts_its_regime_and_refuses_another(self):
-        for (axis, value), (inside, outside) in sorted(CASES.items()):
-            with self.subTest(f"{axis}={value}"):
-                self.assertIsNone(check(axis, value, inside))
-                self.assertIsNotNone(check(axis, value, outside), "the check accepted a view outside it: it has no teeth")
-
-    def test_a_cold_read_without_an_entry_state_is_refused(self):
-        self.assertIsNotNone(check("mass", "cold_read", _view(DENSE, _one_hot(digit=0))))
+RECORD = {"kind": "carry", "seed": 0, "routing": DENSE_16, "tokens": 16, "tier": "oracle"}
 
 
 class Records(unittest.TestCase):
-    def test_a_record_states_every_axis_or_none_at_all(self):
-        with self.assertRaisesRegex(ValueError, "states its regime"):
-            form.cell(None, **RECORD)
-        with self.assertRaisesRegex(ValueError, "not every axis"):
+    def test_a_record_declares_nothing_of_its_draw(self):
+        with self.assertRaisesRegex(ValueError, "undeclared field"):
             form.cell(None, **dict(RECORD, regime={"density": "dense"}))
-        with self.assertRaisesRegex(ValueError, "declares no regime"):
-            form.cell(None, **dict(RECORD, routing={"topology": [16, 16]}, draw="dead", regime=REGIME))
+        self.assertFalse(hasattr(form.cell(None, **RECORD), "regime"))
 
     def test_a_cell_names_no_way_of_running_it(self):
         with self.assertRaisesRegex(ValueError, "undeclared field"):
@@ -109,17 +37,15 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reads none of"):
             form.cell(None, kind="qkv", seed=0, tokens=8, gain=2.0)
         with self.assertRaisesRegex(ValueError, "reads none of"):
-            form.cell(None, **dict(RECORD, regime=REGIME, decode_steps=4))
+            form.cell(None, **dict(RECORD, decode_steps=4))
 
     def test_a_corner_is_its_word_and_a_per_level_draw_its_entries(self):
         with self.assertRaisesRegex(ValueError, "states its topology alone"):
-            form.cell(None, **dict(RECORD, draw="anti", regime=REGIME))
+            form.cell(None, **dict(RECORD, draw="anti"))
         with self.assertRaisesRegex(ValueError, "one write entry a level"):
-            form.cell(None, **dict(RECORD, routing={"topology": [16, 16], "write": ["k4"], "read": [["dense"]]},
-                                   regime=REGIME))
+            form.cell(None, **dict(RECORD, routing={"topology": [16, 16], "write": ["k4"], "read": [["dense"]]}))
         with self.assertRaisesRegex(ValueError, "routing takes"):
-            form.cell(None, **dict(RECORD, routing={"topology": [16], "write": ["softmax"], "read": [["dense"]]},
-                                   regime=REGIME))
+            form.cell(None, **dict(RECORD, routing={"topology": [16], "write": ["softmax"], "read": [["dense"]]}))
 
     def test_the_declared_sparsity_is_the_routings_entries(self):
         self.assertEqual(carry.declared_sparsity(cell("carry-alt-k4-16x16x16-T256")),
@@ -135,13 +61,10 @@ class Records(unittest.TestCase):
         self.assertEqual([path.name for path in FILES],
                          ["bases.json", "carry.json", "layer.json", "producer.json", "qkv.json", "decode.json"])
 
-    def test_the_corners_stay_and_the_registry_covers_the_whole_box(self):
+    def test_the_corners_stay(self):
         cells = [c for c in map(build, central().cells.values()) if c.kind == "carry"]
         names = {c.name for c in cells}
         self.assertLessEqual(set(CORNERS), names, "a frozen corner left the registry")
-        covered = {pair for c in cells if c.regime for pair in c.regime}
-        missing = {(axis, value) for axis, values in REGIME_AXES.items() for value in values} - covered
-        self.assertFalse(missing, f"no registry cell demonstrates {sorted(missing)}")
 
 
 def _shares(dv: int) -> set[int]:
@@ -182,13 +105,10 @@ class CarriedOracleCells(unittest.TestCase):
     def test_the_flip_cell_states_its_own_period_and_the_form_states_no_window(self):
         self.assertFalse(hasattr(carry, "WINDOW"))
         self.assertNotIn("WINDOW", carry.__all__)
-        self.assertNotIn("tail", REGIME_AXES)
         flip = build(central().cell("carry-flip-256x256-T1536"))
         self.assertEqual(flip.flip_period, 512)
         for c in map(build, central().cells.values()):
             self.assertEqual(c.draw == "flip", c.flip_period is not None, c.name)
-            if c.kind == "carry" and c.regime is not None:
-                self.assertEqual([axis for axis, _ in c.regime], list(REGIME_AXES), c.name)
 
     def test_the_flip_draw_flips_level_zeros_write_half_every_period_tokens(self):
         for period in (4, 8):
@@ -232,7 +152,7 @@ class Names(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no name spells the wiring"):
             #: the union wiring, level zero sparse on both sides, has no name (the owner removed it, 2026-11-24)
             form.cell(None, **dict(RECORD, routing={"topology": [16, 16], "write": ["k4", "dense"],
-                                                    "read": [["k4", "dense"]]}, regime=REGIME))
+                                                    "read": [["k4", "dense"]]}))
         with self.assertRaisesRegex(ValueError, "name is its fields"):
             form.cell("flagship-dense", kind="qkv", seed=0, tokens=8)
 

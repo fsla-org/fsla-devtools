@@ -42,7 +42,7 @@ A DECODE cell is one step, so its name spells no tokens:
 at the odd), `read` or `write` (that side sparse at level zero alone), `tied` -- and the level operator where it is not
 the wiring's own word (`alt-k4`, `dense-softmax`, `alt-entmax1.5`, `tied-k4`); a cohort draw is `cohort-k<n>-c<run>`, a
 corner its word. `widths` is the topology, `256x256`. A field at its kind's STANDARD (`STANDARD`) is not named; a field
-the grammar does not spell (`UNNAMED`: the seed, the batch, the tier, the regime, a layer's hidden width, the note) is
+the grammar does not spell (`UNNAMED`: the seed, the batch, the tier, a layer's hidden width, the note) is
 not named either, and two cells whose names agree are refused when the registry loads. A producer is
 `producer-w<width>-s<gain>-<dense|masked>-a<alpha>` and a QKV cell `qkv-L<tokens>-dv<width>[-h<heads>]`. A field off its
 standard that the grammar has no spelling for is refused (`name` raises), so a name never hides a field.
@@ -138,8 +138,6 @@ class Cell:
     #: or binds none; the state a decode step steps from (`fresh` or `carried`)
     backing: str = "dense"
     state: str = "fresh"
-    #: a carry draw's place in the routing distribution, ``((axis, value), ...)`` on every regime axis
-    regime: tuple[tuple[str, str], ...] | None = None
     #: who a carry cell is sized for: `oracle`, `probe` or `both`
     tier: str | None = None
     #: a producer's logits under a ragged mask
@@ -165,8 +163,7 @@ class Cell:
 
 #: what a kind reads, beside `kind`, `seed`, `tokens` and `note`: every other field is held at its default
 READS = {
-    "carry": ("routing", "H", "group", "dv", "draw", "cohort", "flip_period", "support", "backing", "state", "regime",
-              "tier"),
+    "carry": ("routing", "H", "group", "dv", "draw", "cohort", "flip_period", "support", "backing", "state", "tier"),
     "layer": ("routing", "B", "H", "group", "dv", "dtype", "hidden", "decode_steps", "gain"),
     "producer": ("routing", "gain", "masked"),
     "qkv": ("B", "H", "dv", "dtype", "causal"),
@@ -175,9 +172,8 @@ READS = {
 #: a field at its kind's STANDARD is not named: a field's default (`Cell`), except where a kind's standard differs -- a
 #: layer's eight write heads (the pinned layer's shape), a producer's eight logit rows, a decode step's one token
 STANDARD = {"carry": {}, "layer": {"H": 8}, "producer": {"tokens": 8}, "qkv": {}, "decode": {"tokens": 1}}
-#: what a name never spells: the draw's seed, the batch, who a cell is sized for, where its draw sits, a layer's
-#: hidden width, and the note
-UNNAMED = ("kind", "seed", "B", "tier", "regime", "hidden", "note")
+#: what a name never spells: the draw's seed, the batch, who a cell is sized for, a layer's hidden width, and the note
+UNNAMED = ("kind", "seed", "B", "tier", "hidden", "note")
 
 
 def _standard(cell: Cell, field: str):
@@ -303,13 +299,7 @@ def cell(cell_name: str | None = None, **fields) -> Cell:
     kind = fields.get("kind")
     if kind not in KINDS:
         raise ValueError(f"{cell_name}: kind {kind!r} is not one of {KINDS}")
-    from .regimes import REGIME_AXES
-
-    regime = fields.get("regime")
-    if regime is not None and set(regime) != set(REGIME_AXES):
-        raise ValueError(f"{cell_name}: the regime states {sorted(regime)}, not every axis of {list(REGIME_AXES)}")
-    made = Cell(**{**fields, "routing": _routing(kind, fields.get("routing")),
-                   "regime": None if regime is None else tuple((axis, regime[axis]) for axis in REGIME_AXES)})
+    made = Cell(**{**fields, "routing": _routing(kind, fields.get("routing"))})
     foreign = [f.name for f in dataclasses.fields(Cell) if f.name in _DEFAULTS and f.name not in READS[kind]
                and getattr(made, f.name) != _DEFAULTS[f.name] and f.name != "note"]
     if foreign:

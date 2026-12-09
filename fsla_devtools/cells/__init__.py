@@ -12,7 +12,7 @@ record in THE ONE FORM (`fsla_devtools.cells.form`: one record shape for every k
 by one function and never written by hand):
 
 - `carry.json` (`fsla_devtools.cells.carry`): a sparse recurrence's input -- routing amplitudes, gain, values, and the
-  state the sequence enters with, including its backing -- with the draws and the regime each cell proves;
+  state the sequence enters with, including its backing -- with the draws each cell is drawn by;
 - `layer.json` (`fsla_devtools.cells.layer`): a sequence layer's hidden states and values, and the routing and logit
   gain its producer is built with;
 - `producer.json` (`fsla_devtools.cells.producer`): one routing level's logits at a logit gain;
@@ -25,7 +25,7 @@ an arm's parameters. A name is unique across every file loaded, so within one ru
 that reads it. Every cell states the seed its data is drawn from.
 
 BASES AND DERIVED CELLS. `bases.json` is the base registry: a BASE is a fragment -- any subset of a cell's fields (a
-shape, a draw, a length) -- and never a cell: no key, no draw, no regime proof, no selection, and its name reaches no
+shape, a draw, a length) -- and never a cell: no key, no draw, no selection, and its name reaches no
 record. A cell is DIRECT (a complete record) or DERIVED: `"from": ["flagship-shape", "alt-k4-draw"]` merges those bases
 in order, later over earlier, its own fields last, and must come out a complete, valid cell. `"vary": {"tokens": [1024,
 4096]}` makes one cell per value (several vary fields, their product), each named by its fields -- or, in a file whose
