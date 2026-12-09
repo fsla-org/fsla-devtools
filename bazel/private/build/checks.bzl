@@ -51,8 +51,8 @@ def repo_checks(
         tree = ":tree",
         version = ".bazelversion",
         aggregates = None,
-        hooks = ".githooks",
-        rules_hook = ".claude/hooks/rules.py",
+        hooks = None,
+        rules_hook = None,
         skip = []):
     """The repository's standard checks, each a target of the calling package under the name `CHECKS` gives.
 
@@ -70,8 +70,11 @@ def repo_checks(
       version: the file the Bazel release check reads.
       aggregates: the aggregates the repository keeps, each key (`//pkg:name`, or `<file>:<macro>` for a macro's) with why
         (fsla_devtools.aggregates); none declares no aggregates check.
-      hooks: the folder `core.hooksPath` names: its `pre-commit` and `pre-push` are this module's, byte for byte.
-      rules_hook: the script the rules hook runs, this module's `bazel/rules_hook.py` byte for byte.
+      hooks: the label of the folder `core.hooksPath` names (`"//:.githooks"`, its files exported by the root package): its
+        `pre-commit` and `pre-push` are this module's `bazel/pre-commit` and `bazel/pre-push`, byte for byte; none declares no
+        hook checks.
+      rules_hook: the label of the script the rules hook runs (`"//:.claude/hooks/rules.py"`), this module's
+        `bazel/rules_hook.py` byte for byte; none declares no check.
       skip: names of `CHECKS` the repository does not declare through this macro.
     """
     declared = [name for name in CHECKS if name not in skip and (name != "ruff" or ruff != None) and
@@ -80,12 +83,11 @@ def repo_checks(
         bazel_version_test(name = "bazelversion", size = "small", version = version, tags = _tags("bazelversion"))
     if "stub" in declared:
         stub_test(name = "stub", size = "small", stub = "//bazel:bazel", tags = _tags("stub"))
-    for name, path, canonical in [("hook_pre_commit", hooks + "/pre-commit", "//bazel:pre-commit"),
-                                  ("hook_pre_push", hooks + "/pre-push", "//bazel:pre-push"),
-                                  ("hook_rules", rules_hook, "//bazel:rules_hook.py")]:
-        if name in declared:
-            native.exports_files([path])
-            copy_test(name = name, size = "small", copy = path, canonical = Label(canonical), tags = _tags(name))
+    for name, label, canonical in [("hook_pre_commit", hooks and hooks + "/pre-commit", "//bazel:pre-commit"),
+                                   ("hook_pre_push", hooks and hooks + "/pre-push", "//bazel:pre-push"),
+                                   ("hook_rules", rules_hook, "//bazel:rules_hook.py")]:
+        if name in declared and label:
+            copy_test(name = name, size = "small", copy = label, canonical = Label(canonical), tags = _tags(name))
     if "ruff" in declared:
         tree_test(name = "ruff", size = "small", cmd = ["ruff", "check"] + ruff, data = ruff_data or [tree], venv = venv,
                   tags = _tags("ruff"))
