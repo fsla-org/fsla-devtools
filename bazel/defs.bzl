@@ -21,7 +21,7 @@ nothing. The environment extension is `bazel/extensions.bzl`, its repository rul
 - a committed file the graph writes and the lock's update (`committed_file`, `lock_update`): `private/build/committed.bzl`
 - the host toolchain held to its pin (`host_toolchain_test`): `private/build/host.bzl`
 - a workspace's Bazel release (`bazel_version_test`): `private/build/bazel_version.bzl`
-- a workspace's front door stub (`stub_test`): `private/build/stub.bzl`
+- a workspace's front door stub, git hooks and rules hook script (`stub_test`, `copy_test`): `private/build/stub.bzl`
 - the hermetic check (`hermetic_test`, and a package's tests' `package_hermetic_test`): `private/build/hermetic.bzl`
 - the Starlark layout lint (`starlark_layout_test`): `private/build/layout.bzl`
 - the measurement rules: a cell (`cell.bzl`), bundles and entries (`timing.bzl`), device sessions
@@ -89,7 +89,7 @@ load(
     _store_routing = "store_routing",
     _store_samples = "store_samples",
 )
-load("//bazel/private/build:stub.bzl", _stub_test = "stub_test")
+load("//bazel/private/build:stub.bzl", _copy_test = "copy_test", _stub_test = "stub_test")
 load(
     "//bazel/private/build:tier.bzl",
     _GPU = "GPU",
@@ -168,6 +168,7 @@ store_routing = _store_routing
 store_samples = _store_samples
 
 bazel_version_test = _bazel_version_test
+copy_test = _copy_test
 stub_test = _stub_test
 
 HermeticInfo = _HermeticInfo

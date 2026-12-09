@@ -22,18 +22,18 @@ load(":bazel_version.bzl", "bazel_version_test")
 load(":checkout.bzl", "checkout_test", "docrefs_test")
 load(":hermetic.bzl", "hermetic_test")
 load(":layout.bzl", "starlark_layout_test")
-load(":stub.bzl", "stub_test")
+load(":stub.bzl", "copy_test", "stub_test")
 load(":tool.bzl", "tool_run")
 load(":tree.bzl", "stray_files_test", "tree_test")
 
 #: every check the macro declares, by target name
-CHECKS = ["bazelversion", "stub", "ruff", "declarations", "rules", "docrefs", "starlark_layout", "stray_files", "aggregates",
+CHECKS = ["bazelversion", "stub", "hook_pre_commit", "hook_pre_push", "hook_rules", "ruff", "declarations", "rules", "docrefs", "starlark_layout", "stray_files", "aggregates",
           "results"]
 
 #: THE CHECKS THE COMMIT HOOK RUNS (the `commit` tag): source-level lints that read the tree alone, cheap and never red
 #: mid-work; not ruff (a file half written) nor the stray files (a file before its target), nor the doc references (an edit
 #: near a cited section trips them mid-work), nor the hermetic check (it analyses the whole graph): those stay the gate's
-COMMIT = ["bazelversion", "stub", "declarations", "rules", "starlark_layout", "aggregates"]
+COMMIT = ["bazelversion", "stub", "hook_pre_commit", "hook_pre_push", "hook_rules", "declarations", "rules", "starlark_layout", "aggregates"]
 
 def _tags(name):
     """A standard check's tags: `lint`, and `commit` for one the commit hook runs."""
@@ -51,6 +51,8 @@ def repo_checks(
         tree = ":tree",
         version = ".bazelversion",
         aggregates = None,
+        hooks = ".githooks",
+        rules_hook = ".claude/hooks/rules.py",
         skip = []):
     """The repository's standard checks, each a target of the calling package under the name `CHECKS` gives.
 
@@ -68,6 +70,8 @@ def repo_checks(
       version: the file the Bazel release check reads.
       aggregates: the aggregates the repository keeps, each key (`//pkg:name`, or `<file>:<macro>` for a macro's) with why
         (fsla_devtools.aggregates); none declares no aggregates check.
+      hooks: the folder `core.hooksPath` names: its `pre-commit` and `pre-push` are this module's, byte for byte.
+      rules_hook: the script the rules hook runs, this module's `bazel/rules_hook.py` byte for byte.
       skip: names of `CHECKS` the repository does not declare through this macro.
     """
     declared = [name for name in CHECKS if name not in skip and (name != "ruff" or ruff != None) and
@@ -76,6 +80,12 @@ def repo_checks(
         bazel_version_test(name = "bazelversion", size = "small", version = version, tags = _tags("bazelversion"))
     if "stub" in declared:
         stub_test(name = "stub", size = "small", stub = "//bazel:bazel", tags = _tags("stub"))
+    for name, path, canonical in [("hook_pre_commit", hooks + "/pre-commit", "//bazel:pre-commit"),
+                                  ("hook_pre_push", hooks + "/pre-push", "//bazel:pre-push"),
+                                  ("hook_rules", rules_hook, "//bazel:rules_hook.py")]:
+        if name in declared:
+            native.exports_files([path])
+            copy_test(name = name, size = "small", copy = path, canonical = Label(canonical), tags = _tags(name))
     if "ruff" in declared:
         tree_test(name = "ruff", size = "small", cmd = ["ruff", "check"] + ruff, data = ruff_data or [tree], venv = venv,
                   tags = _tags("ruff"))
