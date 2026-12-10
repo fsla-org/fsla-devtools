@@ -9,25 +9,38 @@ under its instruments (Blake, 2026-12-06: its sessions on devtools' harness), so
     python -m fsla_devtools.timing.reps --runfiles DIR --entry ENTRY.json [--cell NAME] --reps N [--warmup W] [--flush]
                                         --out DIR
 
-The run's conditions are printed as JSON (`reps`, `warmup`, `flush`), for the session to record.
+The run's conditions are printed as JSON (`reps`, `warmup`, `flush`, and the kernel it launched: `kernel` where one call
+launched exactly one kernel, else `kernels`, the names), for the session to record, and written to the file the environment's
+`WARPLINE_CONDITIONS` names, where it is set, so warpline takes a stamped-only run's place from what ran.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 #: the warm-up calls before the reps, by default: the first call's set-up work (the allocator's, the libraries') out of them
 WARMUP = 3
 
 
-def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: str | None = None) -> dict:
+#: the environment variable naming the file a run's conditions are written to (warpline's)
+CONDITIONS = "WARPLINE_CONDITIONS"
+
+
+def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: str | None = None,
+             trace: Callable[[Callable[[], object]], list[str]] | None = None) -> dict:
     """`timed`'s launch run `reps` times by the harness's rules, each call alone inside the profiler's region; its
-    conditions."""
+    conditions. One warm-up call is traced first (`trace`, the stopwatch's activity tracing by default; outside the
+    profiler's region, no rep): the conditions name its kernel as `kernel` where it launched exactly one, else
+    `kernels` lists the names (none, an empty list)."""
     import torch
 
-    from .stopwatch import flush_l2
+    from .stopwatch import flush_l2, launched_names
+
+    trace = trace or launched_names
 
     if timed.launch is None:
         raise ValueError("the entry exposes no launch (`Timed.launch`): it cannot be run under an instrument")
@@ -52,7 +65,9 @@ def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: s
             torch.cuda.profiler.stop()
         calls += 1
 
-    for _ in range(warmup):
+    #: the first warm-up call is the traced one (a run asked for none is traced on one: it names what it launched)
+    names = trace(lambda: one(None))
+    for _ in range(warmup - 1):
         one(None)
     if timed.ready is not None:
         timed.ready(reps)
@@ -60,7 +75,8 @@ def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: s
         one(i)
     if out is not None and timed.collect is not None:
         timed.collect(out)
-    return {"reps": reps, "warmup": warmup, "flush": "l2" if flush else None}
+    conditions = {"reps": reps, "warmup": warmup, "flush": "l2" if flush else None}
+    return {**conditions, "kernel": names[0]} if len(names) == 1 else {**conditions, "kernels": names}
 
 
 def main(argv: list[str]) -> int:
@@ -94,7 +110,10 @@ def main(argv: list[str]) -> int:
     if "failed" in reply:
         print(reply["failed"], file=sys.stderr)
         return 1
-    print(json.dumps(reply["conditions"]))
+    text = json.dumps(reply["conditions"])
+    print(text)
+    if os.environ.get(CONDITIONS):
+        Path(os.environ[CONDITIONS]).write_text(text + "\n")
     return 0
 
 

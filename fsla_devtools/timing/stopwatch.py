@@ -94,6 +94,34 @@ def kernels(events) -> list[tuple[str, float, float]]:
                    if e.device_type == DeviceType.CUDA and e.time_range.end > e.time_range.start), key=lambda k: k[1])
 
 
+def launched(events) -> list[tuple[str, float, float]]:
+    """The kernels the call under test launched among a profile's events: `kernels(events)` without the tracer's warm launch
+    and the clock reader's own kernel."""
+    from . import sm_clock
+
+    return [k for k in kernels(events) if WARM not in k[0] and sm_clock.KERNEL not in k[0]]
+
+
+def profiling(trace: tuple[str, ...]):
+    """The activity tracer a session's call runs under: the kernels and, where `trace` holds `cpu`, the host's operations."""
+    from torch.profiler import ProfilerActivity, profile
+
+    return profile(activities=[ProfilerActivity.CUDA] + ([ProfilerActivity.CPU] if "cpu" in trace else []))
+
+
+def launched_names(call: Callable[[], object]) -> list[str]:
+    """The names of the kernels one `call` launches, in the order they start, under the same activity tracing and warm launch
+    as `Traced` (the name as torch's tracing gives it: the demangled one, `void ns::k<Build{900}, 2>(Args)`)."""
+    import torch
+
+    with profiling(()) as prof:
+        torch.cuda._sleep(1)
+        torch.cuda.synchronize()
+        call()
+        torch.cuda.synchronize()
+    return [name for name, _, _ in launched(prof.events())]
+
+
 def host_ops(events) -> list[tuple[str, float, float]]:
     """The host's top-level operations among a profile's events (an operator or a runtime call no other contains): (name,
     start, end, microseconds), in the order they start."""
@@ -134,10 +162,7 @@ class Traced:
             stamps.stamp(1)
             torch.cuda.synchronize()
             return start.elapsed_time(end), None, [], [], stamps.clock()
-        from torch.profiler import ProfilerActivity, profile
-
-        activities = [ProfilerActivity.CUDA] + ([ProfilerActivity.CPU] if "cpu" in self.trace else [])
-        with profile(activities=activities) as prof:
+        with profiling(self.trace) as prof:
             #: THE WARM LAUNCH: the tracer sets itself up at a session's first launch; one launch, finished before the window
             #: opens, takes that set-up out of the call's host time (its kernel is the first the records hold, dropped below)
             torch.cuda._sleep(1)
@@ -149,7 +174,7 @@ class Traced:
             stamps.stamp(1)
             torch.cuda.synchronize()
         events = prof.events()
-        ran = [k for k in kernels(events) if WARM not in k[0] and sm_clock.KERNEL not in k[0]]
+        ran = launched(events)
         if not ran:
             raise StopwatchError("the call launched no kernel the activity records saw: it has no GPU time")
         host_ms = start.elapsed_time(end)
