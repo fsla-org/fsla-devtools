@@ -171,12 +171,29 @@ unit_test(
         "//tests:compare_arm.py",
         "//tests:test_compare.py",
         "//tests:fakes",
+        "//tests/rules:fake_arms.batch0",
+        "//tests/rules:fake_arms.batch1",
         "//tests/rules:fake_arms.carry-dead-16x16-T16-carried-s12256",
         "//tests/rules:fake_arms.carry-dense-16x16-T1024-s3777",
         "//tests/rules:fake_arms.carry-deposit-16x16-T16-s5783",
-        "//tests/rules:fake_arms.drawn",
-        "//tests/rules:fake_arms.drawn_search",
         "//tests/rules:fake_arms.set",
+        "//tests/rules:fake_drawn.drawn",
+        "//tests/rules:fake_drawn.drawn_search",
+    ],
+    git = True,
+)
+
+unit_test(
+    name = "test_comparison_batch",
+    size = "medium",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_comparison_batch.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/cells:files",
+        "//fsla_devtools/compare:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_comparison_batch.py",
+        "//tests:fakes",
     ],
     git = True,
 )

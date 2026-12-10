@@ -7,14 +7,14 @@
 {"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "31f1e2d208df306a", "target": "docs/guides/gate.md#the-tags"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "5293fd87e5731504", "target": "docs/specs/docs/doc-references.md#the-doc-references"}
-{"pinned_at": "9ec179bbaf17", "reviewed": true, "sha256": "e30d1495d3d83eb0", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "9ec179bbaf17", "reviewed": true, "sha256": "b5ff823681e3fa33", "target": "docs/specs/graph/build-graph.md#the-stub"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "62e4a0f5a03280e6", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "facde1ed16d513fe", "target": "docs/specs/graph/build-graph.md#the-stub"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a3f457d97e3e6a1c", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "43fdca41f6073134", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "1e5e13f7fff6", "reviewed": true, "sha256": "b6cb237e90fe7c4b", "target": "docs/specs/measurement/bundles.md#bundles"}
-{"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "19ec55b40574d148", "target": "docs/specs/measurement/comparison.md#the-comparison"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "bd2a0ba45b622bcd", "target": "docs/specs/measurement/comparison.md#the-comparison"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "79fb6decba3afc89", "target": "docs/specs/measurement/diff.md#the-diff"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "4a270b4e7e7a2e48", "target": "docs/specs/measurement/instruments.md#instruments"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "201e7305fba8ee0b", "target": "docs/specs/measurement/instruments.md#the-store-step"}

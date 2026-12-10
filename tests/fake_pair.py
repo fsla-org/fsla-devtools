@@ -1,8 +1,14 @@
 """A PAIR a comparison test can run (`fsla_devtools.compare.pair.Pair`): a subject and a reference over central carry cells
 that compute a few slots from the cell's facts alone, so no draw and no device is needed. The call's parameters plant
-what a test asks for: ``bump`` moves one slot of the subject's ``y`` by that much and ``drop`` leaves slots out. The
-subject refuses a call that is not whole 64-token tiles, as a kernel refuses a shape outside its contract."""
+what a test asks for: ``bump`` moves one slot of the subject's ``y`` by that much and ``drop`` leaves slots out; ``crash``
+ends the subject's process as a device fault does (`"abort"`, its signal) and ``hang`` sleeps that many seconds in it, as a
+kernel that never returns does. The subject refuses a call that is not whole 64-token tiles, as a kernel refuses a shape
+outside its contract."""
 from __future__ import annotations
+
+import os
+import signal
+import time
 
 import torch
 
@@ -34,6 +40,10 @@ def _slots(cell):
 
 def subject(call):
     cell = call["cell"]
+    if call.get("crash") == "abort":
+        os.kill(os.getpid(), signal.SIGABRT)
+    if call.get("hang"):
+        time.sleep(call["hang"])
     if cell.tokens % 64:
         raise ValueError(f"{cell.name}: a call of {cell.tokens} tokens is not {REFUSAL}")
     out = _slots(cell)
