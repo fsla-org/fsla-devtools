@@ -179,11 +179,11 @@ directly where it reads it). Every chain is a union (the fork's `fast_slow_union
 present.
 
 **Health** (Blake, 2026-11-29: best-effort is just health, for every tier and provider): every shared tier sits behind
-its health state (the fork's `health` store, `cache_reach.HEALTH`): a call it fails, or one that moves nothing for 10 s,
+its health state (the fork's `health` store, `cache_reach.HEALTH`): a call it fails, or one that moves nothing for 30 s,
 takes it down, and while down it is absent to every call at once -- nothing present in it, a read NotFound, a write
 drained and skipped, never replayed -- while a probe in the background asks it every 30 s; when it answers it rejoins
 as it is, with no resync (content addressing: it can only lack blobs). So FindMissingBlobs, GetActionResult, an upload
-and a box's read never fail, and wait at most 10 s once, because BuildBuddy, or any one tier, is unreachable; the router's log says when a tier goes down (`health: the tier is down`) and comes back. A provider whose
+and a box's read never fail, and wait at most 30 s once, because BuildBuddy, or any one tier, is unreachable; the router's log says when a tier goes down (`health: the tier is down`) and comes back. A provider whose
 executors are down is absent from placement ([placement](placement.md#placement): a fault leaves it unhealthy), and BuildBuddy's
 executor down refuses its actions UNAVAILABLE within `child_timeout_s`.
 
@@ -313,4 +313,6 @@ of a Nebius box alone, for a shared and an exclusive H100 platform ([GPU boxes](
 
 ## Why
 
-No why is stated beyond the what.
+Blake (2026-12-10): "Can we raise the 10 seconds to 30". A tier's existence check answered nothing within the health timeout eight times in ten minutes, and each time every compile placed while the tier was down went to the desk; the timeout is 30 s.
+
+Blake (2026-12-10), asked whether the 30 s applies to every tier, in code and in this spec: "Yes". The timeout is one value, `cache_reach.HEALTH`, for every shared tier.
