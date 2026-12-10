@@ -7,7 +7,7 @@
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "2de84f1582b4840b", "target": "docs/specs/router/router.md#the-reach-table"}
 {"pinned_at": "d8ed0d89a7a2", "reviewed": true, "sha256": "fc606f44d5f8cdc4", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "39b78ea2c1ee", "reviewed": true, "sha256": "73d62aacd4d48018", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
-{"pinned_at": "d8ed0d89a7a2", "reviewed": true, "sha256": "3ebce60bc50b916d", "target": "docs/specs/router/worker.md#the-input-staging"}
+{"pinned_at": "9b4f0384404d", "reviewed": true, "sha256": "e2fc4bb6656b86bb", "target": "docs/specs/router/worker.md#the-input-staging"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_modal.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_nebius.py"}
