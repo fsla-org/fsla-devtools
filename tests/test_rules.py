@@ -331,7 +331,7 @@ class Hook(unittest.TestCase):
         self.assertIn("kernels/uniform-switch", shown)
         self.assertIn("carry/launch", shown)
         with mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()}):
-            shown = self.reference("Grep", {"pattern": "x", "glob": "docs/*.md"})
+            shown = self.reference("Grep", {"pattern": "x", "glob": "docs/guides/*.md"})
             self.assertNotIn("== rule kernels/uniform-switch", shown)
             self.assertIn("== rule documentation/current-state", shown)
 
@@ -531,8 +531,7 @@ class StatedOrder(unittest.TestCase):
                                                      "gpu/thinking", "gpu/plain", "gpu/aside"])
 
     def test_without_an_order_the_ranking_is_the_one_before_it(self):
-        docs, _ = load(ROOT)
-        self.assertTrue(all(d.order is None for d in docs))
+        docs = [d for d in load(ROOT)[0] if d.order is None]
         for path in ("fsla_devtools/rules/hook.py", "tests/BUILD.bazel", "docs/specs/docs/rules-and-specs.md", "MODULE.bazel"):
             found = [d for d in docs if d.applies(path)]
             by_doc = {d.id: [path] for d in found}

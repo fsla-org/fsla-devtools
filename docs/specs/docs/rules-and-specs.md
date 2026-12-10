@@ -43,7 +43,11 @@ owner's.
 **The shared rules** live once, in `fsla_devtools/rules/shared/` (the documentation rules: a doc states the current
 state only, a change keeps true the docs it touches, docs have the form above; the agent rules: answer before building, briefs, no polling waits, never
 `--no-verify`, refuse and not choose; the Bazel rules, fifteen pages under `shared/build/` that apply to every repository's BUILD files, `.bzl` files, `.bazelrc` and `MODULE.bazel`, their `enforced-by` naming each repository's own `repo_checks` target of the check; and that the process stays out of the repository), and apply in every repository beside its
-own; a shared glob that matches nothing in a repository does not apply there.
+own; a shared glob that matches nothing in a repository does not apply there. The GPU execution reference is
+forty-five shared pages under `shared/gpu/` (an index, the five layers and how to think, each a page with an `order:` 0 to 44), whose
+globs name the kernel sources and kernel specs of fsla (`csrc/fsla/src/**`, `docs/specs/kernels/**`) and the probe sources of
+warpline (`probes/**/*.cu`, `probes/**/*.cuh`): the pages apply only where a path matches, and a block that touches a kernel
+source carries all of them in reading order.
 
 **The check**, `python -m fsla_devtools.rules check` (this workspace's `rules` test, and every repository's: a
 `checkout_test` of the command on its environment, in the checkout, or, in a workspace with no environment of this module's,
