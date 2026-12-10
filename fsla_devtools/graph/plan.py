@@ -179,6 +179,18 @@ def select(steps: list[Step], command: str, rest: list[str]) -> list[Step]:
     return out
 
 
+def jobs(rest: list[str]) -> int | None:
+    """The command's job slots, which the router's batch holds half of at most: its `--jobs`, else the machine rc's
+    (`router.remote_jobs`); None where neither is a number."""
+    from fsla_devtools import config
+
+    given = _value(rest, "--jobs") or _value(rest, "-j")
+    for value in (given, None if given else config.machine("router.remote_jobs")):
+        with contextlib.suppress(TypeError, ValueError):
+            return max(1, int(str(value)))
+    return None
+
+
 def need_set(step: Step) -> str:
     from fsla_devtools.graph import platforms
 
@@ -301,7 +313,7 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
     steps = select(rows, command, rest)
     if not steps:
         return None
-    answer = _ask({"op": "schedule", "command": ident, "pid": pid, "steps": counts(steps)})
+    answer = _ask({"op": "schedule", "command": ident, "pid": pid, "steps": counts(steps), "jobs": jobs(rest)})
     if "planned" not in answer:
         return None
     given = _value(rest, BEP_FLAG)

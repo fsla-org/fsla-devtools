@@ -69,7 +69,8 @@ THE RULE, for each step the router asks about (`Placer.place`):
 
 THE RUNAWAY GUARDS (Blake asked how spend is bounded): the budget filter above; at most `MAX_RETRIES` retries of one
 step across executors, each booked in the provider's book (`retries`), and only for an attempt that ended without a
-result (a lost worker, a box that never came: the fork's placed routes) -- a non-zero exit is a result, never retried --
+result (a lost worker, a box that never came: the fork's placed routes) -- a non-zero exit is a result, never retried;
+a retry prefers an executor not yet tried only where the tried one is gone or faulted, else the cheapest --
 and a step whose last `MAX_RETRIES` + 1 attempts, over every operation Bazel sent of it, ended without a result is
 refused for `STEP_FAULT_SECS` (`_faulting`), so Bazel's own resubmissions multiply nothing;
 every start's own guards (fsla_devtools.graph.gpu: the book's refusal, the watchdog, the box's own idle guard and
@@ -154,6 +155,17 @@ CLIENT_LOOK_SECS = 5.0
 #: A COMMAND'S PLAN whose front door never let it go nor exited (`Placer.schedule`) goes after this many seconds: a day,
 #: longer than any box lives (its `minutes`' cap)
 PLAN_MAX_SECS = 86400
+#: THE BATCH (the machine scheduler, Blake, 2026-12-09: "we hold gpu work until all possible cpu work is done, bsically
+#: batching as much gpu work as possible"): a planned command's GPU step that would start a box is held before the
+#: placer's lock until the command's CPU work is done -- none of its CPU steps placed and not ended, and none placed or
+#: ended for `CPU_SETTLE_SECS` -- or all its GPU steps still to come are held, or it holds `jobs // 2` (`batch_bound`:
+#: a held step takes one of Bazel's job slots, so the command's CPU work keeps the other half), or `HOLD_MAX_SECS` pass
+CPU_SETTLE_SECS = 10.0
+HOLD_MAX_SECS = 1800
+#: the bound of a command whose front door named no `--jobs` (Bazel's default under the router, `router.remote_jobs`)
+BATCH_JOBS = 80
+#: how often a held step looks at its batch
+HOLD_LOOK_SECS = 0.5
 #: the placer's socket accepts this many waiting connections (the stream server's own is 5, which a burst of placements
 #: overflows: the fork's connect then fails at once and its `done` is lost)
 BACKLOG = 1024
@@ -168,8 +180,9 @@ DRAIN_SLACK_SECS = 60
 #: THE ROUTER'S DEADLINE FOR THE PLACER'S ANSWER (the fork's `placer.timeout_s`, default 10 s): a new step's `place` is HELD
 #: while the router drains (`Placer._admit`, up to the drain's bound and slack), so the deadline outlasts the hold, else
 #: every step arriving in a drain failed "placer did not answer within 10 s" (T371: the gate flakes of 2026-12-02, each
-#: inside a drain of drain.log: 13:07, 13:19, 13:57, 14:10); an answer is otherwise from memory in well under a ms
-PLACE_ANSWER_SECS = DRAIN_SECS + DRAIN_SLACK_SECS + 30
+#: inside a drain of drain.log: 13:07, 13:19, 13:57, 14:10), and while a command's GPU steps wait in its batch (`_batch`, up
+#: to `HOLD_MAX_SECS`); an answer is otherwise from memory in well under a ms
+PLACE_ANSWER_SECS = max(DRAIN_SECS + DRAIN_SLACK_SECS, HOLD_MAX_SECS) + 30
 #: THE SPEED OF THE DISPATCH PATH: a key file's row is read again after this many seconds, an idle hold after this many,
 #: and the steps' durations are written at most this often
 KEY_SECS = 10
@@ -267,8 +280,9 @@ class Reserved:
     properties: dict = field(default_factory=dict)
     #: its program, its run's class among its executor's CPU steps (`program_class`)
     program: str = ""
-    #: its Bazel client's front door process (`PID_HEADER`), 0 where none was named: the hold goes with it
+    #: its Bazel client's front door process (`PID_HEADER`), 0 where none was named: the hold goes with it; its command
     pid: int = 0
+    command: str = ""
     #: its affinity key (`router.AFFINITY`), "" where it states none, and its group's epoch when it was placed
     affinity: str = ""
     epoch: int = 0
@@ -285,6 +299,17 @@ class Plan:
     steps: dict = field(default_factory=dict)
     settled: dict = field(default_factory=dict)
     served: dict = field(default_factory=dict)
+    #: THE BATCH: Bazel's job slots of the command (`--jobs`), its GPU steps held now (operations), when its CPU work was
+    #: last seen placed or ended, and whether its batch was released (then nothing more of it is held) and why
+    jobs: int = BATCH_JOBS
+    held: set = field(default_factory=set)
+    cpu_ops: set = field(default_factory=set)
+    cpu_at: float = 0.0
+    released: str = ""
+
+    def batch_bound(self) -> int:
+        """The most GPU steps of the command held at once: half its job slots, so its CPU work keeps the other half."""
+        return max(1, self.jobs // 2)
 
     def remaining(self) -> dict[str, int]:
         """Each need set's steps not yet done, the sets with none left omitted."""
@@ -314,6 +339,14 @@ def _pid(text: object) -> int:
         return max(0, int(str(text)))
     except ValueError:
         return 0
+
+
+def _jobs(value: object) -> int:
+    """A command's job slots from its plan (`--jobs`), else `BATCH_JOBS`."""
+    try:
+        return max(1, int(str(value)))
+    except ValueError:
+        return BATCH_JOBS
 
 
 def pid_alive(pid: int) -> bool:
@@ -924,6 +957,8 @@ class Placer:
                  alive: Callable[[int], bool] = pid_alive):
         self.folder = folder
         self.alive = alive
+        #: the wait between a held step's looks at its batch (a test's own clock moves instead)
+        self.sleep = time.sleep
         self.client_looked = 0.0
         self.now = now
         self.starter = starter or self._spawn
@@ -1509,6 +1544,7 @@ class Placer:
             return {"refused": f"the placer has no op {op!r}"}
         if op == "place" and not int(request.get("attempt") or 0):
             self._admit()
+            self._batch(request)
         asked = time.perf_counter()
         with self.lock:
             self.waited_us = round((time.perf_counter() - asked) * 1e6)
@@ -1560,6 +1596,8 @@ class Placer:
             if why is None:
                 continue
             del self.reserved[operation]
+            if held.command in self.plans:
+                self.plans[held.command].cpu_ops.discard(operation)
             let_go.append(operation)
             self._log("done", {"operation": operation, "scheduler": held.scheduler, "attempt": held.attempt,
                                "outcome": "released", "box": held.kind, "released": why,
@@ -1584,6 +1622,70 @@ class Placer:
         return {"released": len(let_go), "operations": let_go[:50], "in_flight": len(self.reserved), "holding": holding}
 
     # -- the machine scheduler: a command's plan ------------------------------------------------------------------
+
+    def _would_start(self, request: dict, s: Step) -> bool:
+        """Whether placing the GPU step now would start a box: no candidate that serves it is the desk with a card
+        serving it, nor a box already up or starting."""
+        for c in request.get("candidates") or []:
+            entry = self.entries.get(c)
+            if entry is None:
+                continue
+            if entry["kind"] == DESK:
+                if entry.get("cards") and self._cards_refuse(entry, s) is None:
+                    return False
+            elif entry["kind"] not in HERE and (self._box(entry["name"])[1] or self._starting(entry["name"])):
+                return False
+        return True
+
+    def _release_due(self, plan: Plan) -> str:
+        """Why the command's batch goes now, or "": every GPU step still to come is held (`all_held`); it holds its
+        bound (`jobs`); its CPU work is done (`cpu_done`: none of its CPU steps placed and not ended, none placed or
+        ended for `CPU_SETTLE_SECS` -- a step whose result a later CPU step needs is so released, the CPU work waiting
+        on it having stopped); `HOLD_MAX_SECS` passed since the first was held (`hold_max`)."""
+        if plan.held and len(plan.held) >= sum(plan.remaining().values()):
+            return "all_held"
+        if len(plan.held) >= plan.batch_bound():
+            return "jobs"
+        if not plan.cpu_ops and self.now() - plan.cpu_at >= CPU_SETTLE_SECS:
+            return "cpu_done"
+        return ""
+
+    def _release(self, plan: Plan, why: str) -> None:
+        plan.released = why
+        self._log("release", {"command": plan.command, "why": why, "held": len(plan.held),
+                              "remaining": plan.remaining()})
+
+    def _batch(self, request: dict) -> None:
+        """THE BATCH (`CPU_SETTLE_SECS`): a first attempt of a planned command's GPU step that would start a box waits
+        here, before the placer's lock, until its batch is released; then it is placed as any step is. A step the
+        command's batch was released before is never held, nor a CPU step, nor a step of a command with no plan."""
+        s = self.step(request)
+        if s.cpu or s.command not in self.plans:
+            return
+        operation = str(request.get("operation"))
+        with self.lock:
+            plan = self.plans.get(s.command)
+            if s.cpu or plan is None or plan.released or not self._would_start(request, s):
+                return
+            plan.held.add(operation)
+            began = self.now()
+            if len(plan.held) == 1:
+                self._log("hold", {"command": plan.command, "operation": operation, "bound": plan.batch_bound()})
+        try:
+            while True:
+                with self.lock:
+                    plan = self.plans.get(s.command)
+                    if plan is None or plan.released:
+                        return
+                    why = self._release_due(plan) or ("hold_max" if self.now() - began >= HOLD_MAX_SECS else "")
+                    if why:
+                        self._release(plan, why)
+                        return
+                self.sleep(HOLD_LOOK_SECS)
+        finally:
+            with self.lock:
+                if plan is not None:
+                    plan.held.discard(operation)
 
     def boxes_serving(self, need_set: str) -> list[str]:
         """The boxes' executors (providers' schedulers) one of whose platforms offers every need of `need_set` (the
@@ -1629,9 +1731,10 @@ class Placer:
             return {"refused": "a plan names its command (the front door's id)"}
         steps = {str(s): int(n) for s, n in (request.get("steps") or {}).items() if int(n) > 0}
         plan = Plan(command, _pid(request.get("pid")), self.now(), steps,
-                    served={s: self.boxes_serving(s) for s in steps})
+                    served={s: self.boxes_serving(s) for s in steps}, jobs=_jobs(request.get("jobs")),
+                    cpu_at=self.now())
         self.plans[command] = plan
-        self._log("schedule", {"command": command, "pid": plan.pid,
+        self._log("schedule", {"command": command, "pid": plan.pid, "jobs": plan.jobs, "batch_bound": plan.batch_bound(),
                                "gpu": {s: {"count": n, "served_by": plan.served[s]} for s, n in steps.items()}})
         return {"planned": sum(steps.values()), "served": plan.served}
 
@@ -1754,8 +1857,13 @@ class Placer:
             self._invalidate(group, f"its box cannot take this step: {options[0].why}")
             candidates = [c for c in request.get("candidates", []) if c in self.entries]
             options = [self._assess(c, s) for c in candidates]
-        fresh = [o for o in options if o.ok and o.scheduler not in tried]
-        takers = fresh or [o for o in options if o.ok]
+        #: A RETRY LEAVES ONLY A LOST EXECUTOR (Blake, 2026-12-09): an attempt placed again prefers an executor it has not
+        #: tried only where the one it tried is gone -- a box with no worker up and no start under way -- or faulted (its
+        #: filter refuses it: unhealthy); otherwise the cheapest takes it, the tried one included (the measured device
+        #: run: three steps faulted on a warm box costing $0.30 were placed on a cold start costing $1.76)
+        gone = {o.scheduler for o in options if o.scheduler in tried and o.kind not in HERE and not o.warm
+                and not self._starting(self.entries[o.scheduler]["name"])}
+        takers = [o for o in options if o.ok and o.scheduler not in gone] or [o for o in options if o.ok]
         if not takers:
             reasons = [f"{o.kind}: {o.why}" for o in options] + [f"{c}: not an executor of this router" for c in unknown]
             needs = ", ".join(f"{k}={v}" for k, v in sorted((request.get("properties") or {}).items()))
@@ -1778,6 +1886,9 @@ class Placer:
                                 "program": s.program, "needs": needs_of(s.properties, s.cpu), "instance": name,
                                 "box": boxes.box_name(kind, "<time>", s.command)})
         operation = str(request.get("operation"))
+        if s.cpu and s.command in self.plans:
+            self.plans[s.command].cpu_at = self.now()
+            self.plans[s.command].cpu_ops.add(operation)
         if group is not None:
             if not group.scheduler:
                 group.scheduler = chosen.scheduler
@@ -1801,7 +1912,7 @@ class Placer:
                                             last + RESERVE_GRACE_SECS, int(request.get("attempt") or 0),
                                             slots=gpu_slots, begin=begin, end=begin + chosen.expected, cpu=cpu_slots,
                                             timeout=s.timeout, cut_at=chosen.cut_at, properties=s.properties,
-                                            program=s.program, pid=_pid(s.pid),
+                                            program=s.program, pid=_pid(s.pid), command=s.command,
                                             memory=self.memory_units(self.entries[chosen.scheduler], s),
                                             card=chosen.card, quiet=s.quiet, affinity=key,
                                             epoch=group.epoch if group is not None else 0)
@@ -1851,6 +1962,9 @@ class Placer:
         cpu = cut = False
         if held and held.scheduler == request.get("scheduler"):
             cpu = held.cpu > 0 and held.slots == 0
+            if cpu and held.command in self.plans:
+                self.plans[held.command].cpu_at = self.now()
+                self.plans[held.command].cpu_ops.discard(operation)
             cut = self._cut(held, request)
             del self.reserved[operation]
             group = self.groups.get(held.affinity)

@@ -119,8 +119,8 @@ class Begin(unittest.TestCase):
             return plan.begin(["bazel"], "test", rest, "c1", 42, Path(self.tmp.name))
 
     def test_a_test_sends_its_gpu_steps_by_need_set_and_reads_bazels_reports_from_a_file_of_its_own(self):
-        planned = self.begin(["//..."])
-        self.assertEqual(self.asked[-1], {"op": "schedule", "command": "c1", "pid": 42, "steps": {
+        planned = self.begin(["//...", "--jobs=4"])
+        self.assertEqual(self.asked[-1], {"op": "schedule", "command": "c1", "pid": 42, "jobs": 4, "steps": {
             "sm_90a": 2, "sm_90a+gpu_clock_lock+gpu_exclusive": 1, "sm_90a+gpu_exclusive": 1}})
         self.assertEqual(planned.flags, [f"{plan.BEP_FLAG}={planned.bep}"])
         self.assertTrue(str(planned.bep).startswith(self.tmp.name))
