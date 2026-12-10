@@ -3,6 +3,6 @@
 {"pinned_at": "0b29ad39a9f1", "reviewed": true, "sha256": "22a4cd37a9e173cf", "target": "fsla_devtools/cells/__init__.py::canonical"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/carry.json"}
 {"pinned_at": "b4e1978dc23f", "reviewed": true, "sha256": "72ca35b1df4e584f", "target": "fsla_devtools/cells/carry.py::realize"}
-{"pinned_at": "b4e1978dc23f", "reviewed": true, "sha256": "c67982610b750f1b", "target": "fsla_devtools/cells/form.py::Cell"}
+{"pinned_at": "20715e9ccd58", "reviewed": true, "sha256": "096f1498847f3736", "target": "fsla_devtools/cells/form.py::Cell"}
 {"pinned_at": "0b29ad39a9f1", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/renames.json"}
 {"pinned_at": "b4e1978dc23f", "reviewed": true, "sha256": "", "target": "tests/test_cell_generators.py"}

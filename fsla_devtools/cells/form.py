@@ -23,10 +23,12 @@ what the write side does on each level (`write`, one entry a level), and what ea
 level (`read`, one tuple a read head, or one tuple every head reads by). An entry is one word:
 
     dense, k<n>          a carry level drawn on the simplex dense, or with exactly n nonzero digits a token
+    zero                 a decode level-side with no live digit: the step's token neither writes nor reads it
     softmax, entmax<a>   a layer's or a producer's activation on the level
     tied                 a read entry: the level's read IS the write side's (one draw, or one solve)
 
-so a layer, a carry and a decode cell state their routing the same way. A CORNER carry draw -- a named region a per-level draw
+so a layer, a carry and a decode cell state their routing the same way. A layer's or a decode cell's read heads may
+differ: then `read` is one tuple a read head of its ``group``. A CORNER carry draw -- a named region a per-level draw
 does not reach (`carry.CORNERS`) -- and the two DEGENERATE draws state their topology alone and are their `draw` word.
 
 THE NAME is `name(cell)`:
@@ -34,15 +36,19 @@ THE NAME is `name(cell)`:
     <kind>-<routing>-<widths>-T<tokens>[-q<group>][-dv<width>][-sup<support>][-<backing>][-<state>][-h<heads>]
         [-g<gain>][-dec<steps>][-<dtype>][-s<seed>]
 
-A DECODE cell is one step, so its name spells no tokens:
+A DECODE cell is one step unless it states a chain of them, so its name spells its tokens only past one:
 
-    decode-<routing>-<widths>[-q<group>][-dv<width>][-<state>][-h<heads>][-s<seed>]
+    decode-<routing>-<widths>[-T<steps>][-q<group>][-dv<width>][-<state>][-o<order>][-h<heads>][-s<seed>]
 
-`routing` is the wiring read off the entries -- `dense`, `alt` (the write side sparse at the even levels, the read side
+`order` is a decode cell's declared level order (`-o10`: level 1 outermost), spelled where it is stated. `routing` is the
+wiring read off the entries -- `dense`, `alt` (the write side sparse at the even levels, the read side
 at the odd), `read` or `write` (that side sparse at level zero alone), `tied` -- and the level operator where it is not
 the wiring's own word (`alt-k4`, `dense-softmax`, `alt-entmax1.5`, `tied-k4`); a cohort draw is `cohort-k<n>-c<run>`, a
-corner its word. `widths` is the topology, `256x256`. A field at its kind's STANDARD (`STANDARD`) is not named; a field
-the grammar does not spell (`UNNAMED`: the batch, the tier, a layer's hidden width, the note) is
+corner its word. A layer's or a decode cell's routing no wiring word spells -- its levels' operators differ, a side
+sparse at an inner level alone, read heads that differ -- is SPELLED PER LEVEL, the write side then each read side, each
+level-side's entry in level order: `w.k3.k5-r.k7.k2` (a read head a `-r.` part where they differ); a carry routing no
+wiring spells is refused. `widths` is the topology, `256x256`. A field at its kind's STANDARD (`STANDARD`) is not
+named; a field the grammar does not spell (`UNNAMED`: the batch, the tier, a layer's hidden width, the note) is
 not named either, and two cells whose names agree are refused when the registry loads. THE SEED is a named field,
 `-s<seed>`, last: a kind whose cells all state one seed holds it as its standard (a producer's, a QKV cell's), so its
 names do not carry it. A producer is `producer-w<width>-s<gain>-<dense|masked>-a<alpha>[-s<seed>]` and a QKV cell
@@ -61,10 +67,10 @@ KINDS = ("carry", "layer", "producer", "qkv", "decode")
 #: the dtypes a cell is drawn in, by the torch dtype each names
 DTYPES = {"bf16": "bfloat16", "fp32": "float32"}
 #: a level-side's entry: its operator and its parameter (`entry`)
-_ENTRY = re.compile(r"^(dense|softmax|tied|k(?P<k>[1-9][0-9]*)|entmax(?P<alpha>[0-9]+(\.[0-9]+)?))$")
+_ENTRY = re.compile(r"^(dense|softmax|tied|zero|k(?P<k>[1-9][0-9]*)|entmax(?P<alpha>[0-9]+(\.[0-9]+)?))$")
 #: the entries each kind's routing takes
 ENTRIES = {"carry": ("dense", "k", "tied"), "layer": ("softmax", "entmax", "tied"), "producer": ("entmax",),
-           "decode": ("dense", "k")}
+           "decode": ("dense", "k", "zero")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +98,7 @@ def entry(word: str) -> tuple[str, float | int | None]:
     """``(operator, parameter)`` of one entry: ``("k", 4)``, ``("entmax", 1.5)``, ``("dense", None)``."""
     match = _ENTRY.match(word)
     if match is None:
-        raise ValueError(f"{word!r} is not a routing entry (dense, k<n>, softmax, entmax<alpha>, tied)")
+        raise ValueError(f"{word!r} is not a routing entry (dense, k<n>, zero, softmax, entmax<alpha>, tied)")
     if match["k"]:
         return "k", int(match["k"])
     if match["alpha"]:
@@ -101,8 +107,8 @@ def entry(word: str) -> tuple[str, float | int | None]:
 
 
 def sparse(word: str) -> bool:
-    """Whether an entry makes exact zeros: a counted draw or an entmax solve."""
-    return entry(word)[0] in ("k", "entmax")
+    """Whether an entry makes exact zeros: a counted draw, a level-side with no live digit, or an entmax solve."""
+    return entry(word)[0] in ("k", "zero", "entmax")
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +117,7 @@ class Cell:
 
     kind: str
     seed: int
-    #: T, the tokens a sequence (a producer's: the logit rows drawn; a decode cell's: its one step's token)
+    #: T, the tokens a sequence (a producer's: the logit rows drawn; a decode cell's: its steps, a token each)
     tokens: int
     routing: Routing | None = None
     #: the sequences a call draws
@@ -146,6 +152,9 @@ class Cell:
     masked: bool = False
     #: an attention cell's causality
     causal: bool = True
+    #: a decode cell's DECLARED LEVEL ORDER, the levels outermost first, where it is stated; none: the order its
+    #: densities give
+    order: tuple[int, ...] = ()
     note: str = ""
 
     @property
@@ -169,8 +178,10 @@ READS = {
     "layer": ("routing", "B", "H", "group", "dv", "dtype", "hidden", "decode_steps", "gain"),
     "producer": ("routing", "gain", "masked"),
     "qkv": ("B", "H", "dv", "dtype", "causal"),
-    "decode": ("routing", "B", "H", "group", "dv", "state"),
+    "decode": ("routing", "B", "H", "group", "dv", "state", "order"),
 }
+#: the kinds whose routing a wiring word does not spell is SPELLED PER LEVEL; a carry routing no wiring spells is refused
+PER_LEVEL = ("layer", "decode")
 #: a field at its kind's STANDARD is not named: a field's default (`Cell`), except where a kind's standard differs -- a
 #: layer's eight write heads (the pinned layer's shape), a producer's eight logit rows and its one seed, a qkv cell's one
 #: seed, a decode step's one token
@@ -248,10 +259,10 @@ def name(cell: Cell) -> str:
     else:
         parts = [_routing_word(cell), "x".join(map(str, cell.routing.topology))]
         spelled = {"routing", "draw", "cohort", "flip_period"}
-        #: a decode cell's one token is its standard, and a decode name spells no tokens (its kind refuses another count)
-        if cell.kind != "decode":
+        #: a decode cell's one token is its standard, and a decode name spells its tokens only past it (a chain of steps)
+        if cell.kind != "decode" or cell.tokens != _standard(cell, "tokens"):
             parts.append(f"T{cell.tokens}")
-            spelled.add("tokens")
+        spelled.add("tokens")
         for field, spell in _SUFFIXES:
             spelled.add(field)
             if getattr(cell, field) != _standard(cell, field):
@@ -265,7 +276,8 @@ def name(cell: Cell) -> str:
 
 #: a carry, layer or decode name's suffixes, in order: each field spelled where it is off its kind's standard
 _SUFFIXES = (("group", lambda v: f"q{v}"), ("dv", lambda v: f"dv{v}"), ("support", lambda v: f"sup{_g(v)}"),
-             ("backing", str), ("state", str), ("H", lambda v: f"h{v}"), ("gain", lambda v: f"g{_g(v)}"),
+             ("backing", str), ("state", str), ("order", lambda v: "o" + "".join(map(str, v))),
+             ("H", lambda v: f"h{v}"), ("gain", lambda v: f"g{_g(v)}"),
              ("decode_steps", lambda v: f"dec{v}"), ("dtype", str),
              ("seed", lambda v: f"s{v}"))
 
@@ -273,13 +285,24 @@ _SUFFIXES = (("group", lambda v: f"q{v}"), ("dv", lambda v: f"dv{v}"), ("support
 def _routing_word(cell: Cell) -> str:
     """A carry, layer or decode cell's routing word: the wiring of its entries, a cohort draw's run, or a corner's own word."""
     if cell.draw == "iid":
-        return _wiring(cell.routing)
+        try:
+            return _wiring(cell.routing)
+        except ValueError:
+            if cell.kind not in PER_LEVEL:
+                raise
+            return _per_level(cell.routing)
     if cell.draw == "cohort":
         wiring, _, op = _wiring(cell.routing).partition("-")
         if wiring != "alt":
             raise ValueError(f"no name spells a cohort draw on the {wiring} wiring")
         return f"cohort-{op}-c{cell.cohort}"
     return cell.draw
+
+
+def _per_level(routing: Routing) -> str:
+    """A routing no wiring word spells, SPELLED PER LEVEL: the write side's entries, then each read side's (one read tuple
+    a read head where they differ), each in level order."""
+    return "-".join(["w." + ".".join(routing.write), *("r." + ".".join(head) for head in routing.read)])
 
 
 def _routing(kind: str, value) -> Routing | None:
@@ -310,7 +333,7 @@ def cell(cell_name: str | None = None, **fields) -> Cell:
     kind = fields.get("kind")
     if kind not in KINDS:
         raise ValueError(f"{cell_name}: kind {kind!r} is not one of {KINDS}")
-    made = Cell(**{**fields, "routing": _routing(kind, fields.get("routing"))})
+    made = Cell(**{**fields, "routing": _routing(kind, fields.get("routing")), "order": tuple(fields.get("order", ()))})
     foreign = [f.name for f in dataclasses.fields(Cell) if f.name in _DEFAULTS and f.name not in READS[kind]
                and getattr(made, f.name) != _DEFAULTS[f.name] and f.name != "note"]
     if foreign:
@@ -327,5 +350,5 @@ def cell(cell_name: str | None = None, **fields) -> Cell:
     return made
 
 
-__all__ = ["DTYPES", "ENTRIES", "KINDS", "READS", "STANDARD", "UNNAMED", "Cell", "Routing", "cell", "entry",
+__all__ = ["DTYPES", "ENTRIES", "KINDS", "PER_LEVEL", "READS", "STANDARD", "UNNAMED", "Cell", "Routing", "cell", "entry",
            "name", "sparse"]

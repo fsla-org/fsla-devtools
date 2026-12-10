@@ -4,6 +4,9 @@
  "bases": [
   {"name": "write-k4-256-T2048-carried", "kind": "carry", "routing": {"topology": [256], "write": ["k4"], "read": [["dense"]]}, "tokens": 2048, "state": "carried", "tier": "oracle"},
   {"name": "alt-k4-16x16x16-carried", "kind": "carry", "routing": {"topology": [16, 16, 16], "write": ["k4", "dense", "k4"], "read": [["dense", "k4", "dense"]]}, "state": "carried", "tier": "oracle"},
-  {"name": "alt-k2-16x16x16x16-T2048-carried", "kind": "carry", "routing": {"topology": [16, 16, 16, 16], "write": ["k2", "dense", "k2", "dense"], "read": [["dense", "k2", "dense", "k2"]]}, "tokens": 2048, "state": "carried", "tier": "oracle"}
+  {"name": "alt-k2-16x16x16x16-T2048-carried", "kind": "carry", "routing": {"topology": [16, 16, 16, 16], "write": ["k2", "dense", "k2", "dense"], "read": [["dense", "k2", "dense", "k2"]]}, "tokens": 2048, "state": "carried", "tier": "oracle"},
+  {"name": "decode-oracle", "kind": "decode", "tokens": 1, "B": 2, "H": 2, "state": "carried"},
+  {"name": "producer-oracle-short", "kind": "layer", "tokens": 40, "B": 3, "H": 2, "hidden": 96, "dv": 32},
+  {"name": "producer-oracle-long", "kind": "layer", "tokens": 300, "B": 2, "H": 3, "hidden": 64, "dv": 64}
  ]
 }
