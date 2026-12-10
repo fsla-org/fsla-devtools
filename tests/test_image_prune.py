@@ -29,7 +29,9 @@ elif args[0] == "rmi":
     if "-f" in args or "--force" in args:
         print("forced", file=sys.stderr); sys.exit(2)
     if image.get("used"):
-        print(f"Error response from daemon: conflict: unable to delete {image['tag']} (cannot be forced) - image is being used by running container abc", file=sys.stderr); sys.exit(1)
+        print(f"Error response from daemon: conflict: unable to delete {image['tag']} (cannot be forced) - "
+              "image is being used by running container abc", file=sys.stderr)
+        sys.exit(1)
     if image.get("broken"):
         print("Error response from daemon: disk on fire", file=sys.stderr); sys.exit(1)
     state["images"].remove(image)
