@@ -7,8 +7,8 @@
 {"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "31f1e2d208df306a", "target": "docs/guides/gate.md#the-tags"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "5293fd87e5731504", "target": "docs/specs/docs/doc-references.md#the-doc-references"}
-{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "62e4a0f5a03280e6", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "facde1ed16d513fe", "target": "docs/specs/graph/build-graph.md#the-stub"}
+{"pinned_at": "c9f1d73f6331", "reviewed": true, "sha256": "278d29c21e889d81", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "c9f1d73f6331", "reviewed": true, "sha256": "e8e9e75d6b4b80ee", "target": "docs/specs/graph/build-graph.md#the-stub"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a3f457d97e3e6a1c", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}

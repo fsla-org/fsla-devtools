@@ -7,6 +7,7 @@ a device session (`device_session`) whose program is built (its action needs the
 CPU instrument and its record, which a build naming it stores."""
 
 load("@devtools_cells//:cells.bzl", REGISTRY = "CELLS")
+load("@rules_python//python:defs.bzl", "py_library")
 load("@devtools_env//:flags.bzl", "VENV")
 load(
     "//bazel:defs.bzl",
@@ -20,6 +21,7 @@ load(
     "drawn",
     "instrument",
     "results_store",
+    "runfiles_files",
     "timing_bundle",
     "timing_entry",
 )
@@ -358,4 +360,24 @@ device_sanitize(
     needs = ["gpu_device"],
     timeout = "long",
     venv = VENV,
+)
+
+#: A LIBRARY AND THE LIBRARY IT IMPORTS (`tests/test_runfiles_files.py`): `data` naming `:closure_lib` by label lays out its own
+#: source alone; `:closure` is the same library with its imports' files, which a rule that lays out `data` carries
+py_library(
+    name = "closure_dep",
+    srcs = ["//tests:closure_dep.py"],
+)
+
+py_library(
+    name = "closure_lib",
+    srcs = ["//tests:closure_lib.py"],
+    visibility = ["//tests:__pkg__"],
+    deps = [":closure_dep"],
+)
+
+runfiles_files(
+    name = "closure",
+    tools = [":closure_lib"],
+    visibility = ["//tests:__pkg__"],
 )
