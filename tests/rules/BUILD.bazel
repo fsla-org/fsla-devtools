@@ -210,6 +210,20 @@ device_session(
     venv = VENV,
 )
 
+#: THE SESSIONS' PROGRAMS READ BY A CALLER (`tests/test_session_programs.py`): a filegroup over each session's program, and over
+#: each action's of the split one, as a caller's gate test of its sessions' composition does -- the manifests, with no device run
+filegroup(
+    name = "session_programs",
+    srcs = [
+        ":memory.program",
+        ":pooled.program",
+        ":session.program",
+        ":session_split.action0.program",
+        ":session_split.action1.program",
+    ],
+    visibility = ["//tests:__pkg__"],
+)
+
 #: A CPU INSTRUMENT AND ITS RECORD: the stub tool's JSON over one file, a build output, and its store target, which
 #: `bazel build` stores at `@fsla_devtools//tests/rules:store_probe` through the store step -- the one action that
 #: writes into the store, in this machine's sandbox, whose results mount is all it sees of the host (docs/specs/measurement/instruments.md#the-store-step)
