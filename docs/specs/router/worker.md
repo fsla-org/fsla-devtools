@@ -60,12 +60,33 @@ each worker's NativeLink config, desk and providers alike): an input made of dir
 per REAPI `Directory` digest under `<state>/directory_cache` (the work directory's sibling: one filesystem) and hardlinked
 into each action's directory, its CAS files not looked up, fetched and linked one by one each action;
 `experimental_subtree_caching` keys every subdirectory by its own digest, so a changed input leaves the venv's subtrees
-reused. Bounded by size, least recently used evicted first, at most `DIRECTORY_CACHE_ENTRIES` entries: half the worker's
+reused (while they are kept: under the entry bound below, an environment's own entry stays and its deep subtrees do
+not, so a changed lock lays its environment out again from the CAS). Bounded by size, least recently used evicted first, at most `DIRECTORY_CACHE_ENTRIES` entries: half the worker's
 CAS bound, the desk's `work_gb // 2` (at least 1 GiB) and a box's `BOX_CAS_GB // 2` (20 GiB), on the disk: NativeLink bounds the
 bytes of the files' sizes, which a venv's small files and directories take 1.6 times over on the disk, 1.7 allowed (`worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE`, measured 7.93 GiB by NativeLink's records, 12.73 GiB by `du`), so the bound handed to NativeLink is the disk bound over that. A cached file is a hardlink
 of the CAS file, so the bound is the most it pins beyond the CAS's own (an entry in use is pinned past it until its action
-ends). The cache is rebuilt at a worker's start (NativeLink sweeps it), so a resumed box's first action does not gain from
-it. Not `experimental_readonly_input_mounts` (it needs NativeLink's own mount namespaces; each action's are linux-sandbox's).
+ends). The cache, and the store's executable copies, are kept across a worker's start where each entry still matches its
+tree and its blobs are in the store (NativeLink's fork, v1.9.0-fsla.11), the entries past a bound evicted at once. Not
+`experimental_readonly_input_mounts` (it needs NativeLink's own mount namespaces; each action's are linux-sandbox's).
+
+<a id="the-link-bound"></a>**THE ENTRY BOUND IS THE LINK BOUND** (2026-12-09: a box's worker failed every action after its 96th
+GPU step, `Too many links (os error 31)`, the router's placements ending `fault`, `exit_code: -178`). ext4 gives one file at
+most 65,000 names (`worker.LINK_MAX`), and every cache entry holds its own hardlink of each file of its tree -- a
+subtree's entry, then each of its ancestors' entries again -- of one inode a blob: the store's file, or its one
+executable copy (`<cas>.exec/<digest>`, never a second). One blob is in a tree many times: rules_python's `INSTALLER`
+(53 bytes, `https://github.com/bazel-contrib/rules_python#pipstar`, digest `6bdad2f8...-53`) is in every wheel's `.dist-info`,
+59 times in an fsla device test's tree (`fsla_env.venv`'s 59 wheels), and the nine entries from that test's input root down
+to its runfiles folder (`bazel-out`, `k8-fastbuild`, `bin`, `csrc`, `fsla`, `src`, the kernel's folder,
+`oracle.<cell>.sh.runfiles`), which no other test shares, each hold all 59: 531 names an action, kept as long as its
+entries are; at 20,000 entries none was evicted (an ancestor records no bytes its descendants own, so the size bound
+never reached them), and the box held 64,954 names of the blob when its 96th step had ended. NativeLink bounds the cache by
+entries and bytes alone (no age, no link count), so the bound is on the entries: the most names of one blob is
+`DIRECTORY_CACHE_ENTRIES` x `TREE_COPIES_MAX` (the most copies of one file in an input tree: 59 measured, 120 allowed, a
+tree of two environments) = 270 x 120 = 32,400, half the limit; the other half, 32,600, holds the in-flight actions'
+trees (120 names each), the entries pinned past the bound while in use and the evicted trees not yet deleted. A tree of
+more than 240 copies of one file can pass the limit. Least recently used first keeps what every action hits (the environment's
+own entry) and evicts the ancestors no later action reuses. A worker started with this bound over a cache that holds
+more evicts down to it at once, so a box or the desk heals at its worker's next start.
 
 ## Why
 

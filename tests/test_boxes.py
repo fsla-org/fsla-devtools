@@ -405,7 +405,7 @@ class Configs(_Box):
         #: T157: the box's directory cache, beside its work directory on the same disk, half the CAS's bound
         local = out["workers"][0]["local"]
         self.assertEqual(local["directory_cache"], {
-            "max_entries": 20000, "max_size_bytes": int(
+            "max_entries": worker_module.DIRECTORY_CACHE_ENTRIES, "max_size_bytes": int(
                 gpu.BOX_CAS_GB // 2 * 1024**3 / worker_module.DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
             "cache_root": f"{gpu.BOX_ROOT}/directory_cache", "experimental_subtree_caching": True})
         port = entry["worker_port"]

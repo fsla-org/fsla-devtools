@@ -203,6 +203,36 @@ class Disk(Machine):
             self.assertLessEqual(handed * 12.73 / 7.93, bound * gib)
         self.assertEqual(worker.directory_cache("/r", 0)["max_size_bytes"], worker.directory_cache("/r", 1)["max_size_bytes"])
 
+    def test_the_directory_cache_s_entries_keep_one_blob_under_the_filesystem_s_link_limit(self):
+        """A box's worker failed every action after its 96th GPU step (EMLINK): rules_python's `INSTALLER`, 59 times in an
+        fsla device test's tree, held whole by the nine entries from the input root down to the test's runfiles folder.
+        The entries kept, each holding at most `TREE_COPIES_MAX` names of one blob, take at most half of ext4's limit;
+        replayed least recently used first over a thousand such actions, the blob stays there, where 20,000 entries
+        passed the limit within 123 actions."""
+        self.assertEqual(worker.LINK_MAX, 65000)
+        self.assertGreaterEqual(worker.TREE_COPIES_MAX, 2 * 59)
+        self.assertLessEqual(worker.DIRECTORY_CACHE_ENTRIES * worker.TREE_COPIES_MAX, worker.LINK_MAX // 2)
+        for kind, handed in (("desk", worker.directory_cache("/r", 8)), ("box", worker.directory_cache("/r", 20))):
+            self.assertEqual(handed["max_entries"], worker.DIRECTORY_CACHE_ENTRIES, kind)
+
+        def most_names(entries: int, actions: int, copies: int = 59, unique: int = 9, in_flight: int = 4) -> int:
+            #: the environment's own entries every action hits (`<name>.venv` down to `site-packages`: `copies` each, and
+            #: one `.dist-info` a copy) and each action's own ancestors (`copies` each), least recently used evicted first
+            shared = {("venv", level): copies for level in range(4)} | {("dist", w): 1 for w in range(copies)}
+            kept, used, most = {}, {}, 0
+            for a in range(actions):
+                for key in [*shared, *((a, level) for level in range(unique))]:
+                    kept[key] = shared.get(key, copies)
+                    used[key] = a
+                    while len(kept) > entries:
+                        oldest = min(kept, key=lambda k: used[k])
+                        del kept[oldest], used[oldest]
+                most = max(most, 1 + sum(kept.values()) + in_flight * copies)
+            return most
+
+        self.assertLess(most_names(worker.DIRECTORY_CACHE_ENTRIES, 1000), worker.LINK_MAX // 2 + 4 * 59 + 1)
+        self.assertGreater(most_names(20000, 123), worker.LINK_MAX)
+
     def test_a_tree_of_small_files_takes_more_of_the_disk_than_its_file_sizes_and_the_bound_allows_for_it(self):
         """The measured fact itself, on a throwaway tree shaped like a venv (many small files in many directories): its disk
         bytes are at least the file bytes by the ratio the bound allows for, at 4 KiB blocks."""
@@ -879,7 +909,7 @@ class Executors(Machine):
         #: T157: the directory cache, subtree-keyed, beside the work directory, bounded at half the store's work_gb
         gib = 1024**3
         self.assertEqual(local["directory_cache"], {
-            "max_entries": 20000, "max_size_bytes": int(
+            "max_entries": worker.DIRECTORY_CACHE_ENTRIES, "max_size_bytes": int(
                 router.settings()["desk"]["work_gb"] // 2 * gib / worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
             "cache_root": f"{router.WORKER_STATE}/directory_cache", "experimental_subtree_caching": True})
         self.assertEqual(os.path.dirname(local["directory_cache"]["cache_root"]), os.path.dirname(local["work_directory"]))
