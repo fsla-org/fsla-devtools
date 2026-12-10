@@ -64,6 +64,33 @@ what the command asked (`--gpu_idle_hold_min`), as before. The front door prints
 its idle hold for the command's GPU steps still to come (`front_door.held`); `bazel --gpu boxes` names the commands it
 is kept for.
 
+<a id="the-batch"></a>**The batch** (`Placer._batch`; Blake, 2026-12-09: "we hold gpu work until all possible cpu work is
+done, bsically batching as much gpu work as possible"). A first attempt of a planned command's GPU step that would start
+a box -- no candidate serving it is the desk with a card that serves it, nor a box up or starting -- is HELD: its `place`
+waits before the placer's lock, so every other step is placed meanwhile, and Bazel waits on it (proved on a private
+router: 900 s held, no timeout, no retry). The command's batch is RELEASED, every step of it then placed as any step is
+and the box started on demand by the first, as before, at the first of:
+
+- `cpu_done`: the command's CPU work is done as far as the router sees it -- none of its CPU steps placed and not ended,
+  and none placed or ended for `CPU_SETTLE_SECS` (10 s). No estimate: Bazel sends a step only once its inputs are built,
+  so a command whose CPU steps stopped coming has no CPU work it can do now. A GPU step whose result a later CPU step
+  needs is released by this same rule: the CPU work waiting on it sends nothing, and the settle passes;
+- `all_held`: every GPU step still to come (planned and not reported done) is held;
+- `jobs`: it holds half the command's job slots (`Plan.batch_bound`, its `--jobs // 2`, sent with the plan; 80 where it
+  names none). A held step takes one of Bazel's job slots (proved: 100 held at `--jobs=80` put exactly 80 in flight and
+  starved 5 CPU steps until the release; 60 held starved none), so the batch never holds more than leaves the command's
+  CPU work the other half; past it the batch goes, and every GPU step after it is placed at once, on the box the batch
+  started: holding more would take the CPU work's slots, so half its slots is as much GPU work as can wait without
+  slowing what it waits for;
+- `hold_max`: `HOLD_MAX_SECS` (1,800 s) since the step was held;
+- the plan goes (the command ended, its front door gone).
+
+A step of a command whose batch was released is never held, nor a retry, a CPU step or a step of a command with no plan.
+Each hold and release is logged (`hold`, `release` with why and how many were held). The placer's answer to the router
+(`PLACE_ANSWER_SECS`, the fork's `placer.timeout_s`, our own config) is the longest hold, `HOLD_MAX_SECS` or a drain's
+bound, and 30 s. Each command's batch is its own: another command's GPU steps are placed by its own batch, on whatever
+box is up.
+
 **A second box** is started for a queued step by the placer's existing cost alone: only where the step's wait on the
 busy box (its queue, by the expected runs of the steps placed there) passes a start's wait and money
 ([placement](placement.md#placement)); the plan adds no term to it. A command's steps still to come only make a box

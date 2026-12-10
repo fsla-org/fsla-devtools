@@ -2189,3 +2189,153 @@ class Scheduler(_Placement):
         self.placer.handle({"op": "reap"})
         self.assertEqual([r["released"] for r in self.log() if r["op"] == "plan_end"], ["client_gone"])
         self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: True), [])
+
+
+class Batch(_Placement):
+    """THE BATCH (Blake, 2026-12-09: "we hold gpu work until all possible cpu work is done, bsically batching as much gpu
+    work as possible"): a planned command's GPU step that would start a box is held before the placer's lock until the
+    command's CPU work is done (none in flight, none placed or ended for `CPU_SETTLE_SECS`), all its GPU steps still to
+    come are held, or it holds half its job slots; then they are placed together and one start serves them. Each held step
+    is a thread of the placer's server, as over the socket; the clock is the test's, moved by each look's wait."""
+
+    COMMAND = "c1"
+
+    def setUp(self):
+        super().setUp()
+        self.placer.alive = lambda pid: True
+        self.placer.sleep = lambda secs: self.tick(secs)
+        self.answers: dict[str, dict] = {}
+        self.threads: list[threading.Thread] = []
+        self.clock_lock = threading.Lock()
+
+    def tick(self, secs):
+        with self.clock_lock:
+            self.now += secs / 8
+        time.sleep(0.001)
+
+    def headers(self):
+        return {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: str(os.getpid())}
+
+    def schedule(self, gpu: int, jobs: int = 80):
+        self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": os.getpid(), "steps": {"sm_90a": gpu},
+                            "jobs": jobs})
+
+    def gpu(self, operation):
+        def ask():
+            self.answers[operation] = self.place(operation=operation, candidates=["NEBIUS_1"], headers=self.headers())
+        thread = threading.Thread(target=ask, daemon=True)
+        thread.start()
+        self.threads.append(thread)
+        return thread
+
+    def cpu(self, operation, done=False):
+        request = {"op": "place", "operation": operation, "candidates": ["MODAL_0"], "timeout_s": 30,
+                   "properties": {}, "command_digest": f"cpu-{operation}", "attempt": 0, "tried": [],
+                   "headers": self.headers()}
+        #: CPU work on a Modal box already up (the fixture's one executor of CPU work)
+        self.placer.entries["MODAL_0"]["cpu"] = True
+        self.warm("modal")
+        answer = self.placer.handle(request)
+        self.assertEqual(answer, {"scheduler": "MODAL_0"})
+        if done:
+            self.placer.handle({"op": "done", "operation": operation, "scheduler": answer.get("scheduler"),
+                                "outcome": "result", "duration_s": 1.0, "command_digest": f"cpu-{operation}"})
+        return answer
+
+    def wait_held(self, n):
+        for _ in range(2000):
+            if len(self.placer.plans[self.COMMAND].held) >= n:
+                return
+            time.sleep(0.001)
+        self.fail(f"{n} steps never held")
+
+    def join(self):
+        for thread in self.threads:
+            thread.join(10)
+            self.assertFalse(thread.is_alive(), "a held step was never released")
+
+    def released(self):
+        return [r for r in (json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text()
+                            .splitlines()) if r["op"] == "release"]
+
+    def test_the_gpu_steps_wait_for_the_cpu_work_and_go_together_with_one_start(self):
+        self.schedule(274)
+        self.cpu("c0")
+        for n in range(5):
+            self.gpu(f"g{n}")
+        self.wait_held(5)
+        #: a CPU step of the command in flight keeps them held however long it runs
+        self.now += 10 * placement.CPU_SETTLE_SECS
+        time.sleep(0.05)
+        self.assertEqual(len(self.placer.plans[self.COMMAND].held), 5)
+        self.assertEqual(self.started, [])
+        #: it ends; none comes for the settle: the batch goes, and one start serves the five
+        self.placer.handle({"op": "done", "operation": "c0", "scheduler": "MODAL_0", "outcome": "result",
+                            "duration_s": 1.0, "command_digest": "cpu-c0"})
+        self.join()
+        self.assertEqual({a["scheduler"] for a in self.answers.values()}, {"NEBIUS_1"})
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual([(r["why"], r["held"]) for r in self.released()], [("cpu_done", 5)])
+        #: a step after the release is placed at once
+        self.gpu("g9")
+        self.join()
+
+    def test_a_batch_never_takes_more_than_half_the_commands_job_slots(self):
+        #: Bazel puts a held step in one of its --jobs; holding them all would leave the CPU work none (STEP 0's r2: 100
+        #: held at --jobs=80 took all 80 slots and stopped 5 CPU steps): the batch goes at half
+        self.schedule(274, jobs=4)
+        self.cpu("c0")
+        self.gpu("g0")
+        self.wait_held(1)
+        self.gpu("g1")
+        self.join()
+        self.assertEqual([(r["why"], r["held"]) for r in self.released()], [("jobs", 2)])
+
+    def test_a_batch_goes_once_every_gpu_step_still_to_come_is_held(self):
+        self.schedule(3)
+        self.cpu("c0")
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 1}})
+        self.gpu("g0")
+        self.wait_held(1)
+        self.gpu("g1")
+        self.join()
+        self.assertEqual([r["why"] for r in self.released()], ["all_held"])
+
+    def test_a_gpu_step_whose_result_the_cpu_work_needs_is_released_when_that_work_stops(self):
+        #: the command's remaining CPU work waits on the held step's output: it sends nothing, so the settle passes and
+        #: the batch goes -- the wait is the settle, never the hold's bound
+        self.schedule(274)
+        self.cpu("c0", done=True)
+        self.gpu("g0")
+        self.join()
+        (release,) = self.released()
+        self.assertEqual(release["why"], "cpu_done")
+
+    def test_no_step_is_held_where_a_box_is_up_nor_for_a_command_with_no_plan(self):
+        self.warm("nebius")
+        self.schedule(274)
+        self.cpu("c0")
+        self.assertEqual(self.place(operation="g0", candidates=["NEBIUS_1"], headers=self.headers()),
+                         {"scheduler": "NEBIUS_1"})
+        self.states.clear()
+        self.assertEqual(self.place(operation="g1", candidates=["NEBIUS_1"],
+                                    headers={placement.COMMAND_HEADER: "unplanned"}), {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.released(), [])
+
+    def test_a_held_step_goes_with_its_command_and_at_the_holds_bound(self):
+        self.schedule(274)
+        self.cpu("c0")
+        self.gpu("g0")
+        self.wait_held(1)
+        self.placer.handle({"op": "unschedule", "command": self.COMMAND})
+        self.join()
+        #: (the start its placement made is over, and no box is up: the next would start one)
+        self.procs["nebius"].returncode = 0
+        self.schedule(274)
+        self.cpu("c1")
+        self.gpu("g1")
+        self.wait_held(1)
+        self.now += placement.HOLD_MAX_SECS
+        self.join()
+        self.assertEqual([r["why"] for r in self.released()], ["hold_max"])
+        self.assertGreater(placement.PLACE_ANSWER_SECS, placement.HOLD_MAX_SECS)
