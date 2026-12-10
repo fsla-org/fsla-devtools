@@ -5,6 +5,8 @@ srcs the module's file and its direct imports' targets.
     python -m fsla_devtools.py_targets --package fsla --load //bazel:defs.bzl --doc docs/guides/build-graph.md#python
     python -m fsla_devtools.py_targets ... --check     # fails when a BUILD file differs (a new import is unnamed)
 
+A directory named `tests` under the package is left alone: its files belong to its own hand-written BUILD file.
+
 Run from the repository's root: `bazel run` of the declaration's write target in the checkout, its `py_targets_test` in a tree.
 `--data` is a JSON object, a module's file to the files it reads beside its imports; `--load` the label the BUILD files load
 `tree_part` from; `--doc` the anchor the generated docstring cites; `--exports` a JSON list of the directories (from the root)
@@ -106,6 +108,9 @@ def label(group: tuple[str, ...], here: str) -> str:
 
 
 #: where the tree repository's tracked files are loaded from, and who sees a package's targets unless it exports them
+#: a package's own tests (`<package>/**/tests/`, the shared rule `build/package-tests`) are that folder's own BUILD file's: no
+#: module of the package's targets, none of its files named, and the folder's BUILD file is never written nor checked
+TESTS = "tests"
 TREE = "@devtools_tree//:tree.bzl"
 OWN = "//:__subpackages__"
 
@@ -113,7 +118,8 @@ OWN = "//:__subpackages__"
 def build_files(root: Path, package: str, data: dict[str, list[str]], load: str, doc: str,
                 exports: tuple[str, ...] = ()) -> dict[str, str]:
     """Each directory's BUILD.bazel text."""
-    files = sorted(str(p.relative_to(root)) for p in (root / package).rglob("*.py") if "__pycache__" not in p.parts)
+    files = sorted(str(p.relative_to(root)) for p in (root / package).rglob("*.py")
+                   if "__pycache__" not in p.parts and TESTS not in p.relative_to(root / package).parts[:-1])
     by_name = {module_of(path): path for path in files}
 
     explicit = imports(root, files, by_name)

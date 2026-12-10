@@ -80,6 +80,22 @@ class Targets(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "stale python targets"):
             self.run_tool("--check")
 
+    def test_a_tests_folder_is_the_packages_own_and_left_alone(self) -> None:
+        tests = self.root / "pkg" / "tests"
+        tests.mkdir()
+        (tests / "test_x.py").write_text("from pkg import a\n")
+        hand = 'unit_test(name = "test_x", srcs = ["test_x.py"])\n'
+        (tests / "BUILD.bazel").write_text(hand)
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual((tests / "BUILD.bazel").read_text(), hand)
+        self.assertEqual(self.run_tool("--check"), 0)
+        top = (self.root / "pkg" / "BUILD.bazel").read_text()
+        for text in (top, (self.root / "pkg" / "sub" / "BUILD.bazel").read_text()):
+            self.assertNotIn("test_x", text)
+            self.assertNotIn("tests", text.split("tree_part")[0].replace("tests/", "").replace("MODULES", ""))
+        (tests / "test_x.py").write_text("from pkg import b\n")
+        self.assertEqual(self.run_tool("--check"), 0)
+
     def test_a_cycle_of_modules_is_one_core_target(self) -> None:
         (self.root / "pkg" / "b.py").write_text("import pkg.a\n")
         self.run_tool()
