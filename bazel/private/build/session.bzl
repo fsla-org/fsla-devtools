@@ -229,6 +229,38 @@ _session_store = rule(
     },
 )
 
+def _session_member_impl(ctx):
+    #: the session's sample directory: the `.measured` output of its action (a split session's own target's file, or the
+    #: runfiles of a session's target, whose store step is no input here)
+    held = [f for t in [ctx.attr.measured] for f in t[DefaultInfo].files.to_list() + t[DefaultInfo].default_runfiles.files.to_list()]
+    measured = [f for f in held if f.basename.endswith(".measured")]
+    if len(measured) != 1:
+        fail("%s: %s holds %d session samples, not one" % (ctx.label, ctx.attr.measured.label, len(measured)))
+    member = ctx.actions.declare_directory(ctx.label.name)
+    env = environment(ctx)
+    ctx.actions.run(
+        executable = env.tool,
+        arguments = ["-I", "-m", "fsla_devtools.timing.member", "--owner", ctx.attr.entry[TimingEntryInfo].owner,
+                     "--action", member.path, measured[0].path],
+        inputs = [measured[0], env.key],
+        outputs = [member],
+        mnemonic = "SessionMember",
+        progress_message = "%{label}'s times",
+    )
+    return [DefaultInfo(files = depset([member]))]
+
+#: ONE MEMBER'S RECORD OF A SESSION (`device_session(members = ...)`'s `<name>.<key>`): the session's sample directory cut
+#: down to the entry's members by a CPU action (`fsla_devtools.timing.member`), printed as the session is; the device
+#: action is the session's one, whatever the members
+_session_member = rule(
+    implementation = _session_member_impl,
+    attrs = {
+        "measured": attr.label(mandatory = True, doc = "the session's measured sample (`<name>.measured`), or the session's target"),
+        "entry": attr.label(mandatory = True, providers = [TimingEntryInfo], doc = "the member's timing entry"),
+        "venv": VENV_ATTR,
+    },
+)
+
 #: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
 session_program_rule = _session_program
 device_session_rule = _device_session
@@ -236,3 +268,4 @@ device_action_rule = _device_action
 session_rounds_rule = _session_rounds
 session_show_rule = _session_show
 session_store_rule = _session_store
+session_member_rule = _session_member

@@ -185,6 +185,14 @@ timing_entry(
 )
 
 timing_entry(
+    name = "fixed2",
+    bundle = ":bundle",
+    cells = CELLS,
+    executor = "tests.fake_entries:fixed",
+    params = json.encode({"ms": 2.0}),
+)
+
+timing_entry(
     name = "clock",
     bundle = ":bundle",
     executor = "tests.fake_entries:clock",
@@ -208,6 +216,43 @@ device_session(
     actions = 2,
     clock = ":clock",
     entries = [":fixed"],
+    needs = NEEDS,
+    venv = VENV,
+    visibility = ["//:__pkg__", "//tests:__pkg__"],
+)
+
+#: A SESSION OF MEMBERS BY KEY (`members`), in each form: `<name>.<key>` is that member's record of the one session, read by a
+#: caller of another package (`//tests:session_members`, `tests/test_session_member.py`)
+device_session(
+    name = "session_members",
+    clock = ":clock",
+    members = {
+        "first": ":fixed",
+        "second": ":fixed2",
+    },
+    needs = NEEDS,
+    venv = VENV,
+    visibility = ["//:__pkg__", "//tests:__pkg__"],
+)
+
+device_session(
+    name = "session_members_split",
+    clock = ":clock",
+    members = {
+        "first": ":fixed",
+        "second": ":fixed2",
+    },
+    needs = NEEDS,
+    split_store = True,
+    venv = VENV,
+    visibility = ["//:__pkg__", "//tests:__pkg__"],
+)
+
+device_session(
+    name = "session_members_actions",
+    actions = 2,
+    clock = ":clock",
+    members = {"only": ":fixed"},
     needs = NEEDS,
     venv = VENV,
     visibility = ["//:__pkg__", "//tests:__pkg__"],

@@ -7,6 +7,7 @@
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "6db6c0e5b7d614c8", "target": "fsla_devtools/locks/clock.py::locked"}
 {"pinned_at": "257f2f2080cf", "reviewed": true, "sha256": "7a2cda6141fd82f8", "target": "fsla_devtools/timing/__init__.py::Timed"}
+{"pinned_at": "6363c9ae3b9e", "reviewed": true, "sha256": "", "target": "fsla_devtools/timing/member.py"}
 {"pinned_at": "f2a4e202d427", "reviewed": true, "sha256": "", "target": "fsla_devtools/timing/reps.py"}
 {"pinned_at": "3ef807fa7c7f", "reviewed": true, "sha256": "", "target": "fsla_devtools/timing/rounds.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/timing/session.py"}

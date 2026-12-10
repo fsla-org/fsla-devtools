@@ -16,6 +16,16 @@ class SessionMeasured(unittest.TestCase):
             "tests/rules/session_split.action1.measured",
         ])
 
+    def test_a_caller_lists_each_member_s_record_of_each_form_of_session(self) -> None:
+        listed = Path("tests/session_members.txt").read_text().split()
+        self.assertEqual(listed, [
+            "tests/rules/session_members.first",
+            "tests/rules/session_members.second",
+            "tests/rules/session_members_actions.only",
+            "tests/rules/session_members_split.first",
+            "tests/rules/session_members_split.second",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

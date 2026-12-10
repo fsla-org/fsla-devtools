@@ -118,6 +118,15 @@ times (`fsla_devtools/timing/show.py`: each member's median over its calls, its 
 build :<name>.store` stores that same action's sample at the session's label through the store step, which refuses
 uncommitted changes as every store does, and a project's gate reads the stored sample.
 
+A MEMBER'S RECORD (`device_session(members = {"<key>": "<entry label>", ...})`, in place of `entries`; the keys unique, in the session's
+order): the session stays ONE device action over those entries, and each key `K` gives a target `<name>.K` taking the macro's
+`visibility`, THAT MEMBER'S RECORD of the one session -- a sample directory whose `session.json` carries the session's own fields (its
+run, clock, box, rounds, reps, split) with `members` holding that member alone and `samples` only its calls, each member's `pooled`
+and `by_round` as the session wrote them, printed as `<name>` prints the session. It is a CPU slice (`fsla_devtools/timing/member.py`)
+of the session's measured sample (`<name>.measured` of a `split_store` session, else the session's own target), so the device
+action's inputs, outputs and cache key do not move with the keys, and a reader of one member's time (a kernel's floor) reads it as
+it reads a one-member session. Nothing is stored from it: the stored record is the session's.
+
 <a id="device-sessions"></a>(The device session is the one form: the `bazel run` session forms are gone, and no
 allowlist's `runs` names a session's program -- [bazel run](../graph/build-graph.md#bazel-run).)
 
