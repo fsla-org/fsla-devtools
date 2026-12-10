@@ -3,7 +3,8 @@ the stub sides and entries (tests/fake_sides.py, tests/fake_entries.py), two dif
 between them -- an action, its tool producing each side on the bundle's interpreter and comparing them -- and its gate,
 which must see the planted difference; a comparison of two sides under a rule the reference side reads, and a pair's
 arms (`comparison`) in their batches, and its drawn arms, which `tests/test_compare.py` reads; a timing entry, a session, one at two processes a bundle and a memory pass, each
-a device session (`device_session`) whose program is built (its action needs the device: a build naming it measures); a
+a device session (`device_session`) whose program is built (its action needs the device: a build naming it measures), its
+program held to the target configuration by an analysis of its action (`program_config.bzl`); a
 CPU instrument and its record, which a build naming it stores."""
 
 load("@devtools_cells//:cells.bzl", REGISTRY = "CELLS")
@@ -27,6 +28,7 @@ load(
 )
 load("//bazel:workspace.bzl", "tree_part")
 load(":required.bzl", "required_file")
+load(":program_config.bzl", "program_config_test")
 load(":store_inputs.bzl", "store_inputs")
 
 #: the carry cells of the registry, in its order: the arms of the comparisons whose results are one target
@@ -287,6 +289,22 @@ device_session(
     memory = True,
     needs = NEEDS,
     venv = VENV,
+)
+
+#: THE SESSION PROGRAM'S CONFIGURATION (`program_config_test`): the iterative run's action and a split session's run their
+#: program, and the library under it, as the target configuration builds it, never an execution configuration
+program_config_test(
+    name = "session_iterative_program_config",
+    size = "small",
+    tags = ["unit"],
+    target_under_test = ":session_iterative.measured",
+)
+
+program_config_test(
+    name = "session_split_program_config",
+    size = "small",
+    tags = ["unit"],
+    target_under_test = ":session_split.action0",
 )
 
 #: THE SESSIONS' PROGRAMS READ BY A CALLER (`tests/test_session_programs.py`): a filegroup over each session's program, and over
