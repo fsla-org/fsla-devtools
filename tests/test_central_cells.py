@@ -99,7 +99,8 @@ class CarriedOracleCells(unittest.TestCase):
         families = {}
         for name, bases in registry.derived.items():
             c = build(registry.cell(name))
-            families.setdefault((bases, c.tokens, c.seed), []).append(c)
+            if c.kind == "carry":
+                families.setdefault((bases, c.tokens, c.seed), []).append(c)
         widths = sorted(sorted(c.dv for c in family) for family in families.values() if len(family) > 1)
         self.assertEqual(widths, [[32, 40, 64], [32, 64], [32, 96]])
         for family in families.values():
@@ -207,13 +208,17 @@ class Decodes(unittest.TestCase):
     """A DECODE CELL is one step's input: the token's routing at a stated density, the read heads a write head, the value
     width and the state it steps from."""
 
-    def test_a_decode_cell_is_one_step_of_counted_entries_and_one_read_tuple(self):
-        with self.assertRaisesRegex(ValueError, "one step"):
-            form.cell(None, **dict(STEP, tokens=4))
+    def test_a_decode_cell_is_steps_of_counted_entries_and_one_read_tuple_or_one_a_read_head(self):
+        with self.assertRaisesRegex(ValueError, "one or more"):
+            form.cell(None, **dict(STEP, tokens=0))
         with self.assertRaisesRegex(ValueError, "routing takes"):
             form.cell(None, **dict(STEP, routing={"topology": [64], "write": ["softmax"], "read": [["dense"]]}))
-        with self.assertRaisesRegex(ValueError, "one read tuple every read head"):
-            form.cell(None, **dict(STEP, group=2, routing=dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]])))
+        with self.assertRaisesRegex(ValueError, "one a read head of its group of 4"):
+            form.cell(None, **dict(STEP, group=4, routing=dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]])))
+        with self.assertRaisesRegex(ValueError, "permutation of its 2 levels"):
+            form.cell(None, **dict(STEP, order=[0, 0]))
+        with self.assertRaisesRegex(ValueError, "reads none of"):
+            form.cell(None, **dict(RECORD, order=[0, 1]))
         with self.assertRaisesRegex(ValueError, "more digits than"):
             form.cell(None, **dict(STEP, routing={"topology": [16, 16], "write": ["k32", "dense"],
                                                   "read": [["dense", "k4"]]}))
@@ -222,10 +227,26 @@ class Decodes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reads none of"):
             form.cell(None, **dict(STEP, gain=2.0))
 
-    def test_a_decode_name_spells_no_tokens(self):
+    def test_a_decode_name_spells_its_tokens_only_past_one_step(self):
         self.assertEqual(form.cell(None, **STEP).name, "decode-alt-k4-64x64-s0")
         self.assertEqual(form.cell(None, **dict(STEP, group=2, dv=32, state="carried", H=4)).name,
                          "decode-alt-k4-64x64-q2-dv32-carried-h4-s0")
+        self.assertEqual(form.cell(None, **dict(STEP, tokens=64)).name, "decode-alt-k4-64x64-T64-s0")
+
+    def test_a_routing_no_wiring_spells_is_spelled_per_level_and_a_declared_order_is_named(self):
+        """Per level, write side then each read side, where a wiring word does not spell it; a routing a wiring spells keeps
+        its short name; a carry routing no wiring spells is still refused."""
+        uneven = {"topology": [64, 64], "write": ["k3", "k5"], "read": [["k7", "k2"]]}
+        self.assertEqual(form.cell(None, **dict(STEP, routing=uneven)).name, "decode-w.k3.k5-r.k7.k2-64x64-s0")
+        dead = {"topology": [16, 16], "write": ["zero", "zero"], "read": [["dense", "k4"]]}
+        self.assertEqual(form.cell(None, **dict(STEP, routing=dead, order=[1, 0])).name,
+                         "decode-w.zero.zero-r.dense.k4-16x16-o10-s0")
+        heads = dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]])
+        self.assertEqual(form.cell(None, **dict(STEP, group=2, routing=heads)).name,
+                         "decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q2-s0")
+        tied = {"topology": [4, 5], "write": ["entmax1.5", "softmax"], "read": [["tied", "softmax"]]}
+        self.assertEqual(form.cell(None, kind="layer", seed=7, tokens=40, H=2, dv=32, routing=tied).name,
+                         "layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7")
 
     def test_a_decode_cell_draws_its_counts_on_each_head_and_its_state_after_its_operands(self):
         made = form.cell(None, **dict(STEP, group=2, H=2, B=2))
@@ -246,6 +267,30 @@ class Decodes(unittest.TestCase):
         self.assertTrue(all(torch.equal(a, b) for a, b in zip(drawn.read + drawn.write, carried.read + carried.write,
                                                                 strict=True)))
         self.assertTrue(torch.equal(drawn.v, carried.v))
+
+    def test_a_zero_side_draws_nothing_and_differing_read_heads_draw_each_its_entry(self):
+        dead = form.cell(None, **dict(STEP, routing={"topology": [16, 16], "write": ["zero", "zero"],
+                                                     "read": [["dense", "k4"]]}))
+        drawn = decode.realize(dead, device="cpu")
+        self.assertTrue(all(bool((w == 0).all()) for w in drawn.write))
+        self.assertEqual({int(n) for n in (drawn.read[1] != 0).sum(-1).flatten()}, {4})
+        heads = form.cell(None, **dict(STEP, group=4, H=2, B=2,
+                                       routing=dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]] * 2)))
+        drawn = decode.realize(heads, device="cpu")
+        self.assertEqual([tuple(x.shape) for x in drawn.read], [(2, 1, 8, 64)] * 2)
+        #: read head g of every write head is the g-th tuple's: level 0 dense on even heads, k4 on odd
+        counts = (drawn.read[0] != 0).sum(-1)
+        self.assertEqual({int(n) for n in counts[:, :, 0::2].flatten()}, {64})
+        self.assertEqual({int(n) for n in counts[:, :, 1::2].flatten()}, {4})
+
+    def test_a_chain_draws_a_token_a_step(self):
+        chain = form.cell(None, **dict(STEP, tokens=8, H=2))
+        drawn = decode.realize(chain, device="cpu")
+        self.assertEqual([tuple(x.shape) for x in drawn.write], [(1, 8, 2, 64)] * 2)
+        self.assertEqual(tuple(drawn.v.shape), (1, 8, 2, 64))
+        #: one step's draw is the chain's of one token: a step cell's tensors never moved with the chain's form
+        one = decode.realize(form.cell(None, **dict(STEP, H=2)), device="cpu")
+        self.assertEqual(tuple(one.write[0].shape), (1, 1, 2, 64))
 
 
 class Producers(unittest.TestCase):

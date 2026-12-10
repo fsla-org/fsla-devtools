@@ -38,7 +38,7 @@ class Realized(unittest.TestCase):
             with self.subTest(c.name):
                 drawn, again = decode.realize(c), decode.realize(c)
                 self.assertEqual([tuple(x.shape) for x in drawn.read],
-                                 [(c.B, 1, c.H * c.group, w) for w in c.routing.topology])
+                                 [(c.B, c.tokens, c.H * c.group, w) for w in c.routing.topology])
                 self.assertEqual(drawn.entry is not None, c.state == "carried")
                 self.assertTrue(all(torch.equal(a, b) for a, b in zip(drawn.read, again.read, strict=True)))
                 del drawn, again
