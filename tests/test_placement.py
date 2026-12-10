@@ -1,9 +1,10 @@
 """THE PLACEMENT (fsla_devtools.graph.placement): the router's placer chooses, for each GPU step at dispatch, the provider
 of least expected cost -- the time value times the time to the result (the queue's wait, the start's, the expected
 run) plus the provider's money (its start's billed part and the run, at the provider's own price) -- among those
-that serve it, cover its timeout, have budget and are healthy, ties to the config's order; it refuses naming each provider's reason, starts a box on demand, faults a queued step whose box failed to start, books
-each retry, learns each step's duration; and the providers' prices and billed totals come from their sources
-of truth. Every provider here is a fake: no test rents, spends or calls a provider."""
+that serve it, cover its timeout, have budget and are healthy, ties to the config's order; it refuses naming each
+provider's reason, starts a box on demand, faults a queued step whose box failed to start, books each retry, learns
+each step's duration; and the providers' prices and billed totals come from their sources of truth. Every provider
+here is a fake: no test rents, spends or calls a provider."""
 from __future__ import annotations
 
 import io
