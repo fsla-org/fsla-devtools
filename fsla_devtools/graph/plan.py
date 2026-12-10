@@ -7,10 +7,11 @@ need set with their count, and how many of them are device actions (`placement.P
 each planned target done in its Build Event Protocol (a test's `testSummary`, cached runs among them; a device action's
 target's `targetCompleted`), the front door settles it with the placer (`Settler`); the placer settles a planned device
 action itself when it sees it end, a device action that is no requested target among them, which Bazel reports no
-completion of (`placement.Plan.done`); at the command's end the front door lets the plan go. Before a `bazel run` it sends the run
-target's own needs, which the terminal never meets (`fsla_devtools.needs.TERMINAL`): the placer refuses the run. A
-command is planned only where it asks for GPU work (the front door's `--gpu_work`, or a command naming its device work,
-`device_work`, whose rows the plan reuses): every other command serves no GPU platform, and runs no GPU step.
+completion of (`placement.Plan.done`); at the command's end the front door lets the plan go. Before a `bazel run` it
+sends the run target's own needs, which the terminal never meets (`fsla_devtools.needs.TERMINAL`): the placer refuses the
+run. A command is planned only where it asks for GPU work (the front door's `--gpu_work`, or a command naming its
+device work, `device_work`, whose rows the plan reuses): every other command serves no GPU platform, and runs no GPU
+step.
 
 The query is loading alone (no analysis), run in the command's own server with its startup options and rc files, so its
 packages are the build's own (measured on fsla's //...: 0.24-0.58 s warm, 3-4 s cold, which the build's own loading
