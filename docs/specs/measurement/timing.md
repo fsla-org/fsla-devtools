@@ -33,7 +33,12 @@ bazel build --gpu_work //measure:session_entmax    # measure on the platform the
 ```
 
 Its action runs the SESSION PROGRAM (`python -m fsla_devtools.timing.session --action DIR`, on the environment,
-`venv`) on its manifest. THE PROGRAM TAKES NO LOCK: its worker's entrypoint holds what the session's needs name for the
+`venv`) on its manifest. THE PROGRAM IS THE TARGET CONFIGURATION'S (Blake, 2026-12-10, below): the program and its
+runfiles -- each entry's bundle and the library it loads -- are built in the configuration a device test and a comparison
+batch build the same library in, never in the device platform's execution configuration, so one build of the library
+serves the tests, the batches, the instruments and the sessions; the action still runs on the platform its needs resolve,
+the program its executable (`tests/rules/program_config.bzl` holds it on an analysis of the action). THE PROGRAM TAKES
+NO LOCK: its worker's entrypoint holds what the session's needs name for the
 whole action ([the one worker](../router/worker.md#the-one-worker)) -- the card to itself under `gpu_exclusive`, the machine quiet under
 `host_quiet`, the clock locked under `gpu_clock_lock` -- and the program RECORDS THE CLOCK IT RAN AT: the level its
 worker locked (`fsla_devtools.locks.clock.locked`), or none, the card's own clocks (Blake, 2026-11-27: real-world
@@ -135,3 +140,7 @@ allowlist's `runs` names a session's program -- [bazel run](../graph/build-graph
 Blake (2026-11-27): "Ok, we can retain clock locking for targeting isolation or stuff like that I guess? Not to make claims about real world performance".
 
 Blake (2026-11-30): "so its not really a null gate, its a count of processes per bundle we distribute and average over. isnt that a better way? and you can just configure num_process 2,3, etc, default 1".
+
+Blake (2026-12-10), after a timing session compiled every arm of fsla's library a second time, "[for tool]" in the device
+platform's execution configuration, for 13 minutes without reaching the GPU: "This an unacceptable devloop. We need to stop
+until we know what the hell is going in"; then "Fix the compile slowness".

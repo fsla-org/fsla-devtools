@@ -230,10 +230,8 @@ def download(paths: list[str]) -> list[str]:
 
 
 def entries_query(pattern: str) -> str:
-    """The cquery of `pattern`'s exported entries, each once: in the target configuration only. A device_session's
-    program (`<name>.program`) is the session's tool, built for its executor, so every entry it names is configured a
-    second time, in the exec configuration -- the same label twice, which the bundle would read as two packages' one
-    name (T165: fsla's //measure:memory)."""
+    """The cquery of `pattern`'s exported entries, each once: in the target configuration, the one every reader of an
+    entry builds it in (a device session's program among them), so no label is read twice as two packages' one name."""
     return f'config(kind("_timing_entry rule", {pattern}), target)'
 
 

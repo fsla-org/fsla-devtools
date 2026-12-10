@@ -113,6 +113,11 @@ def _epoch(ctx):
     """The epoch of the session `ctx.attr.affinity` names (0 where it has none)."""
     return json.decode(ctx.configuration.default_shell_env.get(_EPOCHS_ENV, "{}")).get(ctx.attr.affinity, 0)
 
+#: THE SESSION PROGRAM IS THE TARGET CONFIGURATION'S (`_PROGRAM`), never the device platform's execution one: its runfiles hold
+#: the library its entries load, which the device tests and the batches build there, so one build serves them all; the action
+#: still runs on the platform its `device` group resolves (docs/specs/measurement/timing.md#timing)
+_PROGRAM = "target"
+
 def _run_session(ctx, measured, epoch = 0):
     """The session program on the device, writing `measured`: one device action."""
     own = device_backend(ctx)
@@ -136,7 +141,7 @@ _device_session = rule(
     implementation = _device_session_impl,
     exec_groups = DEVICE_EXEC_GROUPS | STORE_EXEC_GROUPS,
     attrs = STORE_ATTRS | {
-        "session": attr.label(mandatory = True, executable = True, cfg = config.exec(DEVICE),
+        "session": attr.label(mandatory = True, executable = True, cfg = _PROGRAM,
                               doc = "the session program the action runs (`_session_program`)"),
         "venv": VENV_ATTR,
     },
@@ -154,7 +159,7 @@ _device_action = rule(
     implementation = _device_action_impl,
     exec_groups = DEVICE_EXEC_GROUPS,
     attrs = {
-        "session": attr.label(mandatory = True, executable = True, cfg = config.exec(DEVICE),
+        "session": attr.label(mandatory = True, executable = True, cfg = _PROGRAM,
                               doc = "the action's program (`_session_program` of its rounds)"),
         "affinity": attr.string(mandatory = True, doc = "the session's affinity key, whose epoch keys the round"),
         "venv": VENV_ATTR,
