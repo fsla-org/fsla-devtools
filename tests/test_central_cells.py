@@ -213,8 +213,8 @@ class Decodes(unittest.TestCase):
             form.cell(None, **dict(STEP, tokens=0))
         with self.assertRaisesRegex(ValueError, "routing takes"):
             form.cell(None, **dict(STEP, routing={"topology": [64], "write": ["softmax"], "read": [["dense"]]}))
-        with self.assertRaisesRegex(ValueError, "one a read head of its group of 4"):
-            form.cell(None, **dict(STEP, group=4, routing=dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]])))
+        with self.assertRaisesRegex(ValueError, "a cycle of them its group of 3 reads by"):
+            form.cell(None, **dict(STEP, group=3, routing=dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]])))
         with self.assertRaisesRegex(ValueError, "permutation of its 2 levels"):
             form.cell(None, **dict(STEP, order=[0, 0]))
         with self.assertRaisesRegex(ValueError, "reads none of"):
@@ -275,10 +275,10 @@ class Decodes(unittest.TestCase):
         self.assertTrue(all(bool((w == 0).all()) for w in drawn.write))
         self.assertEqual({int(n) for n in (drawn.read[1] != 0).sum(-1).flatten()}, {4})
         heads = form.cell(None, **dict(STEP, group=4, H=2, B=2,
-                                       routing=dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]] * 2)))
+                                       routing=dict(ALT_K4, read=[["dense", "k4"], ["k4", "dense"]])))
         drawn = decode.realize(heads, device="cpu")
         self.assertEqual([tuple(x.shape) for x in drawn.read], [(2, 1, 8, 64)] * 2)
-        #: read head g of every write head is the g-th tuple's: level 0 dense on even heads, k4 on odd
+        #: read head g of every write head reads by the cycle's tuple g mod 2: level 0 dense on even heads, k4 on odd
         counts = (drawn.read[0] != 0).sum(-1)
         self.assertEqual({int(n) for n in counts[:, :, 0::2].flatten()}, {64})
         self.assertEqual({int(n) for n in counts[:, :, 1::2].flatten()}, {4})

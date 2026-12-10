@@ -16,7 +16,7 @@ including the state's backing), `layer.json` (a layer's hidden states and values
 producer is built with), `producer.json` (one routing level's logits at a logit gain), `qkv.json` (attention's
 queries, keys and values) and `decode.json` (one decode step's input, or a chain of steps a token each: the token's routing at a stated density
 -- `dense`, `k<n>` live digits or `zero` (none) a level-side -- on its write heads and the `group` read heads a write
-head, one read tuple every head reads by or one a read head where they differ, its values, the state's declared level
+head, one read tuple every head reads by or, where they differ, a cycle of tuples its heads read by in turn, its values, the state's declared level
 order where it states one (`order`), and the state it steps from, `fresh` or `carried`). A cell's routing is stated in FSLA's own terms -- the topology, what the
 write side does on each level, what each read head of a group does -- so a layer, a carry and a decode cell state it the
 same way. A layer's or a decode cell's routing no wiring word spells -- its levels' operators differ, or its read heads
