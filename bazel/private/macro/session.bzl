@@ -31,7 +31,7 @@ def _device_session_impl(name, visibility, entries, needs, venv, workspace, cloc
             fail("%s: split_store is a timing session of one action" % name)
         key = "@%s//%s:%s" % (workspace or native.module_name(), native.package_name(), name)
         session_program_rule(name = name + ".program", visibility = visibility, entries = entries, rounds = rounds, **program)
-        device_action_rule(name = name + ".measured", session = ":%s.program" % name, venv = venv, affinity = key,
+        device_action_rule(name = name + ".measured", visibility = visibility, session = ":%s.program" % name, venv = venv, affinity = key,
                        tags = ["manual"], **device_routing(name, needs, timeout_s, clock_mhz, affinity = key))
         session_show_rule(name = name, visibility = visibility, measured = ":%s.measured" % name, venv = venv, tags = ["manual"],
                       target_compatible_with = routing["target_compatible_with"])
@@ -55,7 +55,7 @@ def _device_session_impl(name, visibility, entries, needs, venv, workspace, cloc
         part = "%s.action%d" % (name, i)
         session_program_rule(name = part + ".program", visibility = visibility, entries = entries, rounds = each, first_round = i * each,
                          stopping = "fixed", **program)
-        device_action_rule(name = part, session = ":%s.program" % part, venv = venv, affinity = key, tags = ["manual"], **routing)
+        device_action_rule(name = part, visibility = visibility, session = ":%s.program" % part, venv = venv, affinity = key, tags = ["manual"], **routing)
         parts.append(":" + part)
     session_rounds_rule(name = name, visibility = visibility, rounds = parts, venv = venv, **stored)
 
