@@ -62,7 +62,7 @@ THE RULE, for each step the router asks about (`Placer.place`):
    end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
    ends, or its last activity, plus its idle hold, never before now), each within its cap -- at its price, a cold one
    its start's billed part (billing begins to first step) and the run (`price`, the provider's source of truth, cached a
-   day; 0 while monthly credits cover the step's worst case, the list price after). The smallest wins; ties go to the
+   day, at the provider's own price). The smallest wins; ties go to the
    routes' order (the desk, BuildBuddy, then the machine config's). A provider that must start is started
    on demand (`bazel --gpu start`, detached), for a GPU step alone: CPU work goes to a box already up.
 3. NOTHING LEFT: the router refuses the step at dispatch, naming each executor's reason.
@@ -143,9 +143,8 @@ STEP_FAULT_SECS = 600
 #: executor faults; the client is told FAILED_PRECONDITION naming each missing input, uploads them again and retries
 #: (Bazel's own retrier, with its backoff), so the refusal never counts toward `STEP_FAULT_SECS`'s cap
 NO_STORE_UP = "are in no store that is up"
-#: how long a price, the month's credits and a reconciliation hold before they are read again
+#: how long a price and a reconciliation hold before they are read again
 PRICE_SECS = 86400
-CREDITS_SECS = 600
 #: a placement the router never reported the end of is let go this long after its worst case would have ended
 RESERVE_GRACE_SECS = 600
 #: T320: a hold whose Bazel client (the front door's process, `PID_HEADER`) is gone is let go -- the fork's report of a
@@ -984,7 +983,6 @@ class Placer:
         #: each step's attempts that ended without a result, by its command's digest: (when, the fault), the latest
         #: `MAX_RETRIES` + 1 kept, cleared by a result
         self.step_faults: dict[str, list[tuple[float, str]]] = {}
-        self.credits: dict[str, tuple[float, float]] = {}
         #: when each start under way should have its worker ready
         self.ready: dict[str, float] = {}
         #: when each executor's last step ended (the marginal money's idle end), this placer's own knowledge
@@ -1053,7 +1051,7 @@ class Placer:
     def reload(self) -> bool:
         """THE MACHINE CONFIG READ AGAIN where its file changed (`watch`): the executors' settings -- a provider's prices,
         caps and book, BuildBuddy's plan, the desk's slots, the copy rates, the time value -- replaced in place, the
-        steps placed and the starts, faults and history kept; the cached prices of a provider, its credits and its hold
+        steps placed and the starts, faults and history kept; the cached prices of a provider and its hold
         read again. The executors themselves are the router's NativeLink's: a config that adds or drops one restarts the
         router (`router.ensure`), and an executor this NativeLink does not route to is never asked about. Whether it
         read the config again."""
@@ -1082,7 +1080,6 @@ class Placer:
         self._derived(routing)
         self.holds.clear()
         self.reserved.indexes.clear()
-        self.credits.clear()
         self.keys.clear()
         self._log("reload", {"config": str(self.watch), "executors": list(entries)})
         return True
@@ -1182,31 +1179,6 @@ class Placer:
         if fault and self.now() - fault[0] < FAULT_SECS:
             return f"unhealthy for {FAULT_SECS} s after a fault {self.now() - fault[0]:.0f} s ago: {fault[1]}"
         return None
-
-    def _credits_left(self, entry: dict, book: Any) -> float | None:
-        provider = entry["provider"]
-        if not hasattr(provider, "credits"):
-            return None
-        kind = entry["kind"]
-        #: only what `refresh_credits` read, never a call to the provider: Modal's summary takes seconds, and a place
-        #: waiting on it held every other (T342); none read yet counts none
-        cached = self.credits.get(kind)
-        return max(0.0, (cached[1] if cached else 0.0) - sum(r.worst for r in self.reserved.values() if r.kind == kind))
-
-    def refresh_credits(self) -> None:
-        """Each provider's credits left, read from its API (`credits`, slow, never under the placer's lock) and kept for
-        `_credits_left`; one that does not answer counts none until the next read."""
-        for entry in list(self.entries.values()):
-            #: a provider's credits and price are read once, by its first box's entry (`max_boxes`)
-            if entry["kind"] in HERE or entry["name"] != entry["kind"] or not hasattr(entry["provider"], "credits"):
-                continue
-            kind, provider = entry["kind"], entry["provider"]
-            try:
-                found = float(provider.credits(self._book(entry).month()))
-            except (OSError, SystemExit, ValueError, KeyError) as unread:
-                print(f"placer: {kind}'s credits unread ({unread}); none counted", file=sys.stderr, flush=True)
-                found = 0.0
-            self.credits[kind] = (self.now(), found)
 
     def _hold(self, entry: dict, book: Any, state: dict) -> float:
         """A warm box's idle hold, seconds (the minder's, `gpu.mind`), read again after `HOLD_SECS`."""
@@ -1505,11 +1477,6 @@ class Placer:
                            f"this step's worst case ${out.worst:.2f}")
                 return out
         out.price_dph, out.price_source = self.prices.get(kind, settings, provider, now)
-        credits = self._credits_left(entry, book)
-        effective = 0.0 if credits is not None and out.worst <= credits else out.price_dph
-        if credits is not None:
-            out.price_source += f"; credits ${credits:.2f} left this month" + (" cover it: priced at 0"
-                                                                               if effective == 0 else ": list price")
         if out.warm:
             #: MARGINAL MONEY (Blake, 2026-11-29): a box already up costs only the time the step extends its life -- its
             #: idle end after the step less its idle end before it. Its idle end is when it last works (its steps'
@@ -1525,9 +1492,9 @@ class Placer:
             idle_end = min(max(now, busy + hold), cap_end)
             new_end = min(max(idle_end, begin + out.expected + hold), cap_end)
             out.extends = max(0.0, new_end - idle_end)
-            out.money = effective / 3600.0 * out.extends
+            out.money = out.price_dph / 3600.0 * out.extends
         else:
-            out.money = effective / 3600.0 * (out.start_billed + out.expected)
+            out.money = out.price_dph / 3600.0 * (out.start_billed + out.expected)
         out.time_cost = s.value / 3600.0 * (out.start_wait + out.queue_wait + out.transfer + out.expected)
         out.total = out.time_cost + out.money
         out.ok = True
@@ -2235,13 +2202,8 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
     threading.Thread(target=refresh, daemon=True, name="placer refresh").start()
 
     def upkeep() -> None:
-        """What a request never waits on (T342): the credits read every `CREDITS_SECS`, the history written every
-        `HISTORY_WRITE_SECS`."""
-        credits_at = 0.0
+        """What a request never waits on: the history, written every `HISTORY_WRITE_SECS`."""
         while True:
-            if time.monotonic() - credits_at >= CREDITS_SECS:
-                credits_at = time.monotonic()
-                placer.refresh_credits()
             try:
                 placer.history.flush()
             except OSError as unwritten:

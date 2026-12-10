@@ -62,7 +62,7 @@ candidate the blobs and bytes its reads lack, `absent` in the place request, and
    ends, else its last step's end, plus its idle hold, never before now), each within its cap: a step inside the idle
    window still moves the end, since the minder restarts the hold after it -- at its price; a cold
    one its start's billed part (the median from billing's start to the first step) and the run, at its price
-   (`price()`, 0 while Modal's monthly credits cover the step's worst case, the list price after); the smallest wins,
+   (`price()`, each provider's own, Modal's included: its monthly credits are spend like any other); the smallest wins,
    ties to the routes' order (the desk, BuildBuddy, then the machine config's). A provider that must start is started
    on demand for a GPU step (`bazel --gpu --provider KIND start --for-secs <timeout>`, detached; its log
    `router/start-<kind>.log`), never for CPU work;
@@ -135,12 +135,11 @@ against it), only the kinds of slot the step asks of are looked at, `_expire` sc
 the clients are due a look (`CLIENT_LOOK_SECS`), and a place record lists the last `QUEUED_LOGGED` operations queued
 ahead and their count, not every one: a place costs 0.2 ms at 100 steps in flight and at 3,000, and the 2,900-place burst
 answers in 3.3 s, the slowest place 92 ms. **Nothing slow runs under the lock or on a request**: the providers' prices
-and billed totals are the refresh thread's (`Placer.refresh`), Modal's credits (`credits`, a call of seconds) are read by
-the upkeep thread every `CREDITS_SECS` (`Placer.refresh_credits`; none read counts none, the list price) and the steps'
-durations are written by it every `HISTORY_WRITE_SECS` from a snapshot (`History.flush`: 90 ms of the 2.5 MB file, no
+and billed totals are the refresh thread's (`Placer.refresh`), the steps'
+durations are written by the upkeep thread every `HISTORY_WRITE_SECS` from a snapshot (`History.flush`: 90 ms of the 2.5 MB file, no
 longer under the lock). A client gone before its answer (`BrokenPipeError`, a closed socket) is counted and said once
 (`Placer.client_left`), never a traceback a request. Tests (`tests/test_placement.py`, `Burst`): a burst answers every
-place inside the client's 10 s; a credits read, a price read and a history write that hang delay no place.
+place inside the client's 10 s; a price read and a history write that hang delay no place.
 
 **The runaway guards** (Blake asked how spend is bounded): the budget filter above; at most two retries of one step
 across providers (`placement.MAX_RETRIES`), only for an attempt that ended without a result -- a lost worker, no
@@ -159,3 +158,5 @@ contract's FOCUS export (`billing v1alpha1 one-time-export`, where its entry nam
 ## Why
 
 Blake (2026-12-01): "the bb is not a hard stop".
+
+Blake (2026-12-10): "Remove the thing that counts modal as free, just count it's credits like any spend".
