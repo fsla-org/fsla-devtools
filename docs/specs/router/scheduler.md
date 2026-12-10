@@ -44,8 +44,9 @@ test filters are not read, so they count more steps than run; where that is so, 
 
 **Done as Bazel reports it** (`plan.Settler`). A planned step that never reaches the router -- a cached test, one a
 filter dropped -- must not keep a box, so the front door reads Bazel's own Build Event Protocol as it is written
-(`--build_event_json_file`, a file of the machine's scratch the front door adds and removes; where the command names its
-own it reads that one): each planned device test's `testSummary` (its every run and shard, cached ones among them) and
+(`--build_event_json_file`, a file of the machine's scratch the front door adds, before the command's `--` where it has
+one, and removes; where the command names its own it reads that one, and one an rc file names is replaced by the front
+door's: a planned command's build-event file is the front door's, Blake 2026-12-09: "ok"): each planned device test's `testSummary` (its every run and shard, cached ones among them) and
 each planned device action's target's `targetCompleted` settle it with the placer (`settle`, by need set, every 0.5 s;
 the placer logs what is left). A device action that is no requested target reports no completion of its own, and is
 done at the command's end. At its end the front door lets the plan go (`unschedule`); a plan whose front door is gone
