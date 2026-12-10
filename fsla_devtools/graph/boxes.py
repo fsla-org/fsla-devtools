@@ -32,8 +32,6 @@ Which provider runs a step is the router's at dispatch (Blake, 2026-11-29: place
 expected cost: fsla_devtools.graph.placement); no provider is ranked over another.
 
 What a provider may add (fsla_devtools.graph.gpu reads each where it is present):
-- `credits(month_used) -> dollars left | None`: the month's credits left, which price its steps at 0 while they cover a
-  step's worst case (Modal's monthly credits; list price after);
 - `limits() -> {"run", "month"}`: a start's own cap and the calendar month's, in dollars, besides the book's ceiling;
 - `ends_at_cap`: the provider itself ends a box at its start's minutes (Modal's sandbox timeout), so its worst case is
   the cap and a minute, not the five a box's guest power-off and watchdog may take;
