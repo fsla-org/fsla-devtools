@@ -6,7 +6,9 @@ action's `device` group (bazel/private/build/gpu.bzl's `needs_constraints`) -- a
 need set with their count (`placement.Placer.schedule`). As Bazel reports each planned target done in its Build Event
 Protocol (a test's `testSummary`, cached runs among them; a device action's target's `targetCompleted`), the front door
 settles it with the placer (`Settler`); at the command's end it lets the plan go. Before a `bazel run` it sends the run
-target's own needs, which the terminal never meets (`fsla_devtools.needs.TERMINAL`): the placer refuses the run.
+target's own needs, which the terminal never meets (`fsla_devtools.needs.TERMINAL`): the placer refuses the run. A
+command is planned only where it asks for GPU work (the front door's `--gpu_work`, or a command naming its device work,
+`device_work`, whose rows the plan reuses): every other command serves no GPU platform, and runs no GPU step.
 
 The query is loading alone (no analysis), run in the command's own server with its startup options and rc files, so its
 packages are the build's own (measured on fsla's //...: 0.24-0.58 s warm, 3-4 s cold, which the build's own loading
@@ -99,6 +101,20 @@ def patterns(rest: list[str], workspace: Path | None = None) -> tuple[list[str],
 
 def _wild(pattern: str) -> bool:
     return pattern.endswith("...") or pattern.endswith(":all") or pattern.endswith(":*") or pattern.endswith(":all-targets")
+
+
+def device_work(head: list[str], command: str, rest: list[str], workspace: Path) -> list[Step]:
+    """A COMMAND THAT NAMES ITS DEVICE WORK (Blake, 2026-12-10: GPU work is opt-in, asked by the front door's flag or by
+    naming device targets directly): the targets declaring a need in the closure of the targets the command names, where
+    EVERY positive pattern names a target -- no wildcard (`...`, `:all`, `:*`) -- read by the plan's own query; none where a
+    pattern is a wildcard, where it names none, or where the query fails. A run's target is its first pattern (the words
+    after its `--` are the program's)."""
+    positive, negative = patterns(rest, workspace)
+    if command == "run":
+        positive, negative = positive[:1], []
+    if not positive or any(_wild(p) or "..." in p for p in positive):
+        return []
+    return query(head, expression(positive, negative)) or []
 
 
 def expression(positive: list[str], negative: list[str], closure: bool = True) -> str:
@@ -296,10 +312,12 @@ class Planned:
                 self.bep.unlink()
 
 
-def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, workspace: Path) -> Planned | None:
-    """THE PLAN of a build or test (the module's docstring), recorded with the router's placer, or None where there is
-    none to make: no box among the router's executors, no pattern read, a query that failed, no GPU step, a router that
-    predates the scheduler."""
+def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, workspace: Path,
+          rows: list[Step] | None = None) -> Planned | None:
+    """THE PLAN of a build or test that asks for GPU work (the module's docstring), recorded with the router's placer, or
+    None where there is none to make: no box among the router's executors, no pattern read, a query that failed, no GPU
+    step, a router that predates the scheduler. `rows`: the query's rows where the front door has read them already
+    (`device_work`)."""
     from fsla_devtools import config
 
     if not _ask({"op": "schedule", "probe": True}).get("boxes"):
@@ -307,7 +325,7 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
     positive, negative = patterns(rest, workspace)
     if not positive:
         return None
-    rows = query(head, expression(positive, negative))
+    rows = rows or query(head, expression(positive, negative))
     if rows is None:
         return None
     steps = select(rows, command, rest)
@@ -325,4 +343,4 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
 
 
 __all__ = ["BEP_FLAG", "DEVICE_GROUP", "PLAN_SECS", "Planned", "Settler", "Step", "TEST_GROUP", "begin", "check_run",
-           "counts", "expression", "parse", "patterns", "query", "select"]
+           "counts", "device_work", "expression", "parse", "patterns", "query", "select"]

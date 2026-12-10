@@ -20,9 +20,7 @@ and the checks tagged `commit` ([below](#the-commit-hook)).
 A target says what it is by its tags, set in the rule or the macro that makes it, so a new target is tagged by
 construction and never by a list; a run filters the whole graph by them. No target groups tests: the aggregates check
 (`fsla_devtools.aggregates`, `repo_checks`' `aggregates`, or `aggregates_test` in a workspace with no environment of this
-module's) refuses a `test_suite` and a filegroup of tests that the repository's allowlist does not name with why. A target that reaches a device-routed target is `manual` or a test
-tagged `gpu`: `bazel run //:checks.device_tags` (`fsla_devtools.device_tags`, `repo_checks`' `device_tags`) refuses the target that is
-neither, unless the repository's allowlist names it with why. Every
+module's) refuses a `test_suite` and a filegroup of tests that the repository's allowlist does not name with why. Every
 repository uses this vocabulary and cites this section:
 
 | Tag | What carries it | Set by |
@@ -37,12 +35,16 @@ repository uses this vocabulary and cites this section:
 bazel test //... --build_tests_only --test_tag_filters=lint          # every lint
 bazel test //... --build_tests_only --test_tag_filters=commit        # what the commit hook runs
 bazel test //... --build_tests_only --test_tag_filters=unit,-gpu     # the host's unit tests
-bazel test //... --build_tests_only --test_tag_filters=gpu           # the device's, where the machine serves them
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=gpu   # the device's: GPU work is asked for
 ```
 
 A filter keeps a test that carries at least one of its tags and none of its excluded ones (`-gpu`), and `--build_tests_only`
 builds the selected tests alone (without it `//...` builds every target). The filter applies to what the pattern found, so a
 `manual` target stays out of `//...` whatever its tags: it is run by naming it. A filter still loads every package.
+GPU WORK IS OPT-IN ([GPU routing](../specs/router/gpu-routing.md#gpu-work-is-opt-in)): a command serves no GPU platform
+unless it asks -- the front door's `--gpu_work`, or a command whose every pattern names a target that reaches a device
+target -- so a plain or tag-filtered command skips every device target and every target with one among its dependencies,
+as the gate does, and starts no box.
 
 <a id="the-commit-hook"></a>
 ## The commit hook

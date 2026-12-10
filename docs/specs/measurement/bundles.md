@@ -32,8 +32,8 @@ is moved to release.
 bazel --bundle candidate PATH      # build the candidate's bundle from the checkout at PATH, and point this checkout at it
 bazel --bundle reference           # build the pinned commit's
 bazel --bundle baseline [PATH|SHA] # a baseline's: a checkout's, a commit's, or the remote ref's head
-bazel build //measure:session --repo_env=FSLA_CANDIDATE=PATH   # builds the candidate's bundle first, then measures
-bazel build //measure:session --repo_env=FSLA_CANDIDATE=PATH --repo_env=FSLA_BASELINE=SHA_OR_PATH
+bazel build --gpu_work //measure:session --repo_env=FSLA_CANDIDATE=PATH   # builds the candidate's bundle first, then measures
+bazel build --gpu_work //measure:session --repo_env=FSLA_CANDIDATE=PATH --repo_env=FSLA_BASELINE=SHA_OR_PATH
 ```
 
 **The build** (the front door's `--bundle NAME [PATH]`). A commit is checked out once under the cache

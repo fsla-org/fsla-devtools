@@ -110,8 +110,8 @@ device_session = macro(
     or mounts no store, refuses it by name; it is `manual`, so only a build naming it measures.
 
     `split_store` (one action, a timing session; Blake, 2026-12-05: the iterative run prints, the store is its own target):
-    `bazel build :<name>` measures and PRINTS the times (`fsla_devtools.timing.show`), storing nothing, so a tree with
-    uncommitted changes is measured; `bazel build :<name>.store` stores that same action's sample at the session's label,
+    `bazel build --gpu_work :<name>` measures and PRINTS the times (`fsla_devtools.timing.show`), storing nothing, so a tree with
+    uncommitted changes is measured; `bazel build --gpu_work :<name>.store` stores that same action's sample at the session's label,
     refusing uncommitted changes as every store does.
 
     `members = {"<key>": "<entry label>", ...}` (in place of `entries`, one of the two; the keys unique, letters, digits, `_` and `-`)

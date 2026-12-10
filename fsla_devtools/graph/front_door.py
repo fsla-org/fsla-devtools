@@ -25,8 +25,12 @@ action does not run on.
 
 It writes the machine's EXECUTION PLATFORMS (`fsla_devtools.graph.platforms`) into the workspace's rc, where the workspace
 depends on this module or is it: Bazel's host platform first, then this machine's device (`machine.devices`), the remote GPU
-platforms (`router.gpu_platforms`, while an executor is set), and the need sets they serve (`//platforms:served`), so a
-device test routed by its needs runs on the first platform that has them and a machine with none skips it.
+platforms (`router.gpu_platforms`, while an executor is set). GPU WORK IS OPT-IN (Blake, 2026-12-10: "why is this something
+that this check has to do vs our gate run configuration just detecting and blokcing anythgin that depends on gpu"): the
+need sets those platforms serve (`//platforms:served`) are served only to a command that asks (`gpu_work`) -- by the front
+door's `--gpu_work`, or by naming its device targets, no wildcard -- so a device test routed by its needs runs on the first
+platform that has them, and every other command serves none, as the gate does: a device target, and every target that has
+one among its dependencies, is skipped by a pattern and refused by name.
 
 Every action runs on the router's workers (Blake, 2026-11-29: one development path): the desk's own, in the one image's
 containers, and the providers' (fsla_devtools.graph.worker); the machine rc's spawn strategy is the remote one, and an
@@ -427,7 +431,8 @@ def _run(argv: list[str], err=None, command: str | None = None, out=None) -> tup
     an interrupt reaches it too (one process group), and it stops its server's work.
     Its stderr passes through as it is written (a terminal gets a pseudo-terminal, so Bazel's progress is what it was)
     and, where it ends in a refusal of a device test no platform serves, the hint after it
-    (`fsla_devtools.graph.platforms.unserved_hint`). `err` is where stderr goes, a binary stream (default the real one).
+    (`fsla_devtools.graph.platforms.unserved_hint`: the opt-in, where the command did not ask for GPU work). `err` is
+    where stderr goes, a binary stream (default the real one).
     ITS STDOUT passes through as well, to `out` (default the real one), and is kept and returned too: Bazel's client
     prints on its stdout the output of the actions it ran (a build action's own printed lines, the store step's
     `stored:` line among them), and on its stderr only the `INFO: From <action>:` header over them."""
@@ -469,7 +474,7 @@ def _run(argv: list[str], err=None, command: str | None = None, out=None) -> tup
     if announcer:
         announcer.finish()
     if code:
-        hint = platforms.unserved_hint(keep.decode(errors="replace"))
+        hint = platforms.unserved_hint(keep.decode(errors="replace"), platforms.serves(argv))
         if hint:
             out_err.write(f"{hint}\n".encode())
             out_err.flush()
@@ -562,6 +567,54 @@ def with_flags(rest: list[str], flags: list[str]) -> list[str]:
     return [*rest[:at], *flags, *rest[at:]]
 
 
+#: THE COMMANDS A GPU PLATFORM IS SERVED TO WHERE THEY ASK: those that configure targets
+ANALYSES = ("build", "test", "run", "cquery", "aquery")
+#: the gate's configuration (bazel/gate.bazelrc), which serves no GPU platform whatever the command asks
+GATE_CONFIG = "gate"
+
+
+def gated(rest: list[str]) -> bool:
+    """Whether a command's arguments (before its `--`) name the gate's configuration (`--config=gate`, `--config gate`)."""
+    words = rest[:rest.index("--")] if "--" in rest else rest
+    return any(w == f"--config={GATE_CONFIG}" or (w == "--config" and nxt == GATE_CONFIG)
+               for w, nxt in zip(words, [*words[1:], None], strict=True))
+
+
+def gpu_work(head: list[str], command: str | None, rest: list[str], asked: bool | None,
+             workspace: Path) -> tuple[list[str], list[plan.Step] | None]:
+    """GPU WORK IS OPT-IN (Blake, 2026-12-10: "so did it fix it by tagging thigns incorreclty? saying they need gpu when
+    they dont?"; shown the default of no GPU unless a command asks: "ok"): the flags that serve this machine's GPU platforms
+    to the command (`platforms.served_flags`), and the plan's rows where the front door read them, or none. A command asks
+    by the front door's `--gpu_work` (`asked`), or by NAMING ITS DEVICE WORK -- a build, test or run whose every pattern
+    names a target, no wildcard, one of which has a device target in its closure (`plan.device_work`, the plan's own
+    query); `--nogpu_work` asks for none. The gate's configuration serves none (`--gpu_work` beside it is refused), and a
+    command that asks for none serves none: a device target is skipped by its pattern and refused by name, the refusal's
+    hint naming the flag (`platforms.unserved_hint`). What it serves is said on the command's own output."""
+    if asked and command not in ANALYSES:
+        raise SystemExit(f"front door: {platforms.GPU_WORK_FLAG} serves GPU platforms to a command that configures "
+                         f"targets ({', '.join(ANALYSES)}), not `{command}`")
+    if asked and gated(rest):
+        raise SystemExit(f"front door: {platforms.GPU_WORK_FLAG} with --config={GATE_CONFIG}: the gate serves no GPU "
+                         f"platform; a device target is built by a command of its own with {platforms.GPU_WORK_FLAG}")
+    if asked is False or command not in ANALYSES or gated(rest):
+        return [], None
+    rows = None
+    if not asked:
+        if command not in (*BUILDS, *TESTS, *RUNS):
+            return [], None
+        rows = plan.device_work(head, command, rest, workspace)
+        if not rows:
+            return [], None
+        labels = sorted({s.label for s in rows})
+        more = f" and {len(labels) - 1} more" if len(labels) > 1 else ""
+        print(f"gpu: this command names its device work ({labels[0]}{more}): this machine's GPU platforms are served, "
+              f"as {platforms.GPU_WORK_FLAG} serves them", file=sys.stderr, flush=True)
+    else:
+        print(f"gpu: {platforms.GPU_WORK_FLAG}: this machine's GPU platforms are served to this command",
+              file=sys.stderr, flush=True)
+    return platforms.served_flags(), rows
+
+
 def gpu_action(argv: list[str]) -> str | None:
     """The action of `bazel --gpu [--provider KIND] ACTION ...`: its first word that is neither an option nor
     `--provider`'s value."""
@@ -642,6 +695,8 @@ def main(argv: list[str], workspace: Path) -> int:
     rest, urgency = placement.urgency_flags(rest)
     #: ITS OWN IDLE HOLD (`--gpu_idle_hold_min=<minutes>`, 0: none): how long a box its steps ran on stays after its last
     rest, hold = placement.idle_hold_flags(rest)
+    #: ITS OPT-IN TO GPU WORK (`--gpu_work`, the front door's own: `gpu_work`)
+    rest, asked = platforms.gpu_work_flag(rest)
     #: WHAT IT UNDERSTOOD of either, on the command's own output, before the build's
     for line in placement.understood(urgency, hold):
         print(line, file=sys.stderr, flush=True)
@@ -681,6 +736,8 @@ def main(argv: list[str], workspace: Path) -> int:
     head = [real, *startup, *build_limit.startup(workspace), f"--bazelrc={machine_rc()}", f"--bazelrc={GATE_RC}",
             *([f"--bazelrc={own}"] if own else [])]
     build_limit.hold(workspace, head, command)
+    #: THE GPU PLATFORMS SERVED, to a command that asks alone (`gpu_work`)
+    served, rows = gpu_work(head, command, rest, asked, workspace)
     if command in RUNS:
         #: THE MACHINE SCHEDULER'S CHECK OF A RUN (`plan.check_run`): its program starts on the terminal, which offers
         #: no capability, so a run target that declares a need is refused before Bazel builds it
@@ -695,10 +752,10 @@ def main(argv: list[str], workspace: Path) -> int:
             workspace_rc(workspace)  #: the same file, rewritten: the client reads it again
             return head
 
-        #: THE COMMAND'S PLAN (`plan.begin`): its GPU steps by need set, sent to the router's scheduler before Bazel
-        #: runs it, settled as Bazel reports them done and let go at its end
-        planned = plan.begin(head, command, rest, announce, os.getpid(), workspace) if announce else None
+        #: THE COMMAND'S PLAN (`plan.begin`), where it asked for GPU work: its GPU steps by need set, sent to the
+        #: router's scheduler before Bazel runs it, settled as Bazel reports them done and let go at its end
+        planned = plan.begin(head, command, rest, announce, os.getpid(), workspace, rows) if announce and served else None
         with planned or contextlib.nullcontext():
-            return building(head, command, with_flags(rest, planned.flags if planned else []), announce,
+            return building(head, command, with_flags(rest, [*served, *(planned.flags if planned else [])]), announce,
                             restart if own else None)
-    os.execv(real, [*head, *([command] if command else []), *rest])
+    os.execv(real, [*head, *([command] if command else []), *with_flags(rest, served)])

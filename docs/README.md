@@ -3,7 +3,7 @@
 Docs are three kinds, and a fact is stated once, by the doc that owns it:
 
 - Rules -- what every change in a rule's paths must do. The rules every repository inherits live once, in
-  `fsla_devtools/rules/shared/`: [the documentation rules](specs/docs/rules-and-specs.md), the agent rules and the [Bazel rules](../fsla_devtools/rules/shared/build/) (sixteen pages for every repository's BUILD files, `.bzl` files and rc files). This
+  `fsla_devtools/rules/shared/`: [the documentation rules](specs/docs/rules-and-specs.md), the agent rules and the [Bazel rules](../fsla_devtools/rules/shared/build/) (fifteen pages for every repository's BUILD files, `.bzl` files and rc files). This
   repository's own: [who owns what](rules/structure/ownership.md), the page every repository cites.
 - [`specs/`](specs/) -- what something is, by topic, and the owner's why: process ([process](specs/process/)), the docs
   machinery ([docs](specs/docs/)), measurement ([measurement](specs/measurement/)), the results store

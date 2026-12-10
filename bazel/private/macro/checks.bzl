@@ -1,5 +1,5 @@
 """THE STANDARD CHECKS OF A REPOSITORY (`repo_checks`, a symbolic macro), declared once: the Bazel release, the front door stub, the ruff run, the
-declarations, the rules, the doc references, the Starlark layout, the stray files, the aggregates check, the device tags check, the hermetic check
+declarations, the rules, the doc references, the Starlark layout, the stray files, the aggregates check, the hermetic check
 over them and the repository's own `targets`, and `//:checks.results`, the store's command line. Each check carries its tags
 (docs/guides/gate.md#the-tags): every one `lint`, and those cheap enough for every commit `commit` (`COMMIT`), which the
 commit hook runs.
@@ -30,7 +30,6 @@ load("//bazel/private/build:common.bzl", "VENV_ATTR")
 load("//bazel/private/build:stub.bzl", "copy_test")
 load("//bazel/private/build:tool.bzl", "tool_run")
 load(":checkout.bzl", "checkout_test", "docrefs_test")
-load(":device_tags.bzl", "device_tags_expression")
 load(":hermetic.bzl", "hermetic_test")
 load(":layout.bzl", "starlark_layout_test")
 load(":stub.bzl", "stub_test")
@@ -38,7 +37,7 @@ load(":tree.bzl", "stray_files_test", "tree_test")
 
 #: every check the macro declares, by its suffix
 CHECKS = ["bazelversion", "stub", "hook_pre_commit", "hook_pre_push", "hook_rules", "ruff", "declarations", "rules", "docrefs", "starlark_layout", "stray_files", "aggregates",
-          "device_tags", "results"]
+          "results"]
 
 #: THE CHECKS THE COMMIT HOOK RUNS (the `commit` tag): source-level lints that read the tree alone, cheap and never red
 #: mid-work; not ruff (a file half written) nor the stray files (a file before its target), nor the doc references (an edit
@@ -77,7 +76,6 @@ def _repo_checks_impl(
         version,
         aggregates,
         with_aggregates,
-        device_tags,
         hooks,
         rules_hook,
         skip):
@@ -120,9 +118,6 @@ def _repo_checks_impl(
     if "aggregates" in declared:
         checkout_test(name = here("aggregates"), size = "small", anchor = "//:MODULE.bazel", venv = venv, tags = _tags("aggregates"),
                       cmd = ["python3", "-m", "fsla_devtools.aggregates", "--allow", json.encode(aggregates)])
-    if "device_tags" in declared:
-        tool_run(name = here("device_tags"), module = "fsla_devtools.device_tags", venv = venv,
-                 args_ = ["--expression", device_tags_expression("//..."), "--allow", json.encode(device_tags)])
     if "results" in declared:
         tool_run(name = here("results"), module = "fsla_devtools.results", venv = venv)
     if "hermetic" not in skip:
@@ -159,7 +154,6 @@ repo_checks = macro(
         "version": attr.label(allow_single_file = True, doc = "the file the Bazel release check reads; none: `.bazelversion`"),
         "aggregates": attr.string_dict(configurable = False, doc = "the aggregates the repository keeps, each key (`//pkg:name`, or `<file>:<macro>`) with why (fsla_devtools.aggregates)"),
         "with_aggregates": attr.bool(configurable = False, doc = "declare the aggregates check"),
-        "device_tags": attr.string_dict(configurable = False, doc = "the targets the device tags check lets reach a device though neither `manual` nor `gpu`, each label with why (fsla_devtools.device_tags)"),
         "hooks": attr.string(configurable = False, doc = "the label of the folder `core.hooksPath` names (`\"//:.githooks\"`); none declares no hook checks"),
         "rules_hook": attr.label(allow_single_file = True, doc = "the script the rules hook runs; none declares no check"),
         "skip": attr.string_list(configurable = False, doc = "suffixes of `CHECKS` the repository does not declare through this macro"),

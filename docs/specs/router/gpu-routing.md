@@ -86,16 +86,27 @@ another: every GPU platform carries its architecture and grants (the routing pro
 memory), so a pass on the desk's card is keyed on that card and driver, and one on a pool on that pool. No device test
 reads `@host_gpu`'s identity file. Bazel's host platform carries none of them, so no action without a GPU moves.
 
-**A machine that serves no platform for a test skips it.** The front door sets `//platforms:served` to every need set
-one of the registered GPU platforms satisfies (each non-empty subset of a platform's architecture and grants, named by
-its needs in `NEEDS`' order joined by `+`: `sm_86+gpu_exclusive`), and every device test is `target_compatible_with`
-its own: a pattern skips a test none serves (`SKIPPED`), and a run that names it is refused by
-Bazel: `Target //tests/unit:test_planner_device is incompatible ... didn't satisfy constraint @@fsla_devtools+//platforms:need_set.no_platform_serves_sm_90a`.
-The front door adds to that refusal (it reads the build's stderr, passing it through) what to do: this machine's platforms, the
-`router.gpu_platforms` and router executors keys that add one (`fsla_devtools.graph.platforms.unserved_hint`).
-The table below says which key adds a platform; a provider's is registered whatever box is up, since the router places
-each step and starts a box on demand ([placement](placement.md#placement)). Unset -- no front door, or a build by its own pins --
-the machine serves none.
+**A command that serves no platform for a test skips it.** Every device test is `target_compatible_with` its own need set
+(each non-empty subset of a platform's architecture and grants, named by its needs in `NEEDS`' order joined by `+`:
+`sm_86+gpu_exclusive`), compatible only while `//platforms:served` holds it, so a target that has a device test or a
+device action among its dependencies is incompatible with it: a pattern skips it (`SKIPPED`), and a command that names it
+is refused by Bazel: `Target //tests/unit:test_planner_device is incompatible ... didn't satisfy constraint @@fsla_devtools+//platforms:need_set.no_platform_serves_sm_90a`.
+<a id="gpu-work-is-opt-in"></a>GPU WORK IS OPT-IN: a command serves no need set unless it asks
+(`fsla_devtools.graph.front_door.gpu_work`), so a plain or tag-filtered command (`bazel test //...`,
+`--test_tag_filters=unit,-gpu`) builds no device target and starts no box, as the gate does (`--config=gate` sets
+`served` empty and refuses the ask). A command asks in one of two forms: the front door's own flag, `--gpu_work`
+(`bazel test --gpu_work //...`, `bazel build --gpu_work //measure:session_entmax`, `bazel run --gpu_work //pkg:target`,
+`bazel cquery --gpu_work 'deps(//...)'`; `--nogpu_work` asks for none), which no Bazel command sees; or a build, test or
+run whose every pattern names a target -- no wildcard (`...`, `:all`, `:*`) -- where the targets it names have a device
+target in their closure, read by the plan's own query ([the machine scheduler](scheduler.md#the-machine-scheduler),
+`fsla_devtools.graph.plan.device_work`). To a command that asks, the front door sets `served` to every need set one of the
+registered GPU platforms satisfies (`fsla_devtools.graph.platforms.served_flags`, a flag of that command alone, never the
+workspace's rc), and says so on the command's output. The front door adds to a refusal (it reads the build's stderr,
+passing it through) what to do: to a command that did not ask, the opt-in, `--gpu_work`; to one that asked, this
+machine's platforms and the `router.gpu_platforms` and router executors keys that add one
+(`fsla_devtools.graph.platforms.unserved_hint`). The table below says which key adds a platform; a provider's is
+registered whatever box is up, since the router places each step and starts a box on demand
+([placement](placement.md#placement)). Unset -- no front door, or a build by its own pins -- the machine serves none.
 
 The machine declares its platforms, written by the front door from the dev config (`fsla_devtools.graph.platforms`):
 the repository `@host_platforms` (`--inject_repository`, a directory under `machine.build_cache` named by its content)
@@ -128,4 +139,8 @@ action on the box that holds it, downloaded here only when a top-level target as
 
 ## Why
 
-No why is stated beyond the what.
+Blake (2026-12-10), after a `--test_tag_filters=...,-gpu` run built fsla's floor tests' device sessions and a check that
+held every such target to a `manual` or `gpu` tag was added: "why is this something that this check has to do vs our gate
+run configuration just detecting and blokcing anythgin that depends on gpu"; "so did it fix it by tagging thigns
+incorreclty? saying they need gpu when they dont?"; shown a command serving no GPU unless it asks, by a flag of the front
+door or by naming its device targets directly: "ok".

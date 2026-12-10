@@ -15,8 +15,9 @@ knowledge of the steps still to come: `schedule`, the front door's plan of a com
 It is one per machine, the router's (its code is the router's owner's, like the placer's); the front door stays per
 repository and thin.
 
-**The plan** (`fsla_devtools.graph.plan.begin`). Before it hands a build or a test to Bazel, the front door asks the
-placer whether any of its executors is a box (`{"op": "schedule", "probe": true}`; where none is, a plan changes nothing
+**The plan** (`fsla_devtools.graph.plan.begin`). Before it hands a build or a test that asks for GPU work to Bazel
+([GPU work is opt-in](gpu-routing.md#gpu-work-is-opt-in): a command that does not ask serves no GPU platform and runs no
+GPU step, so it is not planned), the front door asks the placer whether any of its executors is a box (`{"op": "schedule", "probe": true}`; where none is, a plan changes nothing
 and no query runs), then runs ONE query in the command's own server -- its startup options and rc files, so the
 packages it loads are the build's own --
 
@@ -41,6 +42,10 @@ line in `router/placements.jsonl`. The query is loading alone, no analysis: on f
 analysis alone 23.7 s). A query past `plan.PLAN_SECS` (60 s), one that fails, a command that names no pattern it reads,
 or a placer that predates the scheduler (it answers `no op`) leaves the command with no plan, as before. A rc file's
 test filters are not read, so they count more steps than run; where that is so, a box is kept to the command's end.
+THE SAME QUERY TELLS A COMMAND THAT NAMES ITS DEVICE WORK (`plan.device_work`): before a build, test or run that does not
+pass `--gpu_work`, where every positive pattern names a target (no wildcard; a run's target, its first), the front door
+runs it, box or none, and where it finds a row the command asks for GPU work by naming it; its rows are then the plan's,
+not queried again. A wildcard is never queried for it.
 
 **Done as Bazel reports it** (`plan.Settler`). A planned step that never reaches the router -- a cached test, one a
 filter dropped -- must not keep a box, so the front door reads Bazel's own Build Event Protocol as it is written

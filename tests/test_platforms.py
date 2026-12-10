@@ -239,9 +239,13 @@ class Platforms(_Config):
         lines = platforms.rc_lines(self.root / "platforms", host, mounts)
         registered = next(line for line in lines if "--extra_execution_platforms=" in line).split("=", 1)[1].split(",")
         self.assertEqual(registered, [platforms.HOST, "@host_platforms//:local", "@host_platforms//:h100_shared"])
-        served = next(line for line in lines if "platforms:served=" in line)
-        self.assertTrue(served.startswith("common --@fsla_devtools//platforms:served=gpu_counters,"))
-        self.assertIn(",sm_86+gpu_exclusive,", served)
+        #: GPU WORK IS OPT-IN: the workspace's rc serves no need set; a command that asks is served by its own flag
+        self.assertFalse([line for line in lines if "served" in line])
+        with mock.patch.object(devices, "configured", return_value=[CARD]):
+            served = platforms.served_flags()
+        self.assertEqual(len(served), 1)
+        self.assertTrue(served[0].startswith("--@fsla_devtools//platforms:served=gpu_counters,"))
+        self.assertIn(",sm_86+gpu_exclusive,", served[0])
         injected = Path(next(line for line in lines if "--inject_repository=" in line).split("=", 2)[2])
         self.assertTrue((injected / "BUILD.bazel").is_file() and (injected / "REPO.bazel").is_file())
         #: named by its content: the same config writes the same directory, another config another
@@ -257,10 +261,12 @@ class Platforms(_Config):
         moved = platforms.repository(self.root / "platforms", host)
         self.host(devices=[CARD], wsl_lib="/usr/lib/wsl/lib", locks_trace=True)
         self.assertNotEqual(platforms.repository(self.root / "platforms", host), moved)
-        #: a machine that serves nothing sets no flag: its default serves nothing
+        #: a machine that serves nothing serves nothing to a command that asks either: the flag, empty, says it asked
         self.host()
         lines = platforms.rc_lines(self.root / "platforms", mounts={f"host:{self.root}/agent": "test"})
         self.assertFalse([line for line in lines if "served" in line])
+        self.assertEqual(platforms.served_flags(), ["--@fsla_devtools//platforms:served="])
+        self.assertTrue(platforms.serves(["bazel", "test", *platforms.served_flags(), "//x:y"]))
         #: every machine's CPU tiers read its config as an input: the flag names its file in the injected repository
         self.assertIn("common --@fsla_devtools//platforms:dev_config=@host_platforms//:local_config/readers/agent.json", lines)
 
@@ -538,6 +544,14 @@ class UnservedHint(_Config):
         self.assertIn("this machine's platforms: none", text)
         self.assertIn("router.gpu_platforms names: none", text)
 
+    def test_a_command_that_did_not_ask_for_gpu_work_is_told_the_opt_in(self):
+        with mock.patch.object(devices, "configured", return_value=[CARD]):
+            text = platforms.unserved_hint(self.BAZEL, asked=False)
+        self.assertIn("serves no GPU platform", text)
+        self.assertIn("--gpu_work", text)
+        self.assertIn("bazel test --gpu_work //pkg:target", text)
+        self.assertNotIn("router.gpu_platforms names", text)
+
     def test_other_output_has_no_hint(self):
         self.assertIsNone(platforms.unserved_hint("ERROR: no such target //x:y\n"))
         self.assertIsNone(platforms.unserved_hint("no_platform_serves_sm_90a mentioned in a log, nothing refused"))
@@ -547,18 +561,92 @@ class UnservedHint(_Config):
         import sys
 
         script = f"import sys; sys.stderr.write({self.BAZEL!r}); sys.exit(1)"
-        out = io.BytesIO()
-        with mock.patch.object(devices, "configured", return_value=[]):
-            code = front_door._wait([sys.executable, "-c", script], err=out)
-        text = out.getvalue().decode()
-        self.assertEqual(code, 1)
-        self.assertTrue(text.startswith(self.BAZEL))
-        self.assertIn("starts its box on demand", text.split(self.BAZEL, 1)[1])
+        #: a command that asked for GPU work (its argv carries the served flag) is told the platforms; one that did not, the
+        #: opt-in
+        for extra, said in (([f"{platforms.SERVED_FLAG}sm_86"], "starts its box on demand"), ([], "--gpu_work")):
+            out = io.BytesIO()
+            with mock.patch.object(devices, "configured", return_value=[]):
+                code = front_door._wait([sys.executable, "-c", script, *extra], err=out)
+            text = out.getvalue().decode()
+            self.assertEqual(code, 1)
+            self.assertTrue(text.startswith(self.BAZEL))
+            self.assertIn(said, text.split(self.BAZEL, 1)[1])
         #: a run that succeeds, or fails otherwise, prints nothing more
         for script, want in (("import sys; sys.stderr.write('fine\\n')", 0), ("import sys; sys.exit(3)", 3)):
             out = io.BytesIO()
             self.assertEqual(front_door._wait([sys.executable, "-c", script], err=out), want)
             self.assertNotIn(b"front door:", out.getvalue())
+
+
+class GpuWorkIsOptIn(unittest.TestCase):
+    """GPU WORK IS OPT-IN (Blake, 2026-12-10): a command serves no GPU platform unless it asks, by the front door's
+    `--gpu_work` or by naming its device targets (no wildcard); the gate serves none. A command that serves none leaves
+    `//platforms:served` at its default, empty, so Bazel makes every device target incompatible, and every target with one
+    among its dependencies: a pattern skips them, a name is refused."""
+
+    SERVED = ["--@fsla_devtools//platforms:served=sm_90a"]
+
+    def decide(self, command, rest, asked=None, rows=()):
+        """(the served flags, the rows) the front door gives `command`, and the commands it queried for named work."""
+        queried = []
+
+        def device_work(head, command, rest, workspace):
+            queried.append(rest)
+            return list(rows)
+
+        import io
+        import sys
+
+        with mock.patch.object(front_door.plan, "device_work", device_work), \
+                mock.patch.object(front_door.platforms, "served_flags", lambda: list(self.SERVED)), \
+                mock.patch.object(sys, "stderr", io.StringIO()):
+            return (*front_door.gpu_work(["bazel"], command, rest, asked, Path(".")), queried)
+
+    def test_the_flag_is_the_front_door_s_own_and_reaches_no_bazel(self):
+        self.assertEqual(platforms.gpu_work_flag(["--gpu_work", "//x:y"]), (["//x:y"], True))
+        self.assertEqual(platforms.gpu_work_flag(["--gpu_work=false", "//x:y"]), (["//x:y"], False))
+        self.assertEqual(platforms.gpu_work_flag(["--nogpu_work", "//x:y"]), (["//x:y"], False))
+        self.assertEqual(platforms.gpu_work_flag(["//...", "-k"]), (["//...", "-k"], None))
+        #: after `--` every word is a pattern or the program's
+        self.assertEqual(platforms.gpu_work_flag(["//x:y", "--", "--gpu_work"]), (["//x:y", "--", "--gpu_work"], None))
+        with self.assertRaises(SystemExit):
+            platforms.gpu_work_flag(["--gpu_work=maybe"])
+
+    def test_a_plain_or_tag_filtered_command_serves_no_gpu_platform(self):
+        for command, rest in (("test", ["//..."]), ("build", ["//..."]),
+                              ("test", ["--test_tag_filters=unit,integration,-gpu", "//..."]),
+                              ("test", ["--test_tag_filters=gpu", "--", "//..."]), ("cquery", ["deps(//...)"])):
+            served, rows, _ = self.decide(command, rest)
+            self.assertEqual((served, rows), ([], None), rest)
+
+    def test_the_flag_serves_them_to_a_build_a_test_a_run_and_an_analysis(self):
+        for command in ("build", "test", "run", "cquery", "aquery"):
+            served, rows, queried = self.decide(command, ["//..."], asked=True)
+            self.assertEqual((served, queried), (self.SERVED, []), command)
+        with self.assertRaises(SystemExit) as refused:
+            self.decide("query", ["//..."], asked=True)
+        self.assertIn("--gpu_work", str(refused.exception))
+
+    def test_a_command_naming_its_device_targets_is_served_and_its_rows_planned(self):
+        from fsla_devtools.graph import plan
+
+        step = plan.Step("//tests/floor:h100_test", "test", ["sm_90a"])
+        served, rows, queried = self.decide("test", ["//tests/floor:h100_test"], rows=[step])
+        self.assertEqual((served, rows, queried), (self.SERVED, [step], [["//tests/floor:h100_test"]]))
+        #: a named CPU target that reaches none serves none
+        self.assertEqual(self.decide("test", ["//tests:test_agent"])[:2], ([], None))
+        #: `--nogpu_work` asks for none, and nothing is queried
+        self.assertEqual(self.decide("test", ["//tests/floor:h100_test"], asked=False, rows=[step]), ([], None, []))
+
+    def test_the_gate_serves_none_and_refuses_the_flag(self):
+        from fsla_devtools.graph import plan
+
+        step = plan.Step("//tests/floor:h100_test", "test", ["sm_90a"])
+        for rest in (["--config=gate", "//tests/floor:h100_test"], ["--config", "gate", "--", "//tests/floor:h100_test"]):
+            self.assertEqual(self.decide("test", rest, rows=[step]), ([], None, []), rest)
+            with self.assertRaises(SystemExit) as refused:
+                self.decide("test", rest, asked=True)
+            self.assertIn("gate serves no GPU", str(refused.exception))
 
 
 class Announced(unittest.TestCase):

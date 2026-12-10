@@ -30,9 +30,11 @@ a test run here is keyed on this machine's cards, one run on a pool on that pool
 none of them, so no action without a GPU moves.
 
 THE NEED SETS SERVED (`served`): every set of needs one of the registered GPU platforms satisfies, which the front door
-sets as `//platforms:served`; a device test whose needs are not among them is incompatible (gpu.bzl's
-`needs_compatibility`): a suite skips it and a run naming it is refused by Bazel naming
-`//platforms:no_platform_serves_<its need set>`.
+sets as `//platforms:served` FOR A COMMAND THAT ASKS FOR GPU WORK alone (`served_flags`; Blake, 2026-12-10: GPU work is
+opt-in, the front door's `--gpu_work`, `gpu_work_flag`), never in the workspace's rc: every other command serves none, as
+the gate does, so a device test, and every target that has one among its dependencies, is incompatible (gpu.bzl's
+`needs_compatibility`): a pattern skips it and a command naming it is refused by Bazel naming
+`//platforms:no_platform_serves_<its need set>`, the front door's hint after it naming the opt-in (`unserved_hint`).
 
 THE BACKENDS, registered with them (`--extra_toolchains`): an executor's platform's (`//platforms:executor`), whose
 test is that executor's action in its own isolation, and this machine's (`@host_platforms//:local_toolchain`, written
@@ -324,6 +326,48 @@ def served(platforms: list[dict]) -> list[str]:
     return sorted(out)
 
 
+#: THE OPT-IN TO GPU WORK (Blake, 2026-12-10: a plain or tag-filtered command builds no device work; the gate serves none,
+#: and so does every command that does not ask): the front door's own flag, which no Bazel command sees
+GPU_WORK_FLAG = "--gpu_work"
+_YES, _NO = ("", "1", "true", "yes"), ("0", "false", "no")
+#: the flag that serves need sets to one command (`//platforms:served`), as the front door writes it
+SERVED_FLAG = f"--{MODULE}:served="
+
+
+def gpu_work_flag(rest: list[str]) -> tuple[list[str], bool | None]:
+    """The front door's `--gpu_work` taken out of a command's arguments (before its `--`): True where the command asks for
+    GPU work (`--gpu_work`, `--gpu_work=true`), False where it refuses it (`--nogpu_work`, `--gpu_work=false`), None where
+    it says neither; the last one written wins."""
+    kept, asked, patterns = [], None, False
+    for word in rest:
+        if patterns:
+            kept.append(word)
+            continue
+        if word == f"--no{GPU_WORK_FLAG[2:]}":
+            asked = False
+        elif word == GPU_WORK_FLAG or word.startswith(GPU_WORK_FLAG + "="):
+            value = word[len(GPU_WORK_FLAG) + 1:].lower()
+            if value not in _YES + _NO:
+                raise SystemExit(f"front door: {GPU_WORK_FLAG} is a yes or a no ({GPU_WORK_FLAG}, "
+                                 f"{GPU_WORK_FLAG}=false, --no{GPU_WORK_FLAG[2:]}), got {word!r}")
+            asked = value in _YES
+        else:
+            kept.append(word)
+            patterns = word == "--"
+    return kept, asked
+
+
+def served_flags() -> list[str]:
+    """The flag that serves this machine's GPU platforms to one command that asks for GPU work: `//platforms:served` set to
+    every need set one of them satisfies (`served`), empty where none does (so the flag says the command asked)."""
+    return [SERVED_FLAG + ",".join(served([local(devices.configured()), *remote()]))]
+
+
+def serves(argv: list[str]) -> bool:
+    """Whether a Bazel command line asked for GPU work: it carries the front door's `served_flags`."""
+    return any(word.startswith(SERVED_FLAG) for word in argv)
+
+
 #: Bazel's refusal of a test that no registered platform serves: the constraint it names holds the test's need set
 UNSERVED = re.compile(r"no_platform_serves_([A-Za-z0-9_+]+)")
 
@@ -332,18 +376,26 @@ def _offer(p: dict) -> str:
     return f"{p['name']} ({'+'.join(([p['arch']] if p['arch'] else []) + list(p['grants'])) or 'no architecture, no grants'})"
 
 
-def unserved_hint(output: str) -> str | None:
-    """THE HINT FOR AN UNSERVED NEED: where Bazel's output refuses a directly requested device test as incompatible with
+def unserved_hint(output: str, asked: bool = True) -> str | None:
+    """THE HINT FOR AN UNSERVED NEED: where Bazel's output refuses a directly requested target as incompatible with
     `//platforms:no_platform_serves_<needs>` (the bare message says nothing of what to do), the longer message the front
-    door prints after it -- this machine's platforms, the config keys that add one (`router.gpu_platforms`, the router's
-    executors) -- or None where the output holds no such refusal. Reads
-    the dev config's platforms and executors only, never a credential."""
+    door prints after it, or None where the output holds no such refusal. A command that did not ask for GPU work
+    (`asked` false: no `served_flags`) is told the opt-in, `--gpu_work`; one that asked is told this machine's platforms
+    and the config keys that add one (`router.gpu_platforms`, the router's executors). Reads the dev config's platforms
+    and executors only, never a credential."""
     from fsla_devtools.graph import router
 
     found = UNSERVED.findall(output)
     if not found or "incompatible" not in output:
         return None
     needs = sorted(dict.fromkeys(found))
+    if not asked:
+        return (f"front door: this command serves no GPU platform, so a target that needs {', '.join(needs)} -- or has "
+                f"one among its dependencies -- is refused when named (a pattern skips it). GPU work is opt-in: add "
+                f"{GPU_WORK_FLAG} to serve this machine's GPU platforms (`bazel test {GPU_WORK_FLAG} //pkg:target`, "
+                f"`bazel build {GPU_WORK_FLAG} ...`, `bazel run {GPU_WORK_FLAG} ...`); a command whose every pattern "
+                "names a target, no wildcard, is served without it where one of them reaches a device target. The gate "
+                "configuration (--config=gate) serves none.")
     own = local(devices.configured())
     offered = ([own] if own["arch"] or own["grants"] else []) + remote()
     named = [e["name"] for e in config.machine("router.gpu_platforms") or []]
@@ -537,14 +589,14 @@ def repository(root: Path, host: Path = Path("/")) -> Path:
 
 def rc_lines(root: Path, host: Path = Path("/"), mounts: dict[str, str] | None = None) -> list[str]:
     """The workspace rc's lines: the repository injected, its platforms registered in order, the backends' toolchains
-    and the local sandbox (`sandbox_lines`; `host` and `mounts` a test's own)."""
+    and the local sandbox (`sandbox_lines`; `host` and `mounts` a test's own). No need set is served here: a command that
+    asks for GPU work is served by its own flag (`served_flags`)."""
     where = repository(root, host)
     found = devices.configured()
     results = results_mount(host) is not None
     own, remotes = local(found, results=results), remote()
     platforms = [HOST, *(f"@{REPO}//:{p['name']}" for p in [own, *remotes])]
     toolchains = [LOCAL_TOOLCHAIN, f"{MODULE}:executor"]
-    sets = served([own, *remotes])
     from fsla_devtools.graph import router
 
     routing = router.settings()
@@ -559,15 +611,15 @@ def rc_lines(root: Path, host: Path = Path("/"), mounts: dict[str, str] | None =
     return [f"common --inject_repository={REPO}={where}",
             f"common --extra_execution_platforms={','.join(platforms)}",
             f"common --extra_toolchains={','.join(toolchains)}",
-            *([f"common --{MODULE}:served={','.join(sets)}"] if sets else []), *kept,
+            *kept,
             *([f"common --{MODULE}:{RESULTS_FLAG}", f"common --{MODULE}:{RESULTS_IDENTITY_FLAG}=@{REPO}//:{RESULTS_IDENTITY}"]
               if results else []),
             f"common --{MODULE}:dev_config=@{REPO}//:{LOCAL_CONFIG}", *sandbox_lines(found, mounts, host)]
 
 
-__all__ = ["ARCHS", "BACKENDS", "DEVICES_PROPERTY", "DEVICE_NEED", "DRIVER_DIR", "GRANTS", "HOST", "LOCAL",
+__all__ = ["ARCHS", "BACKENDS", "DEVICES_PROPERTY", "DEVICE_NEED", "DRIVER_DIR", "GPU_WORK_FLAG", "GRANTS", "HOST", "LOCAL",
            "LOCAL_CONFIG", "LOCAL_RESOLVED", "LOCK_KEYS", "QUIET", "REPO", "RESULTS_CONSTRAINT", "RESULTS_DIR", "RESULTS_FLAG",
-           "RESULTS_IDENTITY", "RESULTS_IDENTITY_FLAG", "RESULTS_RECORDS", "STORE_MNEMONIC", "STORE_STRATEGY",
-           "build_file", "declared", "driver_mounts",
+           "RESULTS_IDENTITY", "RESULTS_IDENTITY_FLAG", "RESULTS_RECORDS", "SERVED_FLAG", "STORE_MNEMONIC", "STORE_STRATEGY",
+           "build_file", "declared", "driver_mounts", "gpu_work_flag",
            "invalid", "local", "local_config", "need_set", "rc_lines", "remote", "repository", "results_identity",
-           "results_mount", "sandbox_lines", "served"]
+           "results_mount", "sandbox_lines", "served", "served_flags", "serves"]
