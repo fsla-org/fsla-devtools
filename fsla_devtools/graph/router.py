@@ -1842,6 +1842,10 @@ class DeskWorkers:
             self._relay(w)
             self._container(w)
             self._say(f"{w['name']} started ({w['container']}, {self.image})")
+        #: the worker runs the current image now, so its image is in use: the older layers' images go, the one before kept
+        from fsla_devtools.graph import worker
+
+        worker.prune_images(self.runtime, self.image, say=self._say)
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _watch(self) -> None:

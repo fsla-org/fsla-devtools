@@ -14,6 +14,8 @@ recipe, its unit), the same options either way.
 from __future__ import annotations
 
 import dataclasses
+import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -135,6 +137,40 @@ class Docker:
 
     def has_image_shell(self, tag: str) -> str:
         return f"docker image inspect {shlex.quote(tag)} >/dev/null 2>&1"
+
+    def prune_shell(self, family: str, current: str, keep_others: int = 1, dry: bool = False) -> str:
+        """THE STALE IMAGES OF A FAMILY removed, as shell text (one text, run here by `prune` and in a box's recipe): the
+        images named exactly `family:<16 hex digits>` -- the family's own repository and tag form, no other project's --
+        other than `current` (a tag) and the `keep_others` newest by creation time are removed with `docker rmi`,
+        never forced, so an image a container (running or stopped) still uses is left and said. One line each:
+        `removed T`, `would remove T` (`dry`), `kept T: a container still uses it`, `not removed T: why`, or `not
+        pruned: why` where the runtime's listing fails. It always ends well: a failure is said, never raised."""
+        pattern = f"^{re.escape(family)}:[0-9a-f]{{16}}$"
+        act = ('echo "would remove $t"' if dry else
+               'if out=$(docker rmi "$t" 2>&1); then echo "removed $t"; else '
+               'case "$out" in *"being used"*|*"in use"*) echo "kept $t: a container still uses it";; '
+               '*) echo "not removed $t: $(printf %s "$out" | tail -n 1)";; esac; fi')
+        return (
+            f"all=$(docker image ls --format '{{{{.Repository}}}}:{{{{.Tag}}}}' 2>&1) || "
+            "{ echo \"not pruned: docker image ls failed: $(printf %s \"$all\" | tail -n 1)\"; exit 0; }\n"
+            f"printf '%s\\n' \"$all\" | grep -E {shlex.quote(pattern)} | grep -vxF {shlex.quote(current)} | "
+            "while read -r t; do printf '%s %s\\n' \"$(docker image inspect -f '{{.Created}}' \"$t\" 2>/dev/null)\" "
+            f"\"$t\"; done | sort -r | tail -n +{keep_others + 1} | cut -d' ' -f2 | while read -r t; do {act}; done\n"
+            "exit 0\n")
+
+    def prune(self, family: str, current: str, keep_others: int = 1, dry: bool = False) -> list[str]:
+        """`prune_shell` run here (the runtime's own binary first on the path): the lines it says. A runtime that cannot
+        be run says so in a line."""
+        if not os.access(self.binary, os.X_OK):  # never fall through to another `docker` on the path
+            return [f"not pruned: {self.binary} is not runnable"]
+        env = {**os.environ, "PATH": os.path.dirname(self.binary) + os.pathsep + os.environ.get("PATH", "")}
+        try:
+            done = subprocess.run(["sh", "-c", self.prune_shell(family, current, keep_others, dry)], env=env,
+                                  capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as why:
+            return [f"not pruned: {why}"]
+        lines = done.stdout.splitlines()
+        return lines + ([f"not pruned: sh exit {done.returncode}: {done.stderr.strip()[-200:]}"] if done.returncode else [])
 
     def pull_shell(self, image: str) -> str:
         return f"docker pull -q {shlex.quote(image)}"
