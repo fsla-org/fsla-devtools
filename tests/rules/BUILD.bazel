@@ -393,6 +393,7 @@ tree_part(name = "tracked")
 #: both are analysed, never run (a lane is `manual`)
 device_sanitize(
     name = "sanitize_default",
+    tags = ["unit"],
     pin = "//tests:fake_entries.py",
     sanitizer = "//tests:fake_instrument.py",
     tests = ["tests/test_kernel.py::test_a"],
@@ -402,6 +403,7 @@ device_sanitize(
 
 device_sanitize(
     name = "sanitize_long",
+    tags = ["unit"],
     pin = "//tests:fake_entries.py",
     sanitizer = "//tests:fake_instrument.py",
     tests = ["tests/test_kernel.py::test_a"],
