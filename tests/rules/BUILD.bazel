@@ -191,6 +191,18 @@ device_session(
     entries = [":fixed"],
     needs = NEEDS,
     venv = VENV,
+    visibility = ["//:__pkg__", "//tests:__pkg__"],
+)
+
+#: THE ITERATIVE RUN (`split_store`): its measured sample and each action's are read by a caller (`//tests:session_measured`)
+device_session(
+    name = "session_iterative",
+    clock = ":clock",
+    entries = [":fixed"],
+    needs = NEEDS,
+    split_store = True,
+    venv = VENV,
+    visibility = ["//:__pkg__", "//tests:__pkg__"],
 )
 
 device_session(
