@@ -1,10 +1,10 @@
 """THE PLACEMENT (fsla_devtools.graph.placement): the router's placer chooses, for each GPU step at dispatch, the provider
 of least expected cost -- the time value times the time to the result (the queue's wait, the start's, the expected
-run) plus the provider's money (its start's billed part and the run, at 0 while Modal's credits cover the step's worst
-case) -- among those that serve it, cover its timeout, have budget and are healthy, ties to the config's order; it
-refuses naming each provider's reason, starts a box on demand, faults a queued step whose box failed to start, books
-each retry, learns each step's duration; and the providers' prices, credits and billed totals come from their sources
-of truth. Every provider here is a fake: no test rents, spends or calls a provider."""
+run) plus the provider's money (its start's billed part and the run, at the provider's own price) -- among those
+that serve it, cover its timeout, have budget and are healthy, ties to the config's order; it refuses naming each
+provider's reason, starts a box on demand, faults a queued step whose box failed to start, books each retry, learns
+each step's duration; and the providers' prices and billed totals come from their sources of truth. Every provider
+here is a fake: no test rents, spends or calls a provider."""
 from __future__ import annotations
 
 import io
@@ -41,9 +41,9 @@ class FakeProvider:
     """A provider's interface without a provider: its booked cost at `dph`, its declared cold start, its caps."""
 
     def __init__(self, kind: str, dph: float, cold: float, stops: bool, avoids: dict, limits: dict | None = None,
-                 credits: float | None = None, price: float | None = None):
+                 price: float | None = None):
         self.kind, self.dph, self.cold_start_secs, self.stops, self.avoids = kind, dph, cold, stops, avoids
-        self._limits, self._credits, self._price = limits, credits, price
+        self._limits, self._price = limits, price
 
     def cost(self, running_minutes, minutes):
         return round(self.dph * running_minutes / 60, 4)
@@ -54,8 +54,6 @@ class FakeProvider:
     def __getattr__(self, name):
         if name == "limits" and self._limits is not None:
             return lambda: self._limits
-        if name == "credits" and self._credits is not None:
-            return lambda month_used: self._credits
         raise AttributeError(name)
 
 
@@ -90,7 +88,7 @@ class _Placement(unittest.TestCase):
         self.states: dict[str, tuple[dict | None, bool]] = {}
         self.fakes = {
             "modal": FakeProvider("modal", MODAL_DPH, 175, False, {"kind": "sandbox", "volume_warm": True},
-                                  {"run": 20.0, "month": 30.0}, credits=30.0),
+                                  {"run": 20.0, "month": 30.0}),
             "nebius": FakeProvider("nebius", NEBIUS_DPH, 320, True, {"kind": "resume_stopped"}),
         }
         self.started: list[tuple[str, list[str]]] = []
@@ -116,12 +114,6 @@ class _Placement(unittest.TestCase):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start)
         self.placer._box = lambda kind: self.states.get(kind, (None, False))
-        self.placer.refresh_credits()
-
-    def credit(self, left):
-        """Modal's credits as its API now answers (the placer reads them off the request path, `refresh_credits`)."""
-        self.fakes["modal"]._credits = left
-        self.placer.refresh_credits()
 
     def start(self, kind, argv, log):
         self.started.append((kind, argv))
@@ -480,7 +472,7 @@ class Objective(_Placement):
     just pick the smallest"."""
 
     def test_a_short_step_with_a_cold_box_goes_to_modal(self):
-        #: Modal's 175 s start at $30 an hour of waiting, its credits pricing it at 0; the box's 320 s and its money
+        #: Modal's 175 s start at $30 an hour of waiting and its list price; the box's 320 s and its money
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
         self.assertEqual(self.started[0][0], "modal")
         self.assertEqual(self.started[0][1][-6:], ["modal", "start", "--for-secs", "30", "--command", "router"])
@@ -496,9 +488,8 @@ class Objective(_Placement):
         self.assertEqual(self.place(timeout=4 * 3600), {"scheduler": "NEBIUS_1"})
 
     def test_batch_picks_the_cheapest_money(self):
-        #: Modal's credits spent: at list price its start and run cost more than the box's; at $30 an hour of waiting
-        #: its shorter start still wins, at the batch's 0 the box does
-        self.credit(0.0)
+        #: at list price Modal's start and run cost more than the box's; at $30 an hour of waiting its shorter start
+        #: still wins, at the batch's 0 the box does
         self.configure()
         self.assertEqual(self.place(headers={placement.TIME_VALUE_HEADER: "0"}), {"scheduler": "NEBIUS_1"})
         self.configure()
@@ -542,7 +533,6 @@ class Objective(_Placement):
 
     def test_ties_go_to_the_config_s_order(self):
         self.fakes["nebius"] = FakeProvider("nebius", MODAL_DPH, 175, True, {"kind": "resume_stopped"})
-        self.credit(None)
         self.fakes["modal"]._limits = None
         self.configure()
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
@@ -573,7 +563,6 @@ class Filter(_Placement):
         self.assertEqual(self.started, [])
 
     def test_a_provider_whose_box_ends_too_soon_is_replaced_when_idle_and_skipped_when_busy(self):
-        self.credit(0.0)
         self.configure(nebius={"minutes": 150})
         #: the box ends in 100 s, short of a 300 s step: idle, a fresh one replaces it
         self.warm("nebius", minutes=150, age=150 * 60 - 100)
@@ -606,7 +595,6 @@ class Filter(_Placement):
 
     def test_steps_placed_and_not_ended_hold_their_worst_case(self):
         (self.root / "nebius-book.json").write_text(json.dumps({"ceiling": 1.0, "sessions": []}))
-        self.credit(0.0)
         self.configure()
         self.warm("nebius")
         #: each 600 s step's worst case is $0.42: two fit the dollar, the third does not
@@ -726,7 +714,6 @@ class ExpectedRun(_Placement):
         """A warm box with one unseen step placed (a 1200 s timeout) is the next step's choice over a box's start: an
         unseen GPU step's expected run is the GPU steps' median, so the box's queue is what such steps take, never their
         timeouts."""
-        self.credit(0.0)
         self.configure(nebius={"minutes": 150})
         self.warm("nebius", minutes=150, age=60)
         for n in range(3):
@@ -744,7 +731,6 @@ class ExpectedRun(_Placement):
         self.assertAlmostEqual(nebius["queue_wait"], 40.0)
 
     def test_the_queue_and_the_life_are_the_placed_steps_expected_runs(self):
-        self.credit(0.0)
         self.configure(nebius={"minutes": 150})
         for n in range(3):
             self.learn(f"q{n}", 200.0)
@@ -908,15 +894,12 @@ class Command(_Placement):
 
 
 class Money(_Placement):
-    def test_modal_is_priced_at_0_while_its_credits_cover_the_step_and_at_list_after(self):
-        covered = self.placer.assess("MODAL_0", 600, "s", 30.0)
-        self.assertEqual(covered.money, 0.0)
-        self.assertIn("cover it: priced at 0", covered.price_source)
-        self.credit(0.5)
-        self.configure()
+    def test_modal_is_priced_at_its_own_price_like_every_provider(self):
+        #: Blake, 2026-12-10: its monthly credits are spend like any other, so no step of it is priced at 0
         listed = self.placer.assess("MODAL_0", 600, "s", 30.0)
         self.assertGreater(listed.money, 0.5)
-        self.assertIn(": list price", listed.price_source)
+        self.assertAlmostEqual(listed.money, MODAL_DPH / 3600.0 * (listed.start_billed + listed.expected))
+        self.assertNotIn("credits", listed.price_source)
 
     def test_the_price_is_the_provider_s_cached_a_day_and_the_config_s_replaces_it(self):
         self.fakes["nebius"]._price = 2.0
@@ -1236,8 +1219,8 @@ class Socket(_Placement):
 class Burst(_Placement):
     """T342 (2026-12-02: "router placer did not answer within 10 s" rejected four gates, and 2,190 BrokenPipeError
     tracebacks filled placer.log): a request is answered from memory. What reached the provider's API or the disk under
-    the placer's lock -- Modal's credits (a call of seconds, every `CREDITS_SECS`) and the 2.5 MB history's write (90 ms
-    every `HISTORY_WRITE_SECS`) -- is read and written by the upkeep thread. The deadline is the client's (`ask`'s 10 s)."""
+    the placer's lock -- the 2.5 MB history's write (90 ms every `HISTORY_WRITE_SECS`) -- is written by the upkeep
+    thread. The deadline is the client's (`ask`'s 10 s)."""
 
     DEADLINE = 10.0
 
@@ -1302,7 +1285,7 @@ class Burst(_Placement):
         #: the property is the client's deadline, not a millisecond bound (T369: one place of 2,900 waited 3.7 s on a shared
         #: CI runner, 32 client threads and the server on its few cores, where this box's worst is 50-150 ms): every place
         #: answered inside it (`ask` raises past it, `failed` is empty), and the burst's median is not the stall of a
-        #: lock held across it -- the tests below gate the credits read and the history write for that
+        #: lock held across it -- the tests below gate the price read and the history write for that
         self.assertEqual(len(waited), 2900)
         self.assertLess(waited[-1], self.DEADLINE)
         self.assertLess(waited[len(waited) // 2], self.DEADLINE / 10)
@@ -1335,23 +1318,6 @@ class Burst(_Placement):
             begins = {str(i): begin for i, (begin, _, _) in enumerate(held)}
             got = placement.queue_wait_held(capacity, need, ends, begins.__getitem__, ready) if ends else 0.0
             self.assertAlmostEqual(got, want, msg=f"{capacity=} {need=} {held=}")
-
-    def test_a_credits_read_that_hangs_delays_no_place(self):
-        folder = self.serve()
-        self.warm("nebius")
-        gate = threading.Event()
-        self.addCleanup(gate.set)
-        self.fakes["modal"].__dict__["credits"] = lambda month_used: gate.wait(60) or 30.0
-        slow = threading.Thread(target=self.placer.refresh_credits, daemon=True)
-        slow.start()
-        self.now += placement.CREDITS_SECS + 1
-        began = time.perf_counter()
-        for n in range(20):
-            self.assertIn("scheduler", placement.ask(folder, {
-                "op": "place", "operation": f"h{n}", "candidates": ["MODAL_0", "NEBIUS_1"], "timeout_s": 30,
-                "properties": {"gpu_arch": "sm_90a", "gpu_slots": "1"}}, timeout=self.DEADLINE))
-        self.assertLess(time.perf_counter() - began, 2.0)
-        self.assertTrue(slow.is_alive())
 
     def test_a_price_read_that_hangs_delays_no_place(self):
         folder = self.serve()
@@ -1523,7 +1489,6 @@ class _Desk(_Placement):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start, watch=config.file("router"))
         self.placer._box = lambda kind: self.states.get(kind, (None, False))
-        self.placer.refresh_credits()
 
     def gpu(self, operation: str = "g-1", arch: str = "sm_86", grants: tuple = ("gpu_exclusive",),
             timeout: float = 60.0) -> dict:
@@ -1700,7 +1665,6 @@ class DeskCards(_Desk):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start)
         self.placer._box = lambda kind: self.states.get(kind, (None, False))
-        self.placer.refresh_credits()
         self.assertEqual(self.placer.entries["DESK"]["capacities"]["memory"], 24)
 
         def step(operation, memory):
@@ -1805,7 +1769,6 @@ class CpuWork(_Placement):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start)
         self.placer._box = lambda kind: self.states.get(kind, (None, False))
-        self.placer.refresh_credits()
 
     def cpu(self, operation: str = "c-1", absent: dict | None = None, timeout: float = 0.0, **more) -> dict:
         return self.placer.handle({"op": "place", "operation": operation, "candidates": ["DESK", "BUILDBUDDY",

@@ -19,8 +19,6 @@ its own config; nothing in devtools does. Each call prints one JSON object on st
 - `billing {app, start}` -> `{app_id, end, items}`: the workspace's hourly cost report (`Workspace.billing.report`)
   from `start` (an ISO date) to today's start (UTC; a partial day is excluded), its items of the app alone (by its id
   or its name), each `{object_id, description, interval_start, cost}`;
-- `summary {}` -> `{start, metered, billed, adjustments}`: this month's cycle (`Workspace.billing.summary()`): the
-  metered cost, the cost billed after adjustments (its plan's credits among them), each adjustment.
 """
 from __future__ import annotations
 
@@ -155,18 +153,10 @@ def billing(a: dict) -> dict:
     return {"app_id": app_id, "end": end.isoformat(), "items": mine}
 
 
-def summary(a: dict) -> dict:
-    import modal
-
-    found = modal.Workspace.from_context().billing.summary()
-    return {"start": found.start.isoformat(), "metered": str(found.metered_cost), "billed": str(found.billed_cost),
-            "adjustments": {k: str(v) for k, v in found.adjustments.items()}}
-
-
 def main(argv: list[str]) -> int:
     verb, arg = argv[0], json.loads(argv[1])
     out = {"create": create, "status": status, "terminate": terminate, "rates": rates, "billing": billing,
-           "summary": summary, "listing": listing, "apps": apps, "stop_app": stop_app}[verb](arg)
+           "listing": listing, "apps": apps, "stop_app": stop_app}[verb](arg)
     sys.stdout.write(json.dumps(out) + "\n")
     return 0
 

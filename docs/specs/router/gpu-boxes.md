@@ -47,7 +47,7 @@ before), the others `<kind>-2`, ... (`router.instance_name`), each its own VM, s
 port (`NEBIUS_<n>`), `own_port`, tunnels and minder, and its own platform registration and file lock (`gpu._lock`), so a second
 box starts while the first does. They share the entry's settings, its book and its budget: every box's minutes are counted in the one
 book, and the steps placed on every box hold the one ceiling, the month's cap and the start's cap (`Placer._assess_box`); the
-price and the credits are read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
+price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
 of a cold box already weighs its start (the cold starts' median, ~5 min resumed, longer created) against the queue a busy box
 has (`Placer._queue`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, detached, for a GPU step alone), and a step whose wait is shorter queues; a
@@ -198,7 +198,6 @@ client's interpreter (`box_modal_sdk`), which reads its token from its own confi
 | `gpu`, `cpu`, `memory_gib` | the sandbox's shape (`H100!`, 4, 32) |
 | `gpu_dph`, `cpu_dph`, `mem_dph` | the fallback rates ($3.95, $0.1419, $0.024 an hour), counted only where Modal's own rates do not answer |
 | `minutes`, `run_usd`, `month_usd` | a start's cap (15, the trial cap; Modal's sandbox maximum is 24 hours, `box_modal.MAX_MINUTES`, a longer cap refused), its own dollar cap ($2), the month's ($30) |
-| `credits_usd` | the plan's monthly credits ($30): a step is priced at 0 while what is left of them this month covers its worst case, at the list price after ([placement](placement.md#placement)) |
 | `python` | the interpreter of Modal's own client |
 
 **The spend book** (`boxes.Book`, `boxes.book`): each provider entry's `book` path (an explicit one, such as a book in
