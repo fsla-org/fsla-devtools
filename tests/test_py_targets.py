@@ -41,11 +41,37 @@ class Targets(unittest.TestCase):
         self.assertEqual(self.run_tool(), 0)
         top = (self.root / "pkg" / "BUILD.bazel").read_text()
         self.assertIn('load("//bazel:defs.bzl", "tree_part")', top)
+        self.assertIn('load("@devtools_tree//:tree.bzl", "TRACKED")', top)
+        self.assertIn('tree_part(\n    name = "tracked",\n    files = TRACKED[package_name()],\n)', top)
+        self.assertNotIn("tree_part()", top)
         self.assertIn("docs/x.md#python", top)
         self.assertIn('name = "a",\n    srcs = [\n        "a.py",\n        ":b",\n        ":init",\n', top)
         self.assertIn('name = "package"', top)
         sub = (self.root / "pkg" / "sub" / "BUILD.bazel").read_text()
         self.assertIn('"c.py",\n        "c.json",', sub)
+
+    def test_a_package_is_private_to_the_repository_and_only_a_declared_export_is_public(self) -> None:
+        self.run_tool()
+        top = (self.root / "pkg" / "BUILD.bazel").read_text()
+        self.assertIn('package(default_visibility = ["//:__subpackages__"])', top)
+        self.assertNotIn("//visibility:public", top)
+        self.assertNotIn("Exports:", top)
+        self.run_tool("--exports", '["pkg"]')
+        top = (self.root / "pkg" / "BUILD.bazel").read_text()
+        self.assertIn('package(default_visibility = ["//visibility:public"])', top)
+        self.assertIn("Exports:", top)
+        sub = (self.root / "pkg" / "sub" / "BUILD.bazel").read_text()
+        self.assertIn('package(default_visibility = ["//:__subpackages__"])', sub)
+
+    def test_the_check_refuses_the_old_form_a_bare_tree_part_and_public_visibility(self) -> None:
+        self.run_tool()
+        path = self.root / "pkg" / "BUILD.bazel"
+        part = 'tree_part(\n    name = "tracked",\n    files = TRACKED[package_name()],\n)'
+        old = path.read_text().replace(part, "tree_part()")
+        old = old.replace('["//:__subpackages__"]', '["//visibility:public"]')
+        path.write_text(old)
+        with self.assertRaisesRegex(SystemExit, "stale python targets"):
+            self.run_tool("--check")
 
     def test_the_check_passes_on_what_the_tool_wrote_and_fails_on_a_stale_file(self) -> None:
         self.run_tool()
