@@ -1,8 +1,8 @@
 """AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools.timing.reps`): warmed outside the profiler's region, each rep its reset
 (after the first call), its prepare and, where asked, an L2 flush before its launch, each call alone inside the region, then
-the entry's collect; an entry without a launch is refused; one warm-up call traced, the conditions naming the kernel it launched
-(one: `kernel`; several or none: `kernels`) and written to the file `WARPLINE_CONDITIONS` names. `torch` is a stand-in that logs and
-the tracer a fake, so no test needs a GPU."""
+the entry's collect; an entry without a launch is refused; one warm-up call traced, the conditions naming the kernel it
+launched (one: `kernel`; several or none: `kernels`) and written to the file `WARPLINE_CONDITIONS` names. `torch` is a
+stand-in that logs and the tracer a fake, so no test needs a GPU."""
 import contextlib
 import io
 import json
@@ -70,7 +70,8 @@ class Reps(unittest.TestCase):
         from fsla_devtools.timing.reps import run_reps
 
         run_reps(self.timed(), reps=1, warmup=3, trace=self.tracer(["k"]))
-        self.assertEqual(self.log, ["trace", "launch", "reset", "launch", "reset", "launch", "reset", "region", "launch", "end"])
+        self.assertEqual(self.log, ["trace", "launch", "reset", "launch", "reset", "launch", "reset", "region", "launch",
+                                    "end"])
         self.log.clear()
         run_reps(self.timed(), reps=1, warmup=0, trace=self.tracer(["k"]))
         self.assertEqual(self.log[:2], ["trace", "launch"])
@@ -104,11 +105,12 @@ class Reps(unittest.TestCase):
         worker = mock.Mock(ask=mock.Mock(return_value={"conditions": conditions}))
         entry = {"cells": ["c"], "executor": "e", "params": {}, "binds": [], "owner": "o"}
         cell = {"name": "n", "data": {}, "params": {}}
+        #: main's own imports (the pool, the session's readers) are stand-ins: the test needs no worker
+        fakes = {"fsla_devtools.timing.pool": types.SimpleNamespace(Pool=lambda: pool),
+                 "fsla_devtools.timing.session": types.SimpleNamespace(
+                     _worker=lambda *a: worker, _read=lambda r, p: entry if p == "e.json" else cell)}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env(tmp), clear=False), \
-                mock.patch("fsla_devtools.timing.pool.Pool", return_value=pool), \
-                mock.patch("fsla_devtools.timing.session._worker", return_value=worker), \
-                mock.patch("fsla_devtools.timing.session._read", side_effect=lambda r, p: entry if p == "e.json" else cell), \
-                contextlib.redirect_stdout(io.StringIO()) as printed:
+                mock.patch.dict(sys.modules, fakes), contextlib.redirect_stdout(io.StringIO()) as printed:
             if "WARPLINE_CONDITIONS" not in env(tmp):
                 os.environ.pop("WARPLINE_CONDITIONS", None)
             code = reps.main(["--runfiles", tmp, "--entry", "e.json", "--reps", "1", "--out", f"{tmp}/out"])
