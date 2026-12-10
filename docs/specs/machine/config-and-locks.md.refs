@@ -7,7 +7,7 @@
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "43fdca41f6073134", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "f7cc61b715162c35", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
-{"pinned_at": "0a3ba382cbfa", "reviewed": true, "sha256": "23956545a2d7f4eb", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "3ba060357c93", "reviewed": true, "sha256": "07ec6a567f411d5c", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "b9a0cc11b492b506", "target": "docs/specs/router/router.md#configuration"}
 {"pinned_at": "dabc1cdf3841", "reviewed": true, "sha256": "1468af4d9f63ce79", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}

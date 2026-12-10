@@ -1143,7 +1143,10 @@ class Placer:
         from fsla_devtools.graph import gpu
 
         stopped = bool(state and state.get("state") == "stopped")
-        kind = "resume_stopped" if stopped else "from_image"
+        #: THE KIND IS ITS PROVIDER'S OWN (`start_kinds`: Nebius's a resume and a create from the image, Modal's a sandbox,
+        #: which it never resumes), so each provider's measured starts are the ones that price its start
+        kinds = provider.start_kinds
+        kind = (kinds.get("resume") if stopped else None) or kinds["create"]
         rebuild = gpu.rebuild_owed(entry, state)
         pin = gpu.worker_pin()
         samples = [*book.samples(), *((state or {}).get("cold_starts") or [])]
@@ -1437,6 +1440,20 @@ class Placer:
         else:
             ready, out.start_billed = now + wait, billed
         out.start_wait = ready - now
+        if not warm and not self._starting(name):
+            #: NO SECOND BOX FOR A SHORT QUEUE BEHIND A STARTING ONE (Blake, 2026-12-10, "Your your fixes seem fine"): where
+            #: another box of its provider is still starting, a step whose only wait there is its queue behind the steps
+            #: placed on it starts no box of its own unless that queue is longer than a box's start: two cold boxes
+            #: started together save no start (14.9 s of queue bought a box billing 0.055 dollars of start)
+            for other in self.entries.values():
+                if other is entry or other["kind"] != kind or not self._starting(other["name"]):
+                    continue
+                behind = self._queue(other, s, max(now, self.ready.get(other["name"], now)))
+                if behind <= out.start_wait:
+                    out.why = (f"{other['name']} of its provider is still starting and the step's queue there, "
+                               f"{behind:.0f} s, is no longer than this box's start, {out.start_wait:.0f} s: no second "
+                               "box for it")
+                    return out
         #: THE QUEUE: until the slots that fit the step free, by the steps placed on it and their expected ends (the
         #: operations it counts logged beside it: GPU session 4's queue grew to 41,987 s, which no replay reproduces)
         out.queue_wait = self._queue(entry, s, ready)
@@ -1907,7 +1924,7 @@ class Placer:
 
             self._log("start", {"command": s.command, "provider": kind, "step": s.digest,
                                 "program": s.program, "needs": needs_of(s.properties, s.cpu), "instance": name,
-                                "box": boxes.box_name(kind, "<time>", s.command)})
+                                "box": boxes.box_name(kind, "<time>", s.command, name)})
         operation = str(request.get("operation"))
         if s.cpu and s.command in self.plans:
             self.plans[s.command].cpu_at = self.now()

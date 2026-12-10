@@ -61,7 +61,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -148,7 +148,8 @@ class Provider(Protocol):
     #: whether a stopped box is billed for its disk alone (else it is destroyed, never stopped)
     stops: bool
 
-    def start(self, image: str, minutes: int, command: str | None = None) -> Box: ...
+    def start(self, image: str, minutes: int, command: str | None = None, instance: str | None = None,
+              taken: Collection[str] = ()) -> Box: ...
     def status(self, box: Box) -> Status: ...
     def listing(self) -> list[dict] | None: ...
     #: optional: the provider's own provider-side resources kept to what it needs (Modal's apps), the names it removed;
@@ -224,13 +225,17 @@ PLACEMENT_SETTINGS = {
 }
 
 
-#: A BOX'S NAME (`box_name`): its provider, its start's time and the id of the command that started it. No task or agent
-#: owns a box: the router's log (`fsla_devtools.graph.boxlog`) is its record
-def box_name(kind: str, stamp: str, command: str | None = None) -> str:
-    """A box's name: `fsla-box-<provider>-<stamp>-<command id>`, the command's id (`placement.COMMAND_HEADER`, or `hand`
-    for a start by hand, `router` for the router's own on-demand start whose step carried no command id) lowercased with
-    anything a provider's names refuse as `-`."""
-    return f"fsla-box-{kind}-{stamp}-{re.sub(r'[^a-z0-9-]', '-', (command or 'hand').lower())[:24]}"
+#: A BOX'S NAME (`box_name`): its provider, its start's time, the id of the command that started it and, past a
+#: provider's first box, its instance (`nebius-2`'s `2`), so two boxes of one provider started by one command in one
+#: second never share a name. No task or agent owns a box: the router's log (`fsla_devtools.graph.boxlog`) is its record
+def box_name(kind: str, stamp: str, command: str | None = None, instance: str | None = None) -> str:
+    """A box's name: `fsla-box-<provider>-<stamp>-<command id>[-<instance>]`, the command's id
+    (`placement.COMMAND_HEADER`, or `hand` for a start by hand, `router` for the router's own on-demand start whose step
+    carried no command id) lowercased with anything a provider's names refuse as `-`; `instance` the executor's name
+    (`router.instance_name`), which adds its number to every box but its provider's first."""
+    own = re.sub(r"[^a-z0-9-]", "-", (command or "hand").lower())[:24]
+    more = f"-{instance[len(kind) + 1:]}" if instance and instance != kind and instance.startswith(kind + "-") else ""
+    return f"fsla-box-{kind}-{stamp}-{own}{more}"
 
 
 def invalid_settings(schema: dict[str, Setting], value: Any) -> str | None:

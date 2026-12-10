@@ -43,6 +43,8 @@ class FakeProvider:
     def __init__(self, kind: str, dph: float, cold: float, stops: bool, avoids: dict, limits: dict | None = None,
                  price: float | None = None):
         self.kind, self.dph, self.cold_start_secs, self.stops, self.avoids = kind, dph, cold, stops, avoids
+        self.start_kinds = ({"create": "from_image", "resume": "resume_stopped"} if stops
+                            else {"create": "sandbox", "resume": None})
         self._limits, self._price = limits, price
 
     def cost(self, running_minutes, minutes):
@@ -395,6 +397,28 @@ class SecondBox(_Placement):
         placed = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
         self.assertEqual([r["box"] for r in placed if r["op"] == "place"], ["nebius", "nebius-2"])
         self.assertEqual([r["instance"] for r in placed if r["op"] == "start"], ["nebius-2"])
+
+    def starting_first(self):
+        """The first box is not up but its start is under way (ready in 320 s); the second is cold."""
+        self.states["nebius"] = (None, False)
+        self.placer.starts["nebius"] = Started()
+        self.placer.ready["nebius"] = self.now + 320.0
+
+    def test_no_second_box_for_a_queue_no_longer_than_a_start_behind_a_starting_box(self):
+        """Blake (2026-12-10): "Your your fixes seem fine". Two cold boxes started together save no start: a 14.9 s queue
+        behind a starting box started a second one, to save 14.9 s."""
+        self.starting_first()
+        self.assertEqual(self.clocked("a", timeout=60.0)["scheduler"], "NEBIUS_1")
+        self.assertEqual(self.clocked("b", timeout=60.0)["scheduler"], "NEBIUS_1")
+        self.assertEqual(self.started, [])
+        refused = self.placer.assess("NEBIUS_2", 60.0, "step-c", 30.0, need=4, clock=True)
+        self.assertIn("still starting", refused.why)
+
+    def test_a_queue_past_a_start_behind_a_starting_box_starts_a_second_box(self):
+        self.starting_first()
+        self.assertEqual(self.clocked("a", timeout=1800.0)["scheduler"], "NEBIUS_1")
+        self.assertEqual(self.clocked("b", timeout=1800.0)["scheduler"], "NEBIUS_2")
+        self.assertEqual([n for n, _ in self.started], ["nebius-2"])
 
     def test_a_step_retried_after_a_fault_on_a_warm_box_stays_there_rather_than_start_a_box(self):
         """The measured device run (2026-12-09, 20:33:37): three steps ended `fault` on the warm box ("attempted to
@@ -2031,9 +2055,9 @@ class StartKinds(unittest.TestCase):
         self.assertIsNone(placement.start_medians([*old, *resumes[:2]], "resume_stopped", False, "pin-fsla12"))
         self.assertIsNone(placement.start_medians(old, "resume_stopped", False, self.PIN))
 
-    def placer(self, state, samples, rebuild):
+    def placer(self, state, samples, rebuild, kinds=None):
         from types import SimpleNamespace
-        provider = SimpleNamespace(cold_start_secs=320)
+        provider = SimpleNamespace(cold_start_secs=320, start_kinds=kinds or box_nebius.Nebius.start_kinds)
         book = SimpleNamespace(samples=lambda: samples)
         placer = placement.Placer.__new__(placement.Placer)
         with mock.patch("fsla_devtools.graph.gpu.rebuild_owed", return_value=rebuild), \
@@ -2055,6 +2079,21 @@ class StartKinds(unittest.TestCase):
         gone = [{**c, "pin": "other"} for c in samples]
         self.assertEqual(self.placer(stopped, gone, False)[:2], (320, 320))
         self.assertEqual(self.placer(None, gone, True)[:2], (320 + placement.IMAGE_REBUILD_SECS,) * 2)
+
+    def test_each_provider_s_start_is_priced_from_the_samples_of_its_own_kind(self):
+        """Blake (2026-12-10): "Your your fixes seem fine". Modal's samples are kind `sandbox`, which the placer never
+        read: its start was priced at its declared 94 s against a measured median of 127 s."""
+        modal = box_modal.Modal.start_kinds
+        sandboxes = [self.sample("sandbox", s, volume_warm=True) for s in (183, 114, 130, 114, 127)]
+        self.assertEqual(self.placer(None, sandboxes, False, modal), (127, 102, "sandbox"))
+        #: a sandbox is never resumed: a stopped state or Nebius's kinds change nothing for it
+        self.assertEqual(self.placer({"state": "stopped"}, sandboxes, False, modal)[0], 127)
+        self.assertEqual(self.placer(None, sandboxes, False, box_nebius.Nebius.start_kinds)[0], 320)
+        #: fewer than three of its own kind: its declared start
+        self.assertEqual(self.placer(None, sandboxes[:2], False, modal)[:2], (320, 320))
+        self.assertEqual(box_nebius.Nebius.start_kinds, {"create": "from_image", "resume": "resume_stopped"})
+        for provider in (box_nebius.Nebius, box_modal.Modal):
+            self.assertLessEqual({k for k in provider.start_kinds.values() if k}, set(boxes.START_KINDS))
 
     def test_an_image_is_owed_a_rebuild_only_where_a_recorded_recipe_differs_from_the_recipe_now(self):
         from fsla_devtools.graph import gpu

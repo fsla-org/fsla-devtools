@@ -50,7 +50,7 @@ candidate the blobs and bytes its reads lack, `absent` in the place request, and
    a step asking the card to itself -- and on the desk's worker its memory, CPU and GPU steps alike, counted like slots
    in 256 MiB units of its one part, by the expected ends of the steps placed
    there; 0 where they are free; a step placed and not ended past its expected end still holds its slots, queued
-   again for its run behind the others), the start's wait (0 on a warm worker, else the median of the waits of the start's own kind -- a resume, a create from the image, one that rebuilds it -- under the worker's present release, [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
+   again for its run behind the others), the start's wait (0 on a warm worker, else the median of the waits of the start's own kind of its own provider -- a Nebius resume, a create from the image, one that rebuilds it, a Modal sandbox -- under the worker's present release, [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
    **the data movement** (the bytes its reads lack, which the presence rule copies first, at `cache_reach.copy_rate`)
    and the expected run (the step's recorded durations' median, by its command's digest, else for CPU work the recent
    CPU steps' median of its program on that executor (a test's `test-setup.sh`, `python3`, `gcc`), else of every
@@ -156,6 +156,8 @@ contract's FOCUS export (`billing v1alpha1 one-time-export`, where its entry nam
 (so a start whose billing begins before its provider declares shows as a session billed above its booking).
 
 ## Why
+
+Blake (2026-12-10), on the fixes to the router's box names, each provider's start priced from its own kind and no second box for a short queue behind a starting box: "Your your fixes seem fine".
 
 Blake (2026-12-01): "the bb is not a hard stop".
 
