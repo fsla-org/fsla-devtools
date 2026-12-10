@@ -3,10 +3,11 @@
 {"pinned_at": "632a448b4907", "reviewed": true, "sha256": "2702e532d2b3be4e", "target": "docs/specs/router/gpu-boxes.md#budget"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "d27975bac54a9395", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "7a9cdcceea6a9156", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
-{"pinned_at": "3ddfee7d6a47", "reviewed": true, "sha256": "36f49c5e3ab2fc85", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "39b78ea2c1ee", "reviewed": true, "sha256": "36f49c5e3ab2fc85", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "2de84f1582b4840b", "target": "docs/specs/router/router.md#the-reach-table"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "67cc521965e5cb77", "target": "docs/specs/router/router.md#the-router"}
-{"pinned_at": "e60f0b000cbd", "reviewed": true, "sha256": "73d62aacd4d48018", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
+{"pinned_at": "39b78ea2c1ee", "reviewed": true, "sha256": "73d62aacd4d48018", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
+{"pinned_at": "7dd0b4fc0c5e", "reviewed": true, "sha256": "bb9cf0fa78464923", "target": "docs/specs/router/worker.md#the-link-bound"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_modal.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_nebius.py"}
