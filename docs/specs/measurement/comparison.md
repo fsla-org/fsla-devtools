@@ -119,6 +119,8 @@ without one is read by the next, and a hang needs a new process anyway. The batc
 timeouts summed -- 780 s for 16 arms at 30 s -- which the router holds against the spend book as the step's worst case. A batch is `manual` -- a wildcard build never runs device work -- and
 an arm's test builds it.
 
+**`<name>.results`** is one target for all of a comparison's batches (a filegroup of their output group `results`, `manual` as the batches are, taking the comparison's `visibility`): every arm's result file, `<name>.<arm>.result.json`, however many batches the arms make, so a reader of the whole comparison (a margins report) names this target and not each `<name>.batch<i>`, and a batch a new arm adds is in it. No arm is named `results`.
+
 A RESULT holds the arm's RAW OUTCOME (each slot's comparison under its rule with the numbers the rule judged, or the
 exception's type, text and traceback and where it was raised; the cell's name and the contract's text for it), its wall
 time and timeout, or how its process ended (`process`: `timeout_s`, or `died` with its signal or exit code) -- never a

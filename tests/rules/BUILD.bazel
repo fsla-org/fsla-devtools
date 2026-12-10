@@ -29,6 +29,9 @@ load("//bazel:workspace.bzl", "tree_part")
 load(":required.bzl", "required_file")
 load(":store_inputs.bzl", "store_inputs")
 
+#: the carry cells of the registry, in its order: the arms of the comparisons whose results are one target
+CARRY_CELLS = [cell for cell in REGISTRY.keys() if cell.startswith("carry-")][:17]
+
 #: the root package's hermetic check reads these targets whole
 package(default_visibility = ["//:__pkg__"])
 
@@ -424,5 +427,44 @@ py_library(
 runfiles_files(
     name = "closure",
     tools = [":closure_lib"],
+    visibility = ["//tests:__pkg__"],
+)
+
+#: A COMPARISON'S RESULTS AS ONE TARGET (`<name>.results`, `tests/test_comparison_results.py`): one arm, 16 arms (one batch, full)
+#: and 17 (a second batch of one): each holds every batch's result files; the arms are carry cells the fake pair serves or refuses
+#: by its contract, each judged in milliseconds
+comparison(
+    name = "results_1",
+    arms = [arm(CARRY_CELLS[0])],
+    data = ["//tests:fake_pair.py"],
+    pair = "tests.fake_pair:MANY",
+    registry = REGISTRY.keys(),
+    size = "small",
+    tags = ["unit"],
+    venv = VENV,
+    visibility = ["//tests:__pkg__"],
+)
+
+comparison(
+    name = "results_16",
+    arms = [arm(cell) for cell in CARRY_CELLS[:16]],
+    data = ["//tests:fake_pair.py"],
+    pair = "tests.fake_pair:MANY",
+    registry = REGISTRY.keys(),
+    size = "small",
+    tags = ["unit"],
+    venv = VENV,
+    visibility = ["//tests:__pkg__"],
+)
+
+comparison(
+    name = "results_17",
+    arms = [arm(cell) for cell in CARRY_CELLS[:17]],
+    data = ["//tests:fake_pair.py"],
+    pair = "tests.fake_pair:MANY",
+    registry = REGISTRY.keys(),
+    size = "small",
+    tags = ["unit"],
+    venv = VENV,
     visibility = ["//tests:__pkg__"],
 )

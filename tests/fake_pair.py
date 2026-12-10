@@ -75,6 +75,16 @@ SPACE = Space(depths=(1, 2), widths=(16, 32), dv=(32, 64), tokens=range(64, 257,
               cohorts=(16,), max_leaves=4096)
 PAIR = Pair(name="fake", cells=cells, prepare=prepare, subject=subject, reference=reference,
             slots={"y": Y, "state": STATE}, serves=lambda cell: REFUSAL if cell.tokens % 64 else None, space=SPACE)
+
+
+def carry_cells():
+    """Every central carry cell: the pair `MANY` takes them all (a comparison of as many arms as a test asks for)."""
+    return [build(central().cell(name)) for name in sorted(central().cells) if name.startswith("carry-")]
+
+
+#: the same pair over every central carry cell
+MANY = Pair(name="many", cells=carry_cells, prepare=prepare, subject=subject, reference=reference,
+            slots={"y": Y, "state": STATE}, serves=PAIR.serves)
 #: the same pair under a rule with no teeth
 TOOTHLESS = Pair(name="toothless", cells=cells, prepare=prepare, subject=subject, reference=reference,
                  slots={"y": LOOSE, "state": STATE}, serves=PAIR.serves)

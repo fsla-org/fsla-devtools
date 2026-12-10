@@ -774,6 +774,39 @@ unit_test(
     git = True,
 )
 
+#: A COMPARISON'S RESULTS TARGET (`<name>.results`) from another package, listing the files it holds, one target a comparison
+#: of one arm, of 16 and of 17 (`tests/test_comparison_results.py`); nothing is built
+measured_paths(
+    name = "comparison_results_1",
+    srcs = ["//tests/rules:results_1.results"],
+)
+
+measured_paths(
+    name = "comparison_results_16",
+    srcs = ["//tests/rules:results_16.results"],
+)
+
+measured_paths(
+    name = "comparison_results_17",
+    srcs = ["//tests/rules:results_17.results"],
+)
+
+unit_test(
+    name = "test_comparison_results",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_comparison_results.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/cells:files",
+        "//fsla_devtools/graph:files",
+        "//tests:comparison_results_1",
+        "//tests:comparison_results_16",
+        "//tests:comparison_results_17",
+        "//tests:test_comparison_results.py",
+    ],
+    git = True,
+)
+
 unit_test(
     name = "test_session_programs",
     size = "small",
