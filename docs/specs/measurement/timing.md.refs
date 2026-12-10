@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "bfd76caf8692529d", "target": "docs/specs/graph/build-graph.md#bazel-run"}
+{"pinned_at": "0e1b71bb4887", "reviewed": true, "sha256": "0d4ff0c7db6ea01d", "target": "docs/specs/graph/build-graph.md#bazel-run"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "201e7305fba8ee0b", "target": "docs/specs/measurement/instruments.md#the-store-step"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "0b77269ed76edfd0", "target": "docs/specs/results/store.md#the-results-store"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "dd52d82e3473a717", "target": "docs/specs/router/gpu-routing.md#device-actions"}
