@@ -15,3 +15,4 @@
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/specs/results"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/specs/router"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/rules/shared"}
+{"pinned_at": "9ec179bbaf17", "reviewed": true, "sha256": "", "target": "fsla_devtools/rules/shared/build"}

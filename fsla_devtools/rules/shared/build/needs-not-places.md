@@ -4,7 +4,7 @@ rule: A target states what it needs (an architecture, a GPU capability), never w
 applies-to:
   - "**/BUILD.bazel"
   - "**/*.bzl"
-enforced-by: review: the macros take `needs` and refuse a word that is no need (bazel/private/build/gpu.bzl's `needs_constraints`), and no rule takes a provider, a box or a machine
+enforced-by: review: the macros take `needs` and refuse a word that is no need (fsla-devtools' `needs_constraints`), and no rule takes a provider, a box or a machine
 ---
 `needs = ["sm_90a", "gpu_exclusive"]` is a constraint of `//platforms`; the machine's execution platforms say what each
 offers, and Bazel resolves the first that satisfies. No repository names a GPU provider.

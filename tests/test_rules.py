@@ -410,7 +410,6 @@ class Slices(unittest.TestCase):
         tree = {**TREE, "csrc/carry/carry.cuh": "", "csrc/carry/BUILD.bazel": "", "csrc/intra/BUILD.bazel": ""}
         tree.update({f"docs/specs/kernel/s{n}.md": big_doc(f"kernel/s{n}", "csrc/**", 9, "spec") for n in range(3)})
         tree.update({f"docs/rules/kernel/r{n}.md": big_doc(f"kernel/r{n}", "csrc/**/*.cuh", 4) for n in range(6)})
-        tree.update({f"docs/rules/build/b{n}.md": big_doc(f"build/b{n}", "**/BUILD.bazel", 2) for n in range(3)})
         root = repo(tree)
         with mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()}):
             docs, _ = load(root)
@@ -423,7 +422,7 @@ class Slices(unittest.TestCase):
         self.assertNotIn("NOT DELIVERED", text)
         self.assertLessEqual(len(slices), parts)
         for ident in [f"spec kernel/s{n}" for n in range(3)] + [f"rule kernel/r{n}" for n in range(6)] + [
-                f"rule build/b{n}" for n in range(3)]:
+                f"rule build/{name}" for name in ("hermetic-actions", "packages", "visibility")]:
             self.assertEqual(len(re.findall(rf"^== {ident}(?: \(piece 1 of \d+\))?:", text, re.M)), 1, ident)
         self.assertIn("Paragraph 3 of section 8", text)
 

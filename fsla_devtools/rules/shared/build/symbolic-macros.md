@@ -4,7 +4,7 @@ rule: Every macro is a symbolic macro (`macro(implementation = ..., attrs = {...
 applies-to:
   - "**/BUILD.bazel"
   - "**/*.bzl"
-enforced-by: review: a `def` that calls a rule or `native.*` is a legacy macro (a query for a target whose generator is a `def` finds one); //:checks.starlark_layout holds where macros live
+enforced-by: review: a `def` that calls a rule or `native.*` is a legacy macro (a query for a target whose generator is a `def` finds one); the `starlark_layout` check of each repository's `repo_checks` (`//:checks.starlark_layout`) holds where macros live
 ---
 A macro takes its rule's own attributes (`inherit_attrs`), the rule living in a file the macro loads, and adds typed
 attributes of its own; a value no attribute type holds (a dict of mixed values) is passed as JSON text. Its inputs are passed
