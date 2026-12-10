@@ -160,10 +160,12 @@ sm_90a tiers read 6,563 MB from the router with an empty store and 115 MB after 
 from their origins, 6,685 MB stored): the interpreter ~83 MB, fsla's own files ~28 MB.
 
 **No page-cache read**: the cold first action's staging is the box's disk, not its page
-cache -- every input of a Bazel action is executable, so the worker writes each its own 0555 copy, and the copies and
-its directory cache are wiped at each worker start; on the 100 GiB network SSD (~60 MB/s read and write combined,
-measured on a resume) the 5.7 GB environment's read and write are
-~190 s, and a read of the whole CAS beside it (16.7 GB) only shared that ceiling, for minutes after the resume.
+cache -- every input of a Bazel action is executable, so the worker links each to its blob's one executable copy
+(`<cas>.exec/<digest>`, made once), and those copies and its directory cache are kept across a worker's start where the
+blob is still in the store at its size, the directory cache trimmed to its entry bound at that start ([the link
+bound](worker.md#the-link-bound)); where the store lacks the copies, on the 100 GiB network SSD (~60 MB/s read and write
+combined, measured on a resume) the 5.7 GB environment's read and write are ~190 s, and a read of the whole CAS beside
+it (16.7 GB) only shared that ceiling, for minutes after the resume.
 
 **Modal** (`fsla_devtools.graph.box_modal`; `samples/dev-config/modal/readers/router.json`; measured 2026-11-29). Its calls go through Modal's own client, run by that
 client's interpreter (`box_modal_sdk`), which reads its token from its own config. A box is a Modal Sandbox:
