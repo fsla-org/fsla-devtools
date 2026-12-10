@@ -145,7 +145,10 @@ place inside the client's 10 s; a credits read, a price read and a history write
 **The runaway guards** (Blake asked how spend is bounded): the budget filter above; at most two retries of one step
 across providers (`placement.MAX_RETRIES`), only for an attempt that ended without a result -- a lost worker, no
 worker for 30 minutes, a store fault, a box whose start failed while the step waited -- each booked in its provider's
-book (`retries`); a non-zero exit is a result and a command's timeout is the step's own, never retried; every start's
+book (`retries`); a retry prefers an executor it has not tried only where the one it tried is gone (a box with no worker
+up and no start under way) or faulted (its filter refuses it), and otherwise takes the cheapest by the cost above, the
+tried one included (Blake, 2026-12-09, after three steps that faulted on a warm box costing $0.30 a step were placed on a
+cold start costing $1.76); a non-zero exit is a result and a command's timeout is the step's own, never retried; every start's
 own guards ([GPU boxes](gpu-boxes.md#gpu-boxes): the book's refusal, the watchdog, the box's own idle guard and its `shutdown -h`
 at its cap); and each provider's book **reconciled daily** against its billed total where its API gives one
 (`placement.reconcile`, `bazel --gpu reconcile`): Modal's hourly cost report of its app (`billing.report`), a Nebius

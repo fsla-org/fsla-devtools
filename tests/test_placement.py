@@ -404,6 +404,19 @@ class SecondBox(_Placement):
         self.assertEqual([r["box"] for r in placed if r["op"] == "place"], ["nebius", "nebius-2"])
         self.assertEqual([r["instance"] for r in placed if r["op"] == "start"], ["nebius-2"])
 
+    def test_a_step_retried_after_a_fault_on_a_warm_box_stays_there_rather_than_start_a_box(self):
+        """The measured device run (2026-12-09, 20:33:37): three steps ended `fault` on the warm box ("attempted to
+        execute too many times 2 > 1") and their retries, preferring an executor not yet tried, started the second box
+        cold at $1.76 a step's cost against the warm box's $0.30. A warm box that is healthy is no lost one: the
+        retries stay on it, and no box starts."""
+        for n in range(3):
+            self.assertEqual(self.place(operation=f"f{n}", candidates=["NEBIUS_1", "NEBIUS_2"]), {"scheduler": "NEBIUS_1"})
+            self.placer.handle({"op": "done", "operation": f"f{n}", "scheduler": "NEBIUS_1", "outcome": "fault",
+                                "error": "Job cancelled because it attempted to execute too many times 2 > 1 times"})
+            self.assertEqual(self.place(operation=f"f{n}", attempt=1, tried=["NEBIUS_1"],
+                                        candidates=["NEBIUS_1", "NEBIUS_2"]), {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.started, [])
+
     def test_a_queue_shorter_than_a_start_waits_for_the_busy_box(self):
         self.clocked("a", timeout=60.0)
         self.assertEqual(self.clocked("b", timeout=60.0)["scheduler"], "NEBIUS_1")
@@ -652,11 +665,17 @@ class Filter(_Placement):
         self.assertIn("nebius: its box is gone", fault)
         self.assertEqual(self.place(operation="op-1", attempt=1, tried=["NEBIUS_1"], why=fault), {"scheduler": "MODAL_0"})
 
-    def test_a_retry_prefers_a_provider_not_yet_tried_and_takes_a_tried_one_when_none_is_left(self):
+    def test_a_retry_leaves_a_tried_provider_only_where_it_is_gone_or_faulted(self):
+        #: Blake, 2026-12-09: a warm, healthy box it was tried on is the cheapest still, and takes the retry
         self.warm("nebius")
-        self.assertEqual(self.place(operation="op-7", attempt=1, tried=["NEBIUS_1"]), {"scheduler": "MODAL_0"})
+        self.assertEqual(self.place(operation="op-7", attempt=1, tried=["NEBIUS_1"]), {"scheduler": "NEBIUS_1"})
+        #: its box gone (no worker up, no start under way): the retry prefers the one not yet tried
+        self.states["nebius"] = (self.states["nebius"][0], False)
+        self.assertEqual(self.place(operation="op-8", attempt=1, tried=["NEBIUS_1"]), {"scheduler": "MODAL_0"})
+        #: faulted (unhealthy) and gone are each left; a tried one is taken where no other is left
         (self.root / "modal.toml").unlink()
-        self.assertEqual(self.place(operation="op-8", attempt=2, tried=["NEBIUS_1", "MODAL_0"]),
+        self.now += placement.KEY_SECS + 1
+        self.assertEqual(self.place(operation="op-9", attempt=2, tried=["NEBIUS_1", "MODAL_0"]),
                          {"scheduler": "NEBIUS_1"})
 
     def test_one_start_serves_the_steps_placed_while_it_runs(self):

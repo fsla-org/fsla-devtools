@@ -69,7 +69,8 @@ THE RULE, for each step the router asks about (`Placer.place`):
 
 THE RUNAWAY GUARDS (Blake asked how spend is bounded): the budget filter above; at most `MAX_RETRIES` retries of one
 step across executors, each booked in the provider's book (`retries`), and only for an attempt that ended without a
-result (a lost worker, a box that never came: the fork's placed routes) -- a non-zero exit is a result, never retried --
+result (a lost worker, a box that never came: the fork's placed routes) -- a non-zero exit is a result, never retried;
+a retry prefers an executor not yet tried only where the tried one is gone or faulted, else the cheapest --
 and a step whose last `MAX_RETRIES` + 1 attempts, over every operation Bazel sent of it, ended without a result is
 refused for `STEP_FAULT_SECS` (`_faulting`), so Bazel's own resubmissions multiply nothing;
 every start's own guards (fsla_devtools.graph.gpu: the book's refusal, the watchdog, the box's own idle guard and
@@ -1754,8 +1755,13 @@ class Placer:
             self._invalidate(group, f"its box cannot take this step: {options[0].why}")
             candidates = [c for c in request.get("candidates", []) if c in self.entries]
             options = [self._assess(c, s) for c in candidates]
-        fresh = [o for o in options if o.ok and o.scheduler not in tried]
-        takers = fresh or [o for o in options if o.ok]
+        #: A RETRY LEAVES ONLY A LOST EXECUTOR (Blake, 2026-12-09): an attempt placed again prefers an executor it has not
+        #: tried only where the one it tried is gone -- a box with no worker up and no start under way -- or faulted (its
+        #: filter refuses it: unhealthy); otherwise the cheapest takes it, the tried one included (the measured device
+        #: run: three steps faulted on a warm box costing $0.30 were placed on a cold start costing $1.76)
+        gone = {o.scheduler for o in options if o.scheduler in tried and o.kind not in HERE and not o.warm
+                and not self._starting(self.entries[o.scheduler]["name"])}
+        takers = [o for o in options if o.ok and o.scheduler not in gone] or [o for o in options if o.ok]
         if not takers:
             reasons = [f"{o.kind}: {o.why}" for o in options] + [f"{c}: not an executor of this router" for c in unknown]
             needs = ", ".join(f"{k}={v}" for k, v in sorted((request.get("properties") or {}).items()))
