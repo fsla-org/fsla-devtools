@@ -6,7 +6,7 @@ sandbox with the driver mounted or on an executor's, and a machine with none ski
 host's, `--test_tag_filters=gpu` the device's; `bazel test //tests:test_agent` runs one."""
 
 load("@devtools_env//:flags.bzl", "VENV")
-load("//bazel:defs.bzl", "package_hermetic_test")
+load("//bazel:defs.bzl", "package_hermetic_test", "tool_run")
 load("//bazel:workspace.bzl", "tree_part", "unit_test")
 load("//tests/rules:measured_paths.bzl", "measured_paths")
 
@@ -197,6 +197,29 @@ unit_test(
         "//tests:fakes",
     ],
     git = True,
+)
+
+unit_test(
+    name = "test_dependent_loads",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_dependent_loads.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        #: the check reads every package a rule or a macro names, and every file each loads, derived from the Starlark
+        "//:tree",
+        "//tests:test_dependent_loads.py",
+    ],
+    git = True,
+)
+
+#: A DEPENDENT WORKSPACE, LOADED by a plain Bazel of the machine (tests/dependent_workspace.py): no worker holds a Bazel
+#: or the module registry, so it is a run target, named before a release; `test_dependent_loads` is its gate half
+tool_run(
+    name = "dependent_workspace",
+    checkout = True,
+    tool = "tests/dependent_workspace.py",
+    venv = VENV,
 )
 
 unit_test(
