@@ -80,7 +80,9 @@ class Reps(unittest.TestCase):
     def test_one_launched_kernel_is_named_several_are_listed_and_none_is_an_empty_list(self):
         from fsla_devtools.timing.reps import run_reps
 
-        got = lambda names: run_reps(self.timed(), reps=1, warmup=1, trace=self.tracer(names))
+        def got(names):
+            return run_reps(self.timed(), reps=1, warmup=1, trace=self.tracer(names))
+
         self.assertEqual(got(["void a::k<2>(A)"])["kernel"], "void a::k<2>(A)")
         two = got(["a", "b"])
         self.assertNotIn("kernel", two)
