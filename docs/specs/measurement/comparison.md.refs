@@ -1,5 +1,7 @@
 {"python": "3.11"}
+{"pinned_at": "0e1b71bb4887", "reviewed": true, "sha256": "f8a3d1f73b9873cb", "target": "docs/specs/measurement/comparison.md#batches"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "79fb6decba3afc89", "target": "docs/specs/measurement/diff.md#the-diff"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "dd52d82e3473a717", "target": "docs/specs/router/gpu-routing.md#device-actions"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "", "target": "fsla_devtools/compare/__init__.py"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "8acc21d49b9fdf4a", "target": "fsla_devtools/compare/__init__.py::Cell"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "19a9246130e8c653", "target": "fsla_devtools/compare/__init__.py::Clause"}
@@ -7,10 +9,13 @@
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "3cbe963a30cf9f1d", "target": "fsla_devtools/compare/__init__.py::Rule"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "26cf4c892540eaa4", "target": "fsla_devtools/compare/__init__.py::allowances"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "50895271fdbbcb15", "target": "fsla_devtools/compare/__init__.py::assert_planted_errors_fail"}
-{"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "f1b8004c2d5e418c", "target": "fsla_devtools/compare/__init__.py::assert_slots_close"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "cb2f480b267ce82f", "target": "fsla_devtools/compare/__init__.py::frontier_rtols"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "f5425cab59594608", "target": "fsla_devtools/compare/__init__.py::slots_close"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "", "target": "fsla_devtools/compare/batch.py"}
 {"pinned_at": "25db586efc25", "reviewed": true, "sha256": "", "target": "fsla_devtools/compare/drawn.py"}
 {"pinned_at": "25db586efc25", "reviewed": true, "sha256": "564379137f89702f", "target": "fsla_devtools/compare/drawn.py::Space"}
 {"pinned_at": "25db586efc25", "reviewed": true, "sha256": "ed0922abf950dc48", "target": "fsla_devtools/compare/pair.py::Arm"}
 {"pinned_at": "25db586efc25", "reviewed": true, "sha256": "4d3ad1ae53dd7316", "target": "fsla_devtools/compare/pair.py::Pair"}
-{"pinned_at": "25db586efc25", "reviewed": true, "sha256": "02b3ce6a8226c36c", "target": "fsla_devtools/compare/pair.py::check"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "9cceba68ba6adf86", "target": "fsla_devtools/compare/pair.py::check"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "45b3b92553eef526", "target": "fsla_devtools/compare/pair.py::judge"}
+{"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "ab0e7c354e031fcf", "target": "fsla_devtools/compare/pair.py::run"}

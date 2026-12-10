@@ -2,7 +2,7 @@
 the stub sides and entries (tests/fake_sides.py, tests/fake_entries.py), two diff sides over central cells, the verdict
 between them -- an action, its tool producing each side on the bundle's interpreter and comparing them -- and its gate,
 which must see the planted difference; a comparison of two sides under a rule the reference side reads, and a pair's
-arms (`comparison`), whose scripts `tests/test_compare.py` reads; a timing entry, a session, one at two processes a bundle and a memory pass, each
+arms (`comparison`) in their batches, and its drawn arms, which `tests/test_compare.py` reads; a timing entry, a session, one at two processes a bundle and a memory pass, each
 a device session (`device_session`) whose program is built (its action needs the device: a build naming it measures); a
 CPU instrument and its record, which a build naming it stores."""
 
@@ -106,15 +106,32 @@ comparison(
     venv = VENV,
 )
 
-#: A PAIR'S ARMS (`comparison`'s pair form, tests/fake_pair.py): a test target a cell and one a derived set, each handed
-#: its arm. Their tests are pytest's, which this workspace's environment does not hold, so they are `manual`:
-#: `tests/test_compare.py` reads their scripts and runs each arm through the one test (tests/compare_arm.py)
+#: A PAIR'S ARMS (`comparison`'s pair form, tests/fake_pair.py): a test target a cell and one a derived set, each judging
+#: what its batch recorded for it, two arms a batch (`fake_arms.batch0`, `fake_arms.batch1`, actions on the CPU);
+#: `tests/test_compare.py` reads the batches' manifests and results and the arms' specs
 comparison(
     name = "fake_arms",
     arms = [
         arm("carry-dense-16x16-T1024-s3777", teeth = True),
         arm("carry-dead-16x16-T16-carried-s12256", refuses = "64-token"),
-        arm("carry-deposit-16x16-T16-s5783"),
+        arm("carry-deposit-16x16-T16-s5783", timeout_s = 120),
+    ],
+    batch = 2,
+    data = ["//tests:fake_pair.py"],
+    derived = {"set": "tests.fake_pair:derived_set"},
+    pair = "tests.fake_pair:PAIR",
+    registry = REGISTRY.keys(),
+    size = "small",
+    tags = ["unit"],
+    venv = VENV,
+    visibility = ["//tests:__pkg__"],
+)
+
+#: A PAIR'S DRAWN ARMS, a pytest tier each: pytest's, which this workspace's environment does not hold, so they are
+#: `manual`: `tests/test_compare.py` reads their scripts and runs each through the one test (tests/compare_arm.py)
+comparison(
+    name = "fake_drawn",
+    arms = [
         drawn(examples = 8),
         drawn(examples = 8, search = True),
     ],
@@ -122,7 +139,6 @@ comparison(
         "//tests:compare_arm.py",
         "//tests:fake_pair.py",
     ],
-    derived = {"set": "tests.fake_pair:derived_set"},
     pair = "tests.fake_pair:PAIR",
     registry = REGISTRY.keys(),
     size = "small",

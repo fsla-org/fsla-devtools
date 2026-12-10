@@ -7,7 +7,8 @@ CLAUSES (`Clause`). A clause is an ``(atol, rtol)`` pair, either optional: a slo
 at most ``atol`` OR its relative error (to the reference's value) at most ``rtol``, so it may be off by
 ``max(rtol * |reference|, atol)``. A slot must pass EVERY clause, so its allowance is the smallest clause's
 (`allowances`); a slot whose allowance is zero must be exact, and a slot that is not finite on either side fails.
-`assert_slots_close` holds two outputs to it and names the worst slot and the clause that bound it;
+`slots_close` holds two outputs to it and returns what it judged, the worst slot and the clause that bound it
+(`assert_slots_close`, the same as an assertion);
 `assert_planted_errors_fail` shows the rule has teeth on an output that passes; `MARGINS_FILE`, where set, receives one
 JSON line a comparison (the worst passing error over its allowance, how many slots each clause bound, and the frontier a
 rule's clauses are read off). A workspace's rules and their derivations are its own; this is their form.
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     import torch
 
-#: Where each comparison's margins go, one JSON line apiece (`_record_margins`); None records nothing. A workspace's test
+#: Where each comparison's margins go, one JSON line apiece (`_margins`); None records nothing. A workspace's test
 #: configuration sets it (a pytest option, the test's undeclared outputs).
 MARGINS_FILE: str | None = None
 
@@ -155,29 +156,44 @@ def judge(actual, reference, allowance, binding) -> Judged:
     return Judged(err=err, allowance=allowance, binding=binding, ratio=ratio, bad=bad)
 
 
-def assert_slots_close(actual, reference, *, rule, what, cell=None):
-    """THE RULE, PER SLOT: the subject and the reference produce the same shape, and each slot's error is inside the
-    allowance ``rule`` returns for it (`allowances`): the slot passes a clause when its absolute error is within the
-    clause's ``atol`` OR its relative error within its ``rtol``, and must pass every clause. The comparison reads nothing
-    else: what the cell declares (an upstream seam's error) is in the ``cell`` the rule reads. A slot whose allowance is
-    zero must be exactly zero; a slot that is not finite on either side fails. The failure names how many slots failed
-    and the worst one: its error over its allowance, and the clause that set it.
-    """
+def slots_close(actual, reference, *, rule, what, cell=None) -> dict:
+    """THE RULE, PER SLOT, as numbers: the subject and the reference produce the same shape, and each slot's error is
+    inside the allowance ``rule`` returns for it (`allowances`): the slot passes a clause when its absolute error is within
+    the clause's ``atol`` OR its relative error within its ``rtol``, and must pass every clause. The comparison reads
+    nothing else: what the cell declares (an upstream seam's error) is in the ``cell`` the rule reads. A slot whose
+    allowance is zero must be exactly zero; a slot that is not finite on either side fails. Returns what the rule judged:
+    ``slots`` and ``failed`` (their counts), ``worst`` (the slot of the largest error over its allowance: where, its
+    error, allowance and ratio, the clause that set it, the kernel's and the oracle's values) and ``message``, the
+    failure's text naming the worst slot, None where every slot passed. Two shapes are refused (`AssertionError`)."""
     a, r = actual.double(), reference.double()
     assert a.shape == r.shape, f"{what}: the kernel's shape {tuple(a.shape)} is not the oracle's {tuple(r.shape)}"
     clauses = rule(r, cell)
     allowance, binding = _smallest(r, clauses)
     judged = judge(a, r, allowance, binding)
-    _record_margins(rule, len(clauses), what, judged.err, r, judged.ratio, judged.bad, binding)
-    if bool(judged.bad.any()):
-        i = judged.worst
-        where = judged.at(i, a.shape)
-        named = describe(clauses[int(binding.flatten()[i])])
-        raise AssertionError(
+    margins = _margins(rule, len(clauses), what, judged.err, r, judged.ratio, judged.bad, binding)
+    out = {"slots": judged.err.numel(), "failed": judged.failed, "worst": None, "message": None, "margins": margins}
+    if not judged.err.numel():
+        return out
+    i = judged.worst
+    named = describe(clauses[int(binding.flatten()[i])]) if clauses else "no clause"
+    out["worst"] = {"at": list(judged.at(i, a.shape)), "error": float(judged.err.flatten()[i]),
+                    "allowance": float(allowance.flatten()[i]), "ratio": float(judged.ratio.flatten()[i]),
+                    "clause": named, "kernel": float(a.flatten()[i]), "oracle": float(r.flatten()[i])}
+    if judged.failed:
+        w = out["worst"]
+        out["message"] = (
             f"{what}: {judged.failed} of {judged.err.numel()} slots are off the oracle ({rule.name}); the worst, at "
-            f"{where}, is off by {float(judged.err.flatten()[i]):.4g} against an allowance of "
-            f"{float(allowance.flatten()[i]):.4g} set by {named} (kernel {float(a.flatten()[i]):.6g}, oracle "
-            f"{float(r.flatten()[i]):.6g})")
+            f"{tuple(w['at'])}, is off by {w['error']:.4g} against an allowance of {w['allowance']:.4g} set by "
+            f"{named} (kernel {w['kernel']:.6g}, oracle {w['oracle']:.6g})")
+    return out
+
+
+def assert_slots_close(actual, reference, *, rule, what, cell=None):
+    """THE RULE, PER SLOT (`slots_close`), as an assertion: the failure names how many slots failed and the worst one, its
+    error over its allowance, and the clause that set it."""
+    judged = slots_close(actual, reference, rule=rule, what=what, cell=cell)
+    if judged["message"]:
+        raise AssertionError(judged["message"])
 
 
 def assert_planted_errors_fail(actual, reference, *, rule, what, cell=None):
@@ -226,25 +242,24 @@ def frontier_rtols(rule):
     return tuple(sorted({*FRONTIER_DECADES, *(c.rtol for c in rule.clauses if c.rtol)}))
 
 
-def _record_margins(rule, clauses, what, err, reference, ratio, bad, binding):
-    """Where `MARGINS_FILE` is set, one JSON line a comparison: the rule, the worst passing error over its allowance
-    (``worst``), how many slots each clause bound (``binding``), and the FRONTIER -- for each relative error in
-    `frontier_rtols`, the largest absolute error among the slots past it. A rule's clauses are read off these lines."""
+def _margins(rule, clauses, what, err, reference, ratio, bad, binding) -> dict:
+    """A comparison's MARGINS: the rule, the worst passing error over its allowance (``worst``), how many slots each clause
+    bound (``binding``), and the FRONTIER -- for each relative error in `frontier_rtols`, the largest absolute error among
+    the slots past it. A rule's clauses are read off these; where `MARGINS_FILE` is set, each is one JSON line of it."""
     import torch
 
-    out = MARGINS_FILE
-    if not out:
-        return
     rel = torch.where(err == 0, 0.0, err / reference.abs()).nan_to_num(nan=math.inf, posinf=math.inf)
     passing = ratio[~bad]
     counts = torch.bincount(binding.flatten(), minlength=clauses).tolist()
     frontier = {f"{r:g}": float(err[rel > r].max()) if bool((rel > r).any()) else 0.0 for r in frontier_rtols(rule)}
     row = {"output": rule.name, "what": what, "slots": reference.numel(), "failed": int(bad.sum()),
            "worst": float(passing.max()) if passing.numel() else None, "binding": counts, "frontier": frontier}
-    with open(out, "a") as f:
-        f.write(json.dumps(row) + "\n")
+    if MARGINS_FILE:
+        with open(MARGINS_FILE, "a") as f:
+            f.write(json.dumps(row) + "\n")
+    return row
 
 
 __all__ = ["FRONTIER_DECADES", "MARGINS_FILE", "Cell", "Clause", "Judged", "Rule", "allowances",
            "assert_planted_errors_fail", "assert_slots_close", "clause_allowances", "describe", "frontier_rtols",
-           "judge"]
+           "judge", "slots_close"]

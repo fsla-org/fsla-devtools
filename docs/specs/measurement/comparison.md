@@ -1,9 +1,10 @@
 ---
 id: measurement/comparison
-spec: Two things are compared under a tolerance rule, slot by slot, by one primitive; a pair of a subject and its reference is declared once and its arms are Bazel targets, a target a cell, each running the one test.
+spec: Two things are compared under a tolerance rule, slot by slot, by one primitive; a pair of a subject and its reference is declared once and its arms are Bazel targets, a target a cell, each judging the outcome its batch recorded.
 applies-to:
   - "fsla_devtools/compare/**"
   - "bazel/private/macro/comparison.bzl"
+  - "bazel/private/build/comparison.bzl"
 ---
 ## What
 
@@ -17,12 +18,14 @@ seam's declared error, `upstream_atol`, added to every clause) that returns each
 (`fsla_devtools.compare.Clause`, an `(atol, rtol)` pair, either optional): a slot passes a clause when its absolute
 error is at most `atol` OR its relative error at most `rtol`, and must pass every clause, so its allowance is the
 smallest clause's (`fsla_devtools.compare.allowances`). A slot whose allowance is zero must be exact and a slot not
-finite on either side fails. `fsla_devtools.compare.assert_slots_close` holds two outputs to a rule and names how many
-slots failed, the worst one, its error against its allowance and the clause that set it;
+finite on either side fails. `fsla_devtools.compare.slots_close` holds two outputs to a rule and returns what it judged --
+how many slots failed, the worst one, its error against its allowance and the clause that set it, and the failure's text
+(`assert_slots_close` is the same as an assertion);
 `fsla_devtools.compare.assert_planted_errors_fail` shows a rule has teeth on an output that passes (the median slot
-wiped, the sixteen smallest allowances exceeded by half, and each clause exceeded where it binds); where
-`fsla_devtools.compare.MARGINS_FILE` is set, every comparison appends one JSON line: the worst passing error over its
-allowance, the slots each clause bound and the frontier a rule's clauses are read off (`fsla_devtools.compare.frontier_rtols`).
+wiped, the sixteen smallest allowances exceeded by half, and each clause exceeded where it binds). Every comparison's
+MARGINS -- the worst passing error over its allowance, the slots each clause bound and the frontier a rule's clauses are
+read off (`fsla_devtools.compare.frontier_rtols`) -- are among the numbers `slots_close` returns (`margins`), so an arm's
+batch result carries them, and where `fsla_devtools.compare.MARGINS_FILE` is set each is also appended as one JSON line.
 A workspace's rules, their derivations and the cells that feed them are its own, beside its kernels; the form and the
 comparison are this module's. The diff's `per-slot` strategy is the same primitive ([the diff](diff.md#the-diff)).
 
@@ -41,17 +44,23 @@ carry = Pair(
 )
 ```
 
-**THE ONE TEST** (`fsla_devtools.compare.pair.check`) runs an ARM (`fsla_devtools.compare.pair.Arm`): the pair, one
-registry cell (or a DERIVED SET, a `module:function` returning cells, one test over each), the call's parameters (how
-it runs: a storage order, a forced tile; never an input, which is the cell's) and its form. The call is prepared once,
-the subject and the reference run once each, and every slot the reference produced is compared under its rule, the
-subject producing the same slots; a cell whose call the pair's contract (`serves`) refuses is held to that refusal
-instead. Its forms: `refuses` passes only where the subject refuses the call by that text; `owed` is pytest's expected
-failure while the arm fails FOR THE STATED REASON -- `failing`, the slots whose comparison fails (all of them and no
-other), or `raises`, a regular expression the failure's `"<ExceptionName>: <message>"` matches, exactly one beside the
-reason `owed` states in words -- a failure when the arm fails any other way (the message names both) and a failure once
-it passes (an arm passes or fails whole: no slot of an owed arm is held apart); `teeth` also plants errors on the first slot's output. The
-test runs in one process under pytest, a workspace's test file of two lines:
+**THE ONE TEST** runs an ARM (`fsla_devtools.compare.pair.Arm`): the pair, one registry cell (or a DERIVED SET, a
+`module:function` returning cells, one test over each), the call's parameters (how it runs: a storage order, a forced
+tile; never an input, which is the cell's) and its form. It has two halves. THE RUN (`fsla_devtools.compare.pair.run`)
+reads only what runs -- the pair, the cell or set and the parameters (`RUNS`) -- and returns the arm's RAW OUTCOME: the
+call prepared once, the subject run once, and where the pair's contract (`serves`) serves the cell the reference run once,
+every slot it produced compared under its rule (each slot's numbers from `slots_close`) and the first ruled slot's rule
+shown planted errors; where the contract refuses the cell, the subject alone; every exception recorded where it was raised
+(the cell, the call's preparation, the subject, the reference, the comparison), never raised. THE JUDGMENT
+(`fsla_devtools.compare.pair.judge`, standard library alone) applies the arm's form to that outcome: a plain arm passes
+where every slot passed; `refuses` only where the subject refused the call by that text (a cell the contract refuses is
+held to the contract's text without an arm saying so); `owed` is an expected failure while the arm fails FOR THE STATED
+REASON -- `failing`, the slots whose comparison fails (all of them and no other), or `raises`, a regular expression the
+failure's `"<ExceptionName>: <message>"` matches, exactly one beside the reason `owed` states in words -- a failure when
+the arm fails any other way (the message names both) and a failure once it passes (an arm passes or fails whole: no slot
+of an owed arm is held apart); `teeth` also where the planted errors failed; a derived set where each of its cells held
+to the contract. `fsla_devtools.compare.pair.check` is the two halves in one process, pytest's expected failure for an
+owed arm, the form a drawn arm's test runs, a workspace's test file of two lines:
 
 ```python
 from fsla_devtools.compare.pair import Arm, check
@@ -73,24 +82,75 @@ record as JSON, ready for a registry file. A cell the subject refuses inside the
 contract, and the pair's `serves` is not read. `Drawn(examples=N)` is DERANDOMIZED (the same N cells every run, no
 example database, no deadline); `Drawn(examples=N, search=True)` draws fresh ones.
 
-**THE DECLARATION** (`comparison`, `arm` and `drawn`, `bazel/defs.bzl`): a pair's arms are declared in Bazel by cell, and each
-arm is a test target of its own, `<name>.<cell>` (a derived set's `<name>.<set>`, the drawn arm's `<name>.drawn`, and its search form's `<name>.drawn_search`, tagged `manual` and `external` so it runs every time it is named, and the workspace's hermetic allowlist names it in `opt_outs` by its label), a `pytest_tier` of the test file
-handed its arm as JSON (`FSLA_COMPARISON_ARM`); an arm's cell not in the registry (`cells.bzl`'s `CELLS`, `registry`)
-fails the declaration at load. A failure names its cell in its target, Bazel caches each arm on its own, and the arms
-are the pair's coverage. No target groups them: a run selects them by their tags and their device by their `needs`.
-The same macro declares two sides' comparison -- another commit's surface, the cross-commit diff -- as the diff's
-verdict `<name>` and its gate `<name>_test`, with per-slot `rules`: a quantity's rule (`module:RULE` of the
-reference's bundle), evaluated by the reference side on its own output.
+**THE DECLARATION** (`comparison`, `arm` and `drawn`, `bazel/defs.bzl`): a pair's arms are declared in Bazel by cell,
+and each arm is a test target of its own, `<name>.<cell>` (a derived set's `<name>.<set>`), which JUDGES ON A CPU THE
+OUTCOME ITS BATCH RECORDED ([the batches](#batches)); an arm's cell not in the registry (`cells.bzl`'s `CELLS`,
+`registry`) fails the declaration at load. The drawn arm is a pytest tier of its own, `<name>.drawn`, over the
+workspace's test file (`test`) handed its arm as JSON (`FSLA_COMPARISON_ARM`), and its search form `<name>.drawn_search`,
+tagged `manual` and `external` so it runs every time it is named (the workspace's hermetic allowlist names it in `opt_outs`
+by its label). A failure names its cell in its target, and the arms are the pair's coverage. No target groups them: a run
+selects them by their tags and their device by their `needs`, an arm whose batch runs on the device carrying `gpu`. The
+same macro declares two sides' comparison -- another commit's surface, the cross-commit diff -- as the diff's verdict
+`<name>` and its gate `<name>_test`, with per-slot `rules`: a quantity's rule (`module:RULE` of the reference's bundle),
+evaluated by the reference side on its own output.
+
+<a id="batches"></a>**THE BATCHES** (`bazel/private/build/comparison.bzl`, `fsla_devtools.compare.batch`). A comparison's
+fixed arms and derived sets, in declared order (the cells', then the sets' by name), are grouped `batch` to a batch (16
+unless the comparison states it), `<name>.batch<i>`: ONE ACTION -- on the device a [device
+action](../router/gpu-routing.md#device-actions) routed by the comparison's `needs` -- that DECLARES ONE RESULT FILE AN ARM,
+`<name>.<arm>.result.json`, and the arm's log beside it, `<name>.<arm>.log`. It is handed what runs of each arm alone
+(`RUNS`) and its timeout, so CHANGING AN ARM'S EXPECTATION RERUNS NO BATCH: only that arm's test runs again, reading the
+same file. The action lays the arms' files out as a device test's runfiles hold them (the main repository's copied into a
+tree, another repository's linked beside it), gives them the environment a device test of the same attributes sees
+(`data`, `repos`, `pythonpath`, `toolkit` and `nvcc`, `python_headers`; tier.bzl), and starts ONE PROCESS that imports
+the pair -- the environment and the subject's library, once -- and runs each arm in a CHILD FORKED FROM IT, a process
+group of its own, its output the arm's log, under THE ARM'S OWN TIMEOUT, seconds (`arm(..., timeout_s = N)`, else the
+comparison's `arm_timeout_s`, 30 by default: about three times the slowest arm measured, 5 s on an H100 in 2026-12), past
+which its group is killed and the timeout is its outcome; the comparison's Bazel `timeout` and `size` are its arms' tests'
+alone. The parent never touches the device (a pair whose import does is refused), so EVERY ARM
+MAKES A CONTEXT OF ITS OWN: an arm that faults the device or hangs is that arm's outcome alone, and no arm's result depends
+on another's or on their order. The choice was measured (2026-12-09, this desk's RTX 3080 Ti, plain torch on this
+repository's graph environment, Python 3.11): importing torch takes 2.5 s (2.1-4.5 s, median of 5), paid once a batch either way; a CUDA context's
+creation and first operation 0.18 s in a forked child (0.15-0.29 s, of 16) and a first matrix product 0.07 s more, a child
+from its fork to its exit 0.31 s -- against 0.2 ms an arm for a context shared by every arm. A shared context saves about
+0.3 s an arm and loses isolation: an illegal address poisons the context for every later arm, memory an arm corrupts
+without one is read by the next, and a hang needs a new process anyway. The batch states its timeout to the router as
+`BATCH_SETUP_S` (300 s: a just-resumed box's cold disk made its first process's start 82 to 90 s) and its arms'
+timeouts summed -- 780 s for 16 arms at 30 s -- which the router holds against the spend book as the step's worst case. A batch is `manual` -- a wildcard build never runs device work -- and
+an arm's test builds it.
+
+A RESULT holds the arm's RAW OUTCOME (each slot's comparison under its rule with the numbers the rule judged, or the
+exception's type, text and traceback and where it was raised; the cell's name and the contract's text for it), its wall
+time and timeout, or how its process ended (`process`: `timeout_s`, or `died` with its signal or exit code) -- never a
+verdict. The arm's test (`python -m fsla_devtools.compare.batch verdict`, on the graph environment's interpreter, in
+milliseconds) refuses a result that is not its arm's, judges it (`judge`; an arm that timed out or died fails, owed or not,
+as a killed test does), prints `PASSED`, `XFAIL` with the owed arm's reason, or `FAILED` with the failure, the run's
+tracebacks and the last 200 lines of the arm's log, and exits 0 or 1.
+
+WHAT IS CACHED: a batch whose arms all produced an outcome -- an arm past its timeout or dead included -- is a successful
+action, and its result files are build outputs keyed on its inputs (what runs of each arm, their timeouts, the tree, the
+environment, the platform its needs resolved), so a failing arm stays failing, its test's verdict a cached test result,
+until one of those inputs changes, as any build output does. AN INFRASTRUCTURE FAILURE fails the action and is never
+cached: the pair does not import (the library does not load), the device is missing or fails a trivial operation before
+an arm runs, the parent touched the device, or the batch's own process is killed from outside (a box lost, a worker's
+timeout); no result of that batch is kept, and the next build runs it again. A RERUN ON PURPOSE is the typed build setting
+`--@fsla_devtools//fsla_devtools/compare:rerun=<word>` (in this repository `--//fsla_devtools/compare:rerun=<word>`): the word
+is in every batch's manifest, so each batch the command reaches runs again once, and its results are cached under that word
+like any output; the default, empty, runs each batch once for its inputs.
+
+A DRAWN ARM IS NOT BATCHED: its search form must never be cached and a batch is a cached build output, and the
+derandomized form already carries its examples' cells in one process, so batching it would save one start a pair while
+splitting one arm kind over two forms. Each stays the pytest tier of its own above.
 
 ```python
 comparison(
     name = "oracle",
     pair = "tests.oracle.pairs.carry:carry",
-    test = "tests/oracle/test_oracle_arm.py",
+    test = "tests/oracle/test_oracle_arm.py",  # the drawn arms' test file
     registry = CELLS.keys(),
     arms = [
         arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424"),
-        arm("carry-dense-64x64-T2048-carried-s10952", params = {"fold_tile": "shared"}),
+        arm("carry-dense-64x64-T2048-carried-s10952", params = {"fold_tile": "shared"}, timeout_s = 120),
         arm("carry-dead-16x16-T16-carried-s12256", refuses = "whole 64-token tiles"),
         arm("carry-alt-k4-256x256-T1024-s26361", teeth = True),
         arm("carry-dense-64x64-T2048", owed = "the readout is a stub", failing = ["num", "den"]),
@@ -99,6 +159,8 @@ comparison(
     ],
     derived = {"corners": "tests.unit.prefill_corners:carry_corners"},
     needs = ["sm_90a"],
+    batch = 16,                                # the default: 16 arms a device action
+    arm_timeout_s = 30,                        # the default: an arm's timeout in its batch where the arm states none
     tags = ["oracle"],
     data = [...],
     venv = VENV,
@@ -112,6 +174,14 @@ comparison(name = "diff_carry", left = "@candidate//:side_carry", right = "@base
 Blake: "i think hypothesis has value, we need to rework it to ensure we get it right".
 
 Blake: "the arm sweep thing isnt needed at first, we can keep our targets bounded in like the tens".
+
+Blake (2026-12-09), on a device pass of 274 arms that took about 38 s of box time an arm where the test inside reported
+about 5 s: "why are we not able to ahve the macro batch them all into big steps that gets multiplexed out into individual
+aciton results osmehow?"; told that one GPU action can run a batch of a kernel's arms in one process and declare one result
+file an arm, each arm staying its own test target that only reads its file, in batches of about 16: "yeah this sounds
+good"; then, the start-up measured: "Batching" ok, a failing arm's verdict cached until an input changes or the rerun
+flag, an arm that times out or crashes its own recorded result, and an arm's timeout a per-arm seconds value, about three
+times the slowest measured arm (30 s), the batch keeping its own allowance for a cold box.
 
 Blake: "its not jsut for carry oracle, its for all oracles. its a generic system for anything where there are two
 things you want to compare with our tolerance rules".

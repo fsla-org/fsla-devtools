@@ -29,7 +29,7 @@ from fsla_devtools.compare import (
     assert_slots_close,
     describe,
 )
-from fsla_devtools.compare.pair import ARM_ENV, Arm, check
+from fsla_devtools.compare.pair import ARM_ENV, RUNS, Arm, check, judge
 
 #: the pair's arms `tests/rules` declares (`comparison`), whose scripts this test reads
 ARMS = Path("tests/rules")
@@ -232,35 +232,66 @@ class TheOneTest(unittest.TestCase):
 
 
 class TheArmTargets(unittest.TestCase):
-    """THE DECLARATION'S TARGETS (`tests/rules`' `fake_arms`, `bazel/defs.bzl`'s `comparison`): a pytest tier a cell and one
-    a derived set, each over the one test and handed its arm, and every arm passing it."""
+    """THE DECLARATION'S TARGETS (`tests/rules`' `fake_arms` and `fake_drawn`, `bazel/defs.bzl`'s `comparison`): a test a
+    cell and one a derived set, each judging what its batch recorded for it, the batches two arms each in declared order
+    and handed what runs alone; a drawn arm a pytest tier of its own, handed its arm; and every arm passing."""
 
-    def arms(self) -> dict:
-        found = {}
-        for script in sorted(ARMS.glob("fake_arms.*.sh")):
-            text = script.read_text()
+    def specs(self) -> dict:
+        return {path.name[len("fake_arms."):-len(".arm.json")]: json.loads(path.read_text())
+                for path in sorted(ARMS.glob("fake_arms.*.arm.json"))}
+
+    def test_each_arm_is_a_test_of_its_own_judging_its_batchs_result(self):
+        specs = self.specs()
+        self.assertEqual(sorted(specs), sorted([fake_pair.SERVED, fake_pair.REFUSED, "carry-deposit-16x16-T16-s5783", "set"]))
+        self.assertEqual(specs[fake_pair.SERVED]["arm"], {"pair": "tests.fake_pair:PAIR", "cell": fake_pair.SERVED,
+                                                          "params": {}, "refuses": None, "owed": None, "failing": None,
+                                                          "raises": None, "teeth": True})
+        self.assertEqual(specs[fake_pair.REFUSED]["arm"]["refuses"], "64-token")
+        self.assertEqual(specs["set"]["arm"], {"pair": "tests.fake_pair:PAIR", "cells": "tests.fake_pair:derived_set"})
+        for key, spec in specs.items():
+            self.assertEqual(spec["key"], key)
+            self.assertTrue(spec["result"].endswith(f"tests/rules/fake_arms.{key}.result.json"), spec["result"])
+            self.assertTrue(spec["log"].endswith(f"tests/rules/fake_arms.{key}.log"), spec["log"])
+
+    def test_the_arms_are_batched_in_declared_order_each_handed_what_runs_and_its_timeout(self):
+        manifests = [json.loads((ARMS / f"fake_arms.batch{i}.manifest.json").read_text()) for i in (0, 1)]
+        self.assertEqual([[one["key"] for one in m["arms"]] for m in manifests],
+                         [[fake_pair.SERVED, fake_pair.REFUSED], ["carry-deposit-16x16-T16-s5783", "set"]])
+        runs = {one["key"]: one for m in manifests for one in m["arms"]}
+        self.assertEqual(runs[fake_pair.SERVED]["arm"], {"pair": "tests.fake_pair:PAIR", "cell": fake_pair.SERVED,
+                                                         "params": {}})
+        self.assertEqual(runs["set"]["arm"], {"pair": "tests.fake_pair:PAIR", "cells": "tests.fake_pair:derived_set"})
+        for one in runs.values():
+            self.assertLessEqual(set(one["arm"]), set(RUNS))
+        #: the arm's own timeout, else the comparison's `arm_timeout_s` (its default, 30 s), whatever its test's `size`
+        self.assertEqual({k: one["timeout_s"] for k, one in runs.items()},
+                         {fake_pair.SERVED: 30, fake_pair.REFUSED: 30, "carry-deposit-16x16-T16-s5783": 120, "set": 30})
+        self.assertEqual({m["pair"] for m in manifests}, {"tests.fake_pair:PAIR"})
+        self.assertEqual({m["rerun"] for m in manifests}, {""})
+
+    def test_every_batched_arm_recorded_an_outcome_and_passes_judged_from_it(self):
+        for key, spec in self.specs().items():
+            with self.subTest(key):
+                result = json.loads((ARMS / f"fake_arms.{key}.result.json").read_text())
+                self.assertIsNone(result["process"])
+                self.assertEqual(result["arm"], {k: v for k, v in spec["arm"].items() if k in RUNS})
+                verdict = judge(Arm.from_json(json.dumps(spec["arm"])), result["outcome"], result["process"])
+                self.assertTrue(verdict.passed, verdict.text)
+                self.assertFalse(verdict.owed)
+        served = json.loads((ARMS / f"fake_arms.{fake_pair.SERVED}.result.json").read_text())["outcome"]
+        self.assertEqual([s["slot"] for s in served["slots"]], ["y", "state"])
+        self.assertEqual(served["slots"][0]["slots"], 64)
+        self.assertIsNone(served["teeth"]["message"])
+
+    def test_each_drawn_arm_is_a_pytest_tier_handed_its_arm_and_passes_the_one_test(self):
+        for search in (False, True):
+            text = (ARMS / f"fake_drawn.{'drawn_search' if search else 'drawn'}.sh").read_text()
             (line,) = [row for row in text.splitlines() if row.startswith(f"export {ARM_ENV}=")]
-            found[script.name[len("fake_arms."):-len(".sh")]] = (json.loads(shlex.split(line.partition("=")[2])[0]), text)
-        return found
-
-    def test_each_arm_is_a_target_of_its_own_handed_its_arm(self):
-        arms = self.arms()
-        self.assertEqual(sorted(arms), sorted([fake_pair.SERVED, fake_pair.REFUSED, "carry-deposit-16x16-T16-s5783", "set",
-                                               "drawn", "drawn_search"]))
-        self.assertEqual(arms[fake_pair.SERVED][0], {"pair": "tests.fake_pair:PAIR", "cell": fake_pair.SERVED, "params": {},
-                                                     "refuses": None, "owed": None, "failing": None,
-                                                     "raises": None, "teeth": True})
-        self.assertEqual(arms[fake_pair.REFUSED][0]["refuses"], "64-token")
-        self.assertEqual(arms["set"][0], {"pair": "tests.fake_pair:PAIR", "cells": "tests.fake_pair:derived_set"})
-        self.assertEqual(arms["drawn"][0], {"pair": "tests.fake_pair:PAIR", "drawn": {"examples": 8, "search": False}})
-        self.assertEqual(arms["drawn_search"][0], {"pair": "tests.fake_pair:PAIR", "drawn": {"examples": 8, "search": True}})
-        for _fields, text in arms.values():
+            fields = json.loads(shlex.split(line.partition("=")[2])[0])
+            self.assertEqual(fields, {"pair": "tests.fake_pair:PAIR", "drawn": {"examples": 8, "search": search}})
             self.assertIn("-m pytest", text)
             self.assertIn("tests/compare_arm.py", text)
-
-    def test_every_declared_arm_passes_the_one_test(self):
-        for name, (fields, _text) in self.arms().items():
-            with self.subTest(name), mock.patch.dict(os.environ, {ARM_ENV: json.dumps(fields)}):
+            with self.subTest(search=search), mock.patch.dict(os.environ, {ARM_ENV: json.dumps(fields)}):
                 compare_arm.test_the_subject_is_the_reference()
 
 
