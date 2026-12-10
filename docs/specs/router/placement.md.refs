@@ -6,6 +6,6 @@
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "ef95f265d0d28cc4", "target": "docs/specs/router/router.md#the-desk-worker"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "e3e4234612b44cbb", "target": "docs/specs/router/router.md#the-restart"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "67cc521965e5cb77", "target": "docs/specs/router/router.md#the-router"}
-{"pinned_at": "632a448b4907", "reviewed": true, "sha256": "003420a66df4bc7f", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
+{"pinned_at": "3ddfee7d6a47", "reviewed": true, "sha256": "47a02ec6876e521c", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/placement.py"}
 {"pinned_at": "1c13e526dffd", "reviewed": true, "sha256": "", "target": "tests/test_placement.py"}

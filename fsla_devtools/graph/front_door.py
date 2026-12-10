@@ -553,6 +553,15 @@ def heavy(argv: list[str]) -> int:
     return host._main(["--label", "heavy", *argv])
 
 
+def with_flags(rest: list[str], flags: list[str]) -> list[str]:
+    """A command's arguments with `flags` added before its `--`, after which every word is a target pattern (a flag
+    after it is read as a negative pattern: the merge queue's gate, `test --config=gate -- //...`)."""
+    if "--" not in rest:
+        return [*rest, *flags]
+    at = rest.index("--")
+    return [*rest[:at], *flags, *rest[at:]]
+
+
 def gpu_action(argv: list[str]) -> str | None:
     """The action of `bazel --gpu [--provider KIND] ACTION ...`: its first word that is neither an option nor
     `--provider`'s value."""
@@ -690,6 +699,6 @@ def main(argv: list[str], workspace: Path) -> int:
         #: runs it, settled as Bazel reports them done and let go at its end
         planned = plan.begin(head, command, rest, announce, os.getpid(), workspace) if announce else None
         with planned or contextlib.nullcontext():
-            return building(head, command, [*rest, *(planned.flags if planned else [])], announce,
+            return building(head, command, with_flags(rest, planned.flags if planned else []), announce,
                             restart if own else None)
     os.execv(real, [*head, *([command] if command else []), *rest])

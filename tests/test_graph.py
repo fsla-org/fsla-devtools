@@ -15,6 +15,13 @@ from fsla_devtools.graph import front_door, platforms, router
 
 
 class FrontDoor(unittest.TestCase):
+    def test_a_flag_the_front_door_adds_goes_before_the_commands_double_dash(self):
+        #: the merge queue's gate is `test --config=gate -- //...`: a flag after `--` is read as a negative target pattern
+        added = ["--build_event_json_file=/tmp/x.json"]
+        self.assertEqual(front_door.with_flags(["--config=gate", "--", "//...", "-//x:y"], added),
+                         ["--config=gate", "--build_event_json_file=/tmp/x.json", "--", "//...", "-//x:y"])
+        self.assertEqual(front_door.with_flags(["//..."], added), ["//...", "--build_event_json_file=/tmp/x.json"])
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         root = Path(self._tmp.name)
