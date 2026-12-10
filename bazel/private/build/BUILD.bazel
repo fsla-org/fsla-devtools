@@ -4,7 +4,7 @@
 filegroup(
     name = "starlark",
     srcs = glob(["*.bzl"]),
-    visibility = ["//bazel:__pkg__"],
+    visibility = ["//bazel:__pkg__", "//tests:__pkg__"],
 )
 
 #: this package's part of the tree (`tree_part`'s `tracked`, as a glob: that macro needs this repository's own graph)

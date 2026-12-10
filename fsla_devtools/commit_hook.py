@@ -16,7 +16,8 @@ No bypass is added: a red hook is fixed, not skipped (the shared rule `agent/nev
 A partial commit's index (`git commit <path>`, `-a`) is not the checkout's: git hands the hook `GIT_INDEX_FILE`, which reaches
 the `tree` repository (the tracked files' list) as Bazel's environment and the checks that run in the checkout as their
 test environment; the checkout's own index is dropped from it, so an ordinary commit reads the tree the developer's
-commands read and refetches nothing.
+commands read and refetches nothing. A check over a copy of the tree (`tree_test(git = True)`) makes the copy its own git
+index with git's repository variables dropped, so the commit's index is read by the checks in the checkout and written by none.
 """
 from __future__ import annotations
 

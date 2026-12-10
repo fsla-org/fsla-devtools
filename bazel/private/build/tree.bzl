@@ -22,8 +22,11 @@ export PATH="$venv/bin:/usr/bin:/bin" RUFF_NO_CACHE=true
 {device}{repos}{git}exec {cmd}
 """
 
-#: the copy as a git index of exactly its files: a check that asks git for the tracked files gets the check's inputs
-_TREE_GIT = "git init -q && git add -A\n"
+#: the copy as a git index of exactly its files: a check that asks git for the tracked files gets the check's inputs. The
+#: variables that name a repository (git's own list) are dropped first: a commit hook hands the checks the index of the commit
+#: (`GIT_INDEX_FILE`, the commit hook's partial commits), and `git add -A` under it would lock and write THAT index, not the
+#: copy's (`<gitdir>/index.lock.lock`, which the check cannot create)
+_TREE_GIT = "unset $(git rev-parse --local-env-vars)\ngit init -q && git add -A\n"
 
 def _tree_test_impl(ctx):
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
