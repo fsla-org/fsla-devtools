@@ -337,7 +337,7 @@ class NativeLinkConfig(Machine):
     def test_bazel_s_cas_is_the_desk_s_tiers_nearest_first_each_behind_its_health_never_writing_buildbuddy(self):
         stores = self.stores(self.routed())
         ssd, hdd, bb = (stores[f"TIER_{n}"]["health"] for n in ("SSD", "HDD", "BUILDBUDDY"))
-        self.assertEqual((ssd["name"], ssd["timeout_s"], ssd["recheck_s"]), ("ssd", 10, 30))
+        self.assertEqual((ssd["name"], ssd["timeout_s"], ssd["recheck_s"]), ("ssd", 30, 30))
         self.assertEqual(ssd["backend"]["filesystem"]["content_path"], f"{self.root / 'ssd'}/cas")
         self.assertEqual(hdd["backend"]["filesystem"]["eviction_policy"]["max_bytes"], 99 * router.GIB)
         self.assertEqual(bb["backend"]["grpc"]["endpoints"][0]["address"], router.BUILDBUDDY)

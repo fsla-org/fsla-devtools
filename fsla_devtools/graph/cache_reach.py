@@ -63,7 +63,7 @@ DESK = "desk"
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: every shared tier's health in every chain (the fork's `health` store): down after `timeout_s` with no answer or
 #: no byte moved, then absent at once to every call while a probe in the background asks it every `recheck_s`
-HEALTH = {"timeout_s": 10, "recheck_s": 30}
+HEALTH = {"timeout_s": 30, "recheck_s": 30}
 #: the store every live copy the router reaches is read from: the presence rule's source
 SOURCE = "REACH_SOURCE"
 #: a directory whose whole tree was in an entry's reach is taken as still there this long (the fork's
