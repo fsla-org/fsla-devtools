@@ -9,7 +9,6 @@
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "3cbe963a30cf9f1d", "target": "fsla_devtools/compare/__init__.py::Rule"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "26cf4c892540eaa4", "target": "fsla_devtools/compare/__init__.py::allowances"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "50895271fdbbcb15", "target": "fsla_devtools/compare/__init__.py::assert_planted_errors_fail"}
-{"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "f1b8004c2d5e418c", "target": "fsla_devtools/compare/__init__.py::assert_slots_close"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "cb2f480b267ce82f", "target": "fsla_devtools/compare/__init__.py::frontier_rtols"}
 {"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "f5425cab59594608", "target": "fsla_devtools/compare/__init__.py::slots_close"}
 {"pinned_at": "6d912bf58888", "reviewed": true, "sha256": "", "target": "fsla_devtools/compare/batch.py"}
