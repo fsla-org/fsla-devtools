@@ -33,8 +33,9 @@ where a wildcard matched it and kept where it is named, as Bazel builds it. Each
 on a device exec group: a device test's `test` group, a device action's `device` group ([GPU
 routing](gpu-routing.md#gpu-routing)), its needs the constraints of `@fsla_devtools//platforms`. A test command's GPU
 steps are its device tests its `--test_tag_filters` and `--test_size_filters` pass, and, unless `--build_tests_only`,
-the device actions it builds; a build's are its device actions. The front door sends them by need set with their count
-(`{"op": "schedule", "command", "pid", "steps": {"sm_90a": 274}}`, the command's id and process as its steps carry them);
+the device actions it builds; a build's are its device actions. The front door sends them by need set with their count,
+and how many of each set's are device actions (`{"op": "schedule", "command", "pid", "steps": {"sm_90a": 7}, "actions":
+{"sm_90a": 4}}`, the command's id and process as its steps carry them);
 the placer records the plan in its memory (`Placer.plans`), each need set with the boxes' executors that serve it (one
 of their platforms offers every need, the one capability match, `fsla_devtools.needs.unmet`), and logs a `schedule`
 line in `router/placements.jsonl`. The query is loading alone, no analysis: on fsla's `//...` (97 rows) it took 0.24 to
@@ -47,27 +48,40 @@ pass `--gpu_work`, where every positive pattern names a target (no wildcard; a r
 runs it, box or none, and where it finds a row the command asks for GPU work by naming it; its rows are then the plan's,
 not queried again. A wildcard is never queried for it.
 
-**Done as Bazel reports it** (`plan.Settler`). A planned step that never reaches the router -- a cached test, one a
-filter dropped -- must not keep a box, so the front door reads Bazel's own Build Event Protocol as it is written
+**Done as Bazel reports it, or as the router sees it end** (`plan.Settler`, `placement.Plan.done`). A planned step
+that never reaches the router -- a cached test, one a filter dropped -- must not keep a box, so the front door reads Bazel's own Build Event Protocol as it is written
 (`--build_event_json_file`, a file of the machine's scratch the front door adds, before the command's `--` where it has
 one, and removes; where the command names its own it reads that one, and one an rc file names is replaced by the front
 door's: a planned command's build-event file is the front door's, Blake 2026-12-09: "ok"): each planned device test's `testSummary` (its every run and shard, cached ones among them) and
-each planned device action's target's `targetCompleted` settle it with the placer (`settle`, by need set, every 0.5 s;
-the placer logs what is left). A device action that is no requested target reports no completion of its own, and is
-done at the command's end. At its end the front door lets the plan go (`unschedule`); a plan whose front door is gone
+each planned device action's target's `targetCompleted` settle it with the placer (`settle`, by need set, every 0.5 s,
+saying how many were device actions; the placer logs what is left). A PLANNED DEVICE ACTION IS ALSO DONE WHEN THE ROUTER
+SEES IT END: the placer's own `done` of a GPU step of the command, whatever its outcome but an attempt the fork places
+again, whose program is no test's (`placement.TEST_PROGRAM`: a test's runs and shards are many steps of one target, which
+Bazel's summary settles) settles it in the one need set of the plan's device actions its platform serves (where its
+platform serves several, Bazel's reports and the command's end settle it), counted once a step by its digest, and logged
+as a `settle` with `ran`. So a device action that is no requested target -- which reports no completion of its own --
+settles when it has run, not at the command's end. Bazel's and the router's counts of the device actions overlap (a
+requested one that ran is in both), so the larger of the two stands for both (`Plan.done`): a step still to run is never
+counted done. A front door that sends no `actions` is settled by Bazel's reports alone, as before. At its end the front
+door lets the plan go (`unschedule`); a plan whose front door is gone
 goes at the placer's next look (`client_gone`, `CLIENT_LOOK_SECS`), as a placed step's hold does, and every plan after
 `PLAN_MAX_SECS` (a day): each logged as `plan_end` with why.
 
-**What the router does with it.** A box is not ended by its idle hold while a living command that has placed a GPU step
-on it has planned steps not yet done of a need set it serves (`boxlog.HoldWatch.pending`, read by its minder from the
-log, the command's process looked at by the minder itself): the minder keeps it, logs `held` with the commands, and
+**What the router does with it.** A box is kept past its idle hold only while a living command that has placed a GPU
+step on it has planned steps STILL TO RUN -- not yet done, by Bazel's report or the router's own end -- that THIS BOX can
+serve: a need set its provider entry's platforms serve (the plan's `served_by`) and whose grants its own host agent offers
+(`boxlog.box_serves`: the clock lock where the box's start recorded `lock_clock`), the one capability match the placer
+uses; never for a step only another provider or another box can serve (`boxlog.HoldWatch.pending`, read by its minder from the
+log, the command's process looked at by the minder itself). The minder keeps it, logs `held` with the commands, and
 keeps the box's own guard one hold ahead of its idle time -- writing the guard's hold as its idle time plus its hold
 whenever less than half a hold is left -- so a desk gone stops the renewal and the box ends itself a hold after, as
 before. It is bounded as every hold is: while what is left of the box's lifetime and money (`gpu.hold_bound`) covers one
-more hold. Once the command's last planned step is done, or the command ends, the box's hold after its last step is
-what the command asked (`--gpu_idle_hold_min`), as before. The front door prints, once a box, that the box stays up past
-its idle hold for the command's GPU steps still to come (`front_door.held`); `bazel --gpu boxes` names the commands it
-is kept for.
+more hold. THE KEEP NEVER STRETCHES THE BOX'S OWN HOLD otherwise: once the command's last planned step the box serves is
+done, or the command ends (its `plan_end`, whatever why), the keep it caused ends at once -- the minder stops renewing the
+guard, writes the box's own hold back to it and logs `held` with no command -- and the box ends by its ordinary idle
+hold from its last step, as before. The front door prints, once a box, that the box stays up past its idle hold for the
+command's GPU steps still to come (`front_door.held`); `bazel --gpu boxes` names the commands it is kept for, and never a
+command whose plan has ended (`boxlog.current` reads the plans' ends beside the box events).
 
 <a id="the-batch"></a>**The batch** (`Placer._batch`; Blake, 2026-12-09: "we hold gpu work until all possible cpu work is
 done, bsically batching as much gpu work as possible"). A first attempt of a planned command's GPU step that would start
@@ -119,3 +133,8 @@ bazel, and if its not just say so. dont go try to invent some solution".
 
 Blake (2026-12-09), shown a device run whose boxes were stopped and started again inside one command: "this is why we
 had that task for the router to be aware of tasks befroe they come in remember".
+
+Blake (2026-12-10), on a Modal sandbox kept idle past its hold for a command whose every GPU step had already run (its
+comparison batches, device actions that are no requested target, counted done only at the command's end): "Why do we
+hold the modal? The router expects to use it again? Isn't modal cheap to bring up and down"; then "We should obviously
+only keep boxes that serve the actual steps".

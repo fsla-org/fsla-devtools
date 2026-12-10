@@ -97,7 +97,9 @@ class Settles(unittest.TestCase):
                 f.write(': {"label": "//csrc/carry:oracle.a"}}}\n')
                 f.write(json.dumps({"id": {"targetCompleted": {"label": "//measure:session"}}}) + "\n")
             settler.poll()
-            self.assertEqual(asked[-1]["settled"], {"sm_90a+gpu_exclusive": 1})
+            #: and says it was a device action, which the placer also settles at its end (`Plan.done`)
+            self.assertEqual(asked[-1], {"op": "settle", "command": "c1", "settled": {"sm_90a+gpu_exclusive": 1},
+                                         "actions": {"sm_90a+gpu_exclusive": 1}})
             self.assertEqual(len(asked), 2)
 
 
@@ -120,8 +122,10 @@ class Begin(unittest.TestCase):
 
     def test_a_test_sends_its_gpu_steps_by_need_set_and_reads_bazels_reports_from_a_file_of_its_own(self):
         planned = self.begin(["//...", "--jobs=4"])
+        #: and how many of them are device actions, which the router settles at their end
         self.assertEqual(self.asked[-1], {"op": "schedule", "command": "c1", "pid": 42, "jobs": 4, "steps": {
-            "sm_90a": 2, "sm_90a+gpu_clock_lock+gpu_exclusive": 1, "sm_90a+gpu_exclusive": 1}})
+            "sm_90a": 2, "sm_90a+gpu_clock_lock+gpu_exclusive": 1, "sm_90a+gpu_exclusive": 1},
+            "actions": {"sm_90a+gpu_exclusive": 1}})
         self.assertEqual(planned.flags, [f"{plan.BEP_FLAG}={planned.bep}"])
         self.assertTrue(str(planned.bep).startswith(self.tmp.name))
 

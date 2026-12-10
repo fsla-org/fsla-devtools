@@ -2135,6 +2135,83 @@ class Scheduler(_Placement):
         self.assertEqual([r["released"] for r in self.log() if r["op"] == "plan_end"], ["ended"])
         self.assertEqual(self.placer.plans, {})
 
+    def run_on(self, operation: str, program: str, outcome: str = "result", digest: str | None = None, **done) -> None:
+        """A GPU step of the command placed on the warm Nebius box and ended there as the router sees it."""
+        headers = {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: str(os.getpid())}
+        self.assertEqual(self.place(operation=operation, candidates=["NEBIUS_1"], headers=headers, program=program,
+                                    command_digest=digest or f"step-{operation}"), {"scheduler": "NEBIUS_1"})
+        self.now += 5
+        self.placer.handle({"op": "done", "operation": operation, "scheduler": "NEBIUS_1", "outcome": outcome,
+                            "duration_s": 5.0, "command_digest": digest or f"step-{operation}", **done})
+
+    TEST = "external/bazel_tools/" + placement.TEST_PROGRAM
+    ACTION = "bazel-out/k8-fastbuild/bin/external/fsla_devtools++environment+fsla_env/venv"
+
+    def test_a_planned_device_action_settles_when_the_router_sees_it_end(self):
+        #: the live case of 2026-12-10 (command c948b38fbf86): 3 device tests and 4 comparison batches, device actions
+        #: that are no requested target; every step had run, yet Bazel had reported only the tests, and the box was kept
+        #: for "the GPU steps still to come" until the command's end
+        from fsla_devtools.graph import boxlog
+
+        self.warm("nebius")
+        self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": os.getpid(), "steps": {"sm_90a": 7},
+                            "actions": {"sm_90a": 4}})
+        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        for n in range(3):
+            self.run_on(f"t{n}", self.TEST)
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 3}})
+        self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {"sm_90a": 4})
+        #: an attempt placed again is no end: the step runs again
+        self.run_on("b0", self.ACTION, outcome="fault", retried=True)
+        self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {"sm_90a": 4})
+        self.assertEqual(watch.pending("NEBIUS_1"), [self.COMMAND])
+        #: each batch's end settles it, whatever its outcome; the same step ended twice is one step
+        self.run_on("b0-again", self.ACTION, digest="step-b0")
+        self.run_on("b1", self.ACTION, outcome="timeout")
+        self.run_on("b1-rerun", self.ACTION, digest="step-b1")
+        self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {"sm_90a": 2})
+        self.run_on("b2", self.ACTION)
+        self.run_on("b3", self.ACTION, outcome="fault", retried=False)
+        self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {})
+        #: no step left to run: the box is no longer kept, though the command still runs
+        self.assertEqual(watch.pending("NEBIUS_1"), [])
+        ran = [r for r in self.log() if r["op"] == "settle" and r.get("ran")]
+        self.assertEqual([r["operation"] for r in ran], ["b0-again", "b1", "b2", "b3"])
+        self.assertEqual(ran[-1]["remaining"], {})
+
+    def test_a_device_action_bazel_and_the_router_both_saw_end_is_one_step(self):
+        self.warm("nebius")
+        self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": os.getpid(), "steps": {"sm_90a": 3},
+                            "actions": {"sm_90a": 2}})
+        plan = self.placer.plans[self.COMMAND]
+        #: a requested device action: its end, then its target's completion in Bazel's report
+        self.run_on("a0", self.ACTION)
+        self.assertEqual(plan.remaining(), {"sm_90a": 2})
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 1}, "actions": {"sm_90a": 1}})
+        self.assertEqual(plan.remaining(), {"sm_90a": 2})
+        #: a cached one Bazel reported and the router never saw, then the test
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 1}, "actions": {"sm_90a": 1}})
+        self.assertEqual(plan.remaining(), {"sm_90a": 1})
+        self.run_on("t0", self.TEST)
+        #: a test's end is Bazel's to report (its runs and shards are many steps of one target)
+        self.assertEqual(plan.remaining(), {"sm_90a": 1})
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 1}})
+        self.assertEqual(plan.remaining(), {})
+
+    def test_a_plan_from_a_front_door_that_counts_no_device_actions_is_settled_by_bazel_alone(self):
+        self.warm("nebius")
+        self.schedule({"sm_90a": 2})
+        self.run_on("b0", self.ACTION)
+        self.run_on("b1", self.ACTION)
+        self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {"sm_90a": 2})
+
+    def test_a_device_action_whose_platform_serves_several_planned_sets_is_left_to_bazel(self):
+        self.warm("nebius")
+        self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": os.getpid(),
+                            "steps": {"sm_90a": 1, "gpu_device": 1}, "actions": {"sm_90a": 1, "gpu_device": 1}})
+        self.run_on("b0", self.ACTION)
+        self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {"sm_90a": 1, "gpu_device": 1})
+
     def test_a_plan_goes_with_its_front_door_and_a_box_is_no_longer_wanted_by_it(self):
         from fsla_devtools.graph import boxlog
 

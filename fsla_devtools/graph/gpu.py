@@ -1179,13 +1179,15 @@ def mind(kind: str | None = None) -> int:
                     write_state(state, name)
                 print(f"gpu: the {name} box's cold start {sample}", flush=True)
         idle = time.time() - max(since, marks["last"] or 0.0)
-        #: A COMMAND'S GPU STEPS STILL TO COME (the machine scheduler's plans): a living command that has used this box
-        #: and has planned steps not yet done that it serves keeps it past its idle hold -- while what is left of its
-        #: life and money covers one more hold (`bound`) -- and the box's own guard one hold ahead of its idle time, a
-        #: lease this minder renews (a sandbox that ends itself reads the same file): a desk gone stops the renewal,
-        #: and the guard ends the box a hold after
+        #: A COMMAND'S GPU STEPS STILL TO RUN (the machine scheduler's plans): a living command that has used this box
+        #: and has planned steps not yet done that it serves -- its entry's platforms and the grants this box's agent
+        #: offers (`boxlog.box_serves`) -- keeps it past its idle hold -- while what is left of its life and money
+        #: covers one more hold (`bound`) -- and the box's own guard one hold ahead of its idle time, a lease this
+        #: minder renews (a sandbox that ends itself reads the same file): a desk gone stops the renewal, and the guard
+        #: ends the box a hold after
         #: (a busy box is no idle one: its lease, where it holds one, stands until it is idle again)
-        pending = [] if marks["busy"] else watch.pending(entry.get("scheduler", ""))
+        pending = [] if marks["busy"] else watch.pending(entry.get("scheduler", ""),
+                                                         serves=lambda need_set, now=state: boxlog.box_serves(need_set, now))
         kept = bool(pending) and bound > hold
         if kept:
             if lease is None or lease - idle < hold / 2:
@@ -1195,9 +1197,11 @@ def mind(kind: str | None = None) -> int:
                 boxlog.event("held", kind, box, state["box"].get("name", ""), commands=pending, idle=round(idle),
                              hold=hold)
                 kept_for = pending
-        elif lease is not None and not marks["busy"]:
-            #: the last planned step came (or the command ended): the box's own guard holds its hold again
+        elif (lease is not None or kept_for) and not marks["busy"]:
+            #: THE KEEP ENDS AT ONCE: the last planned step it serves done, or the command ended -- the renewal stops,
+            #: the box's own guard holds its own hold again from its last step, and the log says no command keeps it
             write_hold(settings, state["box"]["address"], hold)
+            boxlog.event("held", kind, box, state["box"].get("name", ""), commands=[], idle=round(idle), hold=hold)
             lease, kept_for = None, []
         if getattr(provider, "ends_idle", False):
             #: it ends itself; the minder watches for its end (`settle_gone`), so its state never outlives it

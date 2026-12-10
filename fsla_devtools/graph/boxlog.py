@@ -19,7 +19,8 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
 - `box`: a box's lifecycle, each its `event` with `provider`, `box` (its id) and `name`:
   `start` (`command`, `pid`, `minutes`; `resumed` for a stopped box resumed), `ready` (its worker registered), `idle`
   (`since`, `hold`: no action in flight since then, stopped at the hold) and `busy`, `held` (`commands`: kept past its
-  hold for their planned GPU steps still to come, `HoldWatch.pending`), `stop` (its disk kept: `dollars`
+  hold for their planned GPU steps still to run that it serves, `HoldWatch.pending`; `[]` once no command keeps it, the
+  keep ended and its own hold standing again), `stop` (its disk kept: `dollars`
   to date), and `end` (its session booked: `minutes`, `running_minutes`, `dollars`, `gone` once the provider's two
   reads agree it is; `by` `poll` where the router's poll (`fsla_devtools.graph.boxpoll`) found the provider no longer
   listing a box the log had up, and `estimated` where its dollars are the provider's rate over its minutes, not a
@@ -27,8 +28,9 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
   provider's last past its `stopped_keep_secs` (T415). A `start` the poll writes for a box the provider lists and the log never
   knew carries `found`: the box was not started by the router's commands, and `bazel --gpu boxes` flags it.
 
-`current(records, now)` folds the box events to the boxes not ended, with their state and idle time;
-`bazel --gpu boxes` prints them, and the machine's box watch reads that.
+`current(records, now)` folds the box events to the boxes not ended, with their state and idle time, and the commands
+each is kept for whose plan has not ended (`plan_end`); `bazel --gpu boxes` prints them, and the machine's box watch
+reads that.
 """
 
 from __future__ import annotations
@@ -73,7 +75,8 @@ def event(what: str, provider: str, box: str, name: str = "", **record) -> None:
 
 
 def read(where: Path | None = None) -> list[dict]:
-    """The box events of the log, in order (the placer's own lines are skipped unparsed)."""
+    """The box events of the log and its plans' ends (`plan_end`), in order (the placer's other lines are skipped
+    unparsed)."""
     out = []
     here = where or path()
     #: the log is rotated at its size bound (`router.rotate`): the one before it, `<name>.1`, is read first
@@ -81,7 +84,7 @@ def read(where: Path | None = None) -> list[dict]:
         try:
             with open(part, "rb") as f:
                 for line in f:
-                    if b'"op": "box"' in line:
+                    if b'"op": "box"' in line or b'"op": "plan_end"' in line:
                         try:
                             out.append(json.loads(line))
                         except ValueError:
@@ -174,11 +177,14 @@ class HoldWatch:
             self.plans.pop(command, None)
             self.used.pop(command, None)
 
-    def pending(self, scheduler: str, alive: Callable[[int], bool] | None = None) -> list[str]:
-        """THE COMMANDS THAT STILL HAVE GPU STEPS TO COME FOR THIS BOX (the machine scheduler's plans): each living
+    def pending(self, scheduler: str, alive: Callable[[int], bool] | None = None,
+                serves: Callable[[str], bool] | None = None) -> list[str]:
+        """THE COMMANDS THAT STILL HAVE GPU STEPS TO RUN ON THIS BOX (the machine scheduler's plans): each living
         command (its front door's process exists, its plan not let go) that has placed a GPU step on `scheduler` (an
-        executor: `NEBIUS_0`) and has planned steps not yet done of a need set that executor serves. Its minder does not
-        end the box at its idle hold while one does (`gpu.mind`)."""
+        executor: `NEBIUS_0`) and has planned steps not yet done of a need set that executor serves -- its entry's
+        platforms (the plan's `served_by`) and, where `serves` is given, the box itself (`box_serves`: the grants its
+        host agent offers). Its minder does not end the box at its idle hold while one does (`gpu.mind`); a step only
+        another box serves keeps it never."""
         from fsla_devtools.graph import placement
 
         self.poll()
@@ -187,7 +193,8 @@ class HoldWatch:
         for command, plan in list(self.plans.items()):
             if scheduler not in self.used.get(command, ()):
                 continue
-            if not any(n > 0 and scheduler in plan["served"].get(s, []) for s, n in plan["remaining"].items()):
+            if not any(n > 0 and scheduler in plan["served"].get(s, []) and (serves is None or serves(s))
+                       for s, n in plan["remaining"].items()):
                 continue
             if plan["pid"] and not alive(plan["pid"]):
                 continue
@@ -211,13 +218,30 @@ class HoldWatch:
         return (max(s for _, s in held), max(t for t, _ in held)) if held else None
 
 
+#: the grants a box's platforms declare that its own host agent must offer as well (the placer's filter of a warm box,
+#: `placement.Placer`: a step that locks the clock runs only where the box's agent offers the clock lock)
+AGENT_GRANTS = {"gpu_clock_lock": "lock_clock"}
+
+
+def box_serves(need_set: str, state: dict | None) -> bool:
+    """Whether THIS BOX can run a step of `need_set` beyond its entry's platforms: each grant of the set its host agent
+    must offer (`AGENT_GRANTS`) is among the offers its start recorded (`state["agent"]["offers"]`)."""
+    offers = ((state or {}).get("agent") or {}).get("offers") or []
+    return all(AGENT_GRANTS[n] in offers for n in need_set.split("+") if n in AGENT_GRANTS)
+
+
 def current(records: list[dict], now: float | None = None) -> list[dict]:
     """The boxes not ended, from the box events: each `provider`, `box`, `name`, `state` (`starting` until its worker
     registered, `busy`, `idle`, `stopped`), `started`, `command`, `pid`, `idle_secs` and `hold` where idle, `past_hold`
-    where it is idle past its hold and `SLACK_SECS`, and `dollars` so far where a stop booked them."""
+    where it is idle past its hold and `SLACK_SECS`, `dollars` so far where a stop booked them, and `held_for`, the
+    commands it is kept for -- never one whose plan has ended (`plan_end`): a command's end ends its keep at once."""
     now = time.time() if now is None else now
     boxes: dict[tuple[str, str], dict] = {}
+    ended: set[str] = set()
     for r in records:
+        if r.get("op") == "plan_end":
+            ended.add(str(r.get("command")))
+            continue
         key = (r.get("provider"), r.get("box"))
         what = r.get("event")
         if what == "start":
@@ -238,6 +262,8 @@ def current(records: list[dict], now: float | None = None) -> list[dict]:
                 b.pop("held_for", None)
             elif what == "held":
                 b["held_for"] = list(r.get("commands") or [])
+                if not b["held_for"]:
+                    b.pop("held_for")
             elif what == "stop":
                 b["state"], b["idle_since"], b["dollars"] = "stopped", None, r.get("dollars")
                 b.pop("held_for", None)
@@ -246,6 +272,10 @@ def current(records: list[dict], now: float | None = None) -> list[dict]:
                 del boxes[key]
     out = []
     for b in boxes.values():
+        if "held_for" in b:
+            b["held_for"] = [c for c in b["held_for"] if c not in ended]
+            if not b["held_for"]:
+                b.pop("held_for")
         if b["state"] == "idle" and b.get("idle_since"):
             b["idle_secs"] = round(max(0.0, now - b["idle_since"]), 1)
             b["past_hold"] = bool(b.get("hold") is not None and b["idle_secs"] > b["hold"] + SLACK_SECS)
