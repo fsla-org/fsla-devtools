@@ -94,7 +94,7 @@ def _arms(name, visibility, pair, test, arms, derived, registry, needs, tags, ba
     judged += [(set_name, {"pair": pair, "cells": cells}, None) for set_name, cells in sorted(derived.items())]
     batches = [judged[i:i + batch] for i in range(0, len(judged), batch)]
     names = ["%s.batch%d" % (name, i) for i in range(len(batches))]
-    taken = [n for n in names if n[len(name) + 1:] in seen or n[len(name) + 1:] in derived]
+    taken = [n for n in names + [name + ".results"] if n[len(name) + 1:] in seen or n[len(name) + 1:] in derived]
     if taken:
         fail("%s: %s names an arm and a batch" % (name, taken))
     stated = sorted([k for k, v in kwargs.items() if v != None])
@@ -137,6 +137,13 @@ def _arms(name, visibility, pair, test, arms, derived, registry, needs, tags, ba
                 timeout = timeout,
                 flaky = flaky,
             )
+
+    #: THE BATCHES' RESULTS AS ONE SET, `<name>.results`: every batch's declared result files (the output group `results`), so a reader of the whole
+    #: comparison (a margins report) names one target and a batch added by a new arm is in it. `manual` as the batches are: a
+    #: wildcard never builds device work
+    if names:
+        native.filegroup(name = name + ".results", srcs = [":" + n for n in names], output_group = "results",
+                        visibility = visibility, tags = ["manual"])
 
     #: THE DRAWN ARMS, a pytest tier each: the search form is never cached (`external` reruns it), and is `manual`: a run
     #: names it, and `search` says why

@@ -76,7 +76,12 @@ def _batch_impl(ctx):
         mnemonic = "ComparisonBatch",
         progress_message = "Running %{label}'s arms",
     )
-    return [DefaultInfo(files = depset(outputs + [manifest])), ComparisonBatchInfo(results = results)]
+    #: the output group `results` holds the arms' result files alone, which a comparison's `<name>.results` collects
+    return [
+        DefaultInfo(files = depset(outputs + [manifest])),
+        ComparisonBatchInfo(results = results),
+        OutputGroupInfo(results = depset([r.result for r in results.values()])),
+    ]
 
 _BATCH_ATTRS = {
     "pair": attr.string(mandatory = True, doc = "the pair, `module:attribute` (`fsla_devtools.compare.pair.Pair`)"),
