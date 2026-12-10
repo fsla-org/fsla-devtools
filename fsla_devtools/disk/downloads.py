@@ -67,6 +67,8 @@ def trim_if_due(now: float | None = None) -> None:
         return
     if stamp.is_file() and stamp.stat().st_mtime > now - EVERY:
         return
+    #: a fresh build cache has no `bazel/` yet (its machine rc is written after this trim): the lock's folder is made
+    bazel.mkdir(parents=True, exist_ok=True)
     with open(bazel / ".downloads-trim.lock", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
