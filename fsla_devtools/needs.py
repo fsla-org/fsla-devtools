@@ -1,7 +1,8 @@
 """THE CAPABILITY MATCH, one function every layer that matches a step's declared needs against what a destination offers
 uses (Blake, 2026-11-29): the router's placement (a desk card's grants, fsla_devtools.graph.router.card_serves; a box's
 platforms, fsla_devtools.graph.placement), the gate over each `runs` entry (fsla_devtools.hermetic: the terminal's
-capabilities, none, `TERMINAL`), and the machine scheduler's validation of a task (T168). A need is a word of
+capabilities, none, `TERMINAL`), and the machine scheduler's refusal of a run whose target declares a need
+(fsla_devtools.graph.placement.Placer.schedule). A need is a word of
 `@fsla_devtools//platforms` (bazel/private/build/gpu.bzl's `NEEDS`): an architecture, a device of any architecture, or a
 grant -- a lock or a capability only a worker of ours grants. Standard library only: the hermetic check runs it on a
 workspace's own interpreter.

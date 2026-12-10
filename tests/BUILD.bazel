@@ -532,6 +532,22 @@ unit_test(
 )
 
 unit_test(
+    name = "test_plan",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_plan.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/agent:files",
+        "//fsla_devtools/disk:files",
+        "//fsla_devtools/graph:files",
+        "//fsla_devtools/locks:files",
+        "//tests:test_plan.py",
+        "//pins:files",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_placement",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_placement.py"],

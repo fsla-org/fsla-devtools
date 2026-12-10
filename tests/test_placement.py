@@ -2088,3 +2088,85 @@ class StartKinds(unittest.TestCase):
             self.assertFalse(gpu.rebuild_owed(entry, {"state": "stopped", "recipe": now}))
             gpu.note_image("nebius", now)
             self.assertFalse(gpu.rebuild_owed(entry, None))
+
+
+class Scheduler(_Placement):
+    """THE MACHINE SCHEDULER (Blake, 2026-11-29): a command's plan -- its GPU steps by need set, sent by its front door
+    before Bazel runs it -- recorded with the boxes serving each set, settled as Bazel reports them done, let go at the
+    command's end or with its front door; a run's needs refused, since the terminal offers none. The replay is the
+    measured device run of 2026-12-09 (command 4e2fac59558a, 274 device tests, the GPU steps arriving in bursts while
+    their inputs built): between bursts the box its steps ran on reads as still wanted by a living command
+    (`boxlog.HoldWatch.pending`, what its minder reads), and only by the box that command used."""
+
+    COMMAND = "4e2fac59558a"
+
+    def log(self) -> list[dict]:
+        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+
+    def schedule(self, steps: dict, pid: int | None = None) -> dict:
+        return self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": pid or os.getpid(), "steps": steps})
+
+    def test_a_plan_is_recorded_with_the_boxes_serving_each_need_set(self):
+        self.assertEqual(self.placer.handle({"op": "schedule", "probe": True}), {"boxes": True})
+        answer = self.schedule({"sm_90a": 274, "sm_90a+gpu_clock_lock+gpu_exclusive": 2, "sm_86": 3})
+        self.assertEqual(answer["planned"], 279)
+        #: Modal withholds the clock lock; no box offers sm_86 (the desk's card is no box)
+        self.assertEqual(answer["served"], {"sm_90a": ["MODAL_0", "NEBIUS_1"],
+                                            "sm_90a+gpu_clock_lock+gpu_exclusive": ["NEBIUS_1"], "sm_86": []})
+        record = [r for r in self.log() if r["op"] == "schedule"][-1]
+        self.assertEqual(record["gpu"]["sm_90a"], {"count": 274, "served_by": ["MODAL_0", "NEBIUS_1"]})
+
+    def test_a_run_whose_target_needs_a_device_is_refused_and_one_that_needs_none_is_not(self):
+        refused = self.placer.handle({"op": "schedule", "destination": "terminal",
+                                      "steps": [{"label": "//x:y", "needs": ["sm_90a", "gpu_exclusive"]}]})
+        self.assertIn("needs sm_90a, gpu_exclusive", refused["refused"])
+        self.assertEqual(self.placer.handle({"op": "schedule", "destination": "terminal",
+                                             "steps": [{"label": "//x:z", "needs": []}]}), {"planned": 0})
+
+    def test_the_measured_burst_keeps_the_box_its_steps_ran_on_wanted_until_its_last_step_is_done(self):
+        from fsla_devtools.graph import boxlog
+
+        self.warm("nebius")
+        self.schedule({"sm_90a": 274})
+        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        headers = {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: str(os.getpid())}
+        #: the first burst: 128 steps placed on the warm box and done (5 s tests)
+        for n in range(128):
+            self.assertEqual(self.place(operation=f"a{n}", candidates=["NEBIUS_1"], headers=headers),
+                             {"scheduler": "NEBIUS_1"})
+            self.now += 5
+            self.placer.handle({"op": "done", "operation": f"a{n}", "scheduler": "NEBIUS_1", "outcome": "result",
+                                "duration_s": 5.0, "command_digest": f"step-a{n}"})
+            if n % 16 == 15:
+                self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 16}})
+        #: the gap while the inputs of the rest build: the box is still wanted, past any idle hold, by this command alone
+        self.now += 900
+        self.assertEqual(watch.pending("NEBIUS_1"), [self.COMMAND])
+        self.assertEqual(watch.pending("MODAL_0"), [])
+        #: 140 more done, some cached (reported done without arriving): 6 left, still wanted
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 140}})
+        self.assertEqual(watch.pending("NEBIUS_1"), [self.COMMAND])
+        #: the last of them done: the box's own hold after its last step stands again, as the command asked
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 6}})
+        self.assertEqual(watch.pending("NEBIUS_1"), [])
+        self.placer.handle({"op": "unschedule", "command": self.COMMAND})
+        self.assertEqual([r["released"] for r in self.log() if r["op"] == "plan_end"], ["ended"])
+        self.assertEqual(self.placer.plans, {})
+
+    def test_a_plan_goes_with_its_front_door_and_a_box_is_no_longer_wanted_by_it(self):
+        from fsla_devtools.graph import boxlog
+
+        self.warm("nebius")
+        self.placer.alive = lambda pid: True
+        self.schedule({"sm_90a": 274}, pid=4242)
+        headers = {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: "4242"}
+        self.place(operation="a0", candidates=["NEBIUS_1"], headers=headers)
+        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: True), [self.COMMAND])
+        #: its front door killed: the minder's own look at the process lets the box go at once; the placer's at its next
+        self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: False), [])
+        self.placer.alive = lambda pid: False
+        self.now += placement.CLIENT_LOOK_SECS + 1
+        self.placer.handle({"op": "reap"})
+        self.assertEqual([r["released"] for r in self.log() if r["op"] == "plan_end"], ["client_gone"])
+        self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: True), [])

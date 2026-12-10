@@ -35,7 +35,7 @@ and git config, a formatter edits the source tree, a page reads stored records) 
 the list (`fsla_devtools.hermetic.runs`): an entry with no why, one naming no target (a run target is one of the check's
 `targets`, so its needs are read), and one whose target declares a need the terminal does not meet (its constraints of
 `@fsla_devtools//platforms` matched against the terminal's capabilities, none: `fsla_devtools.needs.unmet`, the
-router's own capability match) are refused. Refusing a run at the command is the machine scheduler's.
+router's own capability match) are refused. At the command the machine scheduler refuses a run whose target declares a need, before Bazel builds it ([the machine scheduler](../router/scheduler.md#the-machine-scheduler)).
 
 <a id="the-stub"></a>**The stub.** Every repository's `bazel/bazel` is a copy of this repository's (`bazel/bazel`,
 standard library only, since it runs before any environment exists). It reads the checkout's pin -- its `MODULE.bazel`'s
