@@ -30,7 +30,7 @@ def _device_session_impl(name, visibility, entries, needs, venv, workspace, cloc
         if memory or actions != 1:
             fail("%s: split_store is a timing session of one action" % name)
         key = "@%s//%s:%s" % (workspace or native.module_name(), native.package_name(), name)
-        session_program_rule(name = name + ".program", entries = entries, rounds = rounds, **program)
+        session_program_rule(name = name + ".program", visibility = visibility, entries = entries, rounds = rounds, **program)
         device_action_rule(name = name + ".measured", session = ":%s.program" % name, venv = venv, affinity = key,
                        tags = ["manual"], **device_routing(name, needs, timeout_s, clock_mhz, affinity = key))
         session_show_rule(name = name, visibility = visibility, measured = ":%s.measured" % name, venv = venv, tags = ["manual"],
@@ -40,7 +40,7 @@ def _device_session_impl(name, visibility, entries, needs, venv, workspace, cloc
         }))
         return
     if memory or actions == 1:
-        session_program_rule(name = name + ".program", entries = entries, rounds = rounds, **program)
+        session_program_rule(name = name + ".program", visibility = visibility, entries = entries, rounds = rounds, **program)
         device_session_rule(name = name, visibility = visibility, session = ":%s.program" % name, venv = venv, **(routing | stored | {
             "target_compatible_with": compatible,
         }))
@@ -53,7 +53,7 @@ def _device_session_impl(name, visibility, entries, needs, venv, workspace, cloc
     parts = []
     for i in range(actions):
         part = "%s.action%d" % (name, i)
-        session_program_rule(name = part + ".program", entries = entries, rounds = each, first_round = i * each,
+        session_program_rule(name = part + ".program", visibility = visibility, entries = entries, rounds = each, first_round = i * each,
                          stopping = "fixed", **program)
         device_action_rule(name = part, session = ":%s.program" % part, venv = venv, affinity = key, tags = ["manual"], **routing)
         parts.append(":" + part)
