@@ -985,9 +985,9 @@ class FakeProvider:
     def __init__(self):
         self.calls = []
 
-    def start(self, image, minutes, command=None):
+    def start(self, image, minutes, command=None, instance=None, taken=()):
         self.calls.append(("start", image, minutes))
-        self.command = command
+        self.command, self.instance, self.taken = command, instance, taken
         now = time.time()
         return boxes.Box(kind="nebius", id="vm-1", name="fsla-box-x", address="203.0.113.7", created=now - 60,
                          running_since=now - 30, phases={}, start_kind="from_image")
@@ -1072,7 +1072,7 @@ class Lifecycle(_Box):
         ids = iter(["vm-1", "vm-2"])
         plain = self.fake.start
 
-        def start(image, minutes, command=None):
+        def start(image, minutes, command=None, instance=None, taken=()):
             box = plain(image, minutes, command)
             box.id, box.name = next(ids), f"fsla-box-x-{box.id}"
             return box
@@ -1457,6 +1457,7 @@ class Lifecycle(_Box):
     def test_a_start_names_its_command_not_a_task_and_is_logged_in_the_routers_log(self):
         self.assertEqual(gpu.start(30, command="Abc123", pid=77), 0)
         self.assertEqual((gpu.read_state()["command"], self.fake.command), ("Abc123", "Abc123"))
+        self.assertEqual(self.fake.instance, "nebius")
         self.assertEqual(boxes.box_name("nebius", "20261129-101500", "Abc123"), "fsla-box-nebius-20261129-101500-abc123")
         self.assertEqual(boxes.box_name("modal", "20261129-101500"), "fsla-box-modal-20261129-101500-hand")
         found = boxlog.current(boxlog.read(), time.time())
@@ -1920,6 +1921,32 @@ class NebiusCli(_Box):
         self.assertEqual((final["instance"], final["disk"]), ({}, {}))
         log = [json.loads(line) for line in (self.root / "api.log").read_text().splitlines()]
         self.assertTrue(all("args" in e and "exit" in e for e in log))
+
+    def test_two_starts_of_one_command_in_one_second_are_two_names_and_a_create_never_adopts_another_state_s_vm(self):
+        """Blake (2026-12-10), on the fix: "Your your fixes seem fine". Nebius and nebius-2 started at 19:39:41Z by one
+        command got one name, and the second's find-by-name adopted the first's VM."""
+        stamp = "20261210-193941"
+        self.assertEqual(boxes.box_name("nebius", stamp, "c948b38fbf86"), "fsla-box-nebius-20261210-193941-c948b38fbf86")
+        self.assertEqual(boxes.box_name("nebius", stamp, "c948b38fbf86", "nebius"),
+                         boxes.box_name("nebius", stamp, "c948b38fbf86"))
+        self.assertEqual(boxes.box_name("nebius", stamp, "c948b38fbf86", "nebius-2"),
+                         "fsla-box-nebius-20261210-193941-c948b38fbf86-2")
+        names = {boxes.box_name("nebius", stamp, "c948b38fbf86", i) for i in ("nebius", "nebius-2", "nebius-3")}
+        self.assertEqual(len(names), 3)
+        with mock.patch.object(box_nebius, "arm_watchdog", return_value=4242), \
+                mock.patch.object(box_nebius.time, "strftime", return_value=stamp):
+            self.nebius.start("fsla-box", 20, command="c948b38fbf86", instance="nebius-2")
+        self.assertIn("--name fsla-box-nebius-20261210-193941-c948b38fbf86-2 ", (self.dir / "calls.txt").read_text())
+        #: a create whose reply names no VM finds it by its name, and a VM another state names is never taken
+        listed = {"items": [{"metadata": {"id": "vm-first", "name": "fsla-box-nebius-20261210-193941-c948b38fbf86-2"}}]}
+
+        def cli(*args, **more):
+            return (0, json.dumps({}), "") if args[1:3] == ("instance", "create") else (0, json.dumps(listed), "")
+
+        with mock.patch.object(self.nebius, "cli", side_effect=cli), \
+                mock.patch.object(box_nebius.time, "strftime", return_value=stamp), \
+                self.assertRaisesRegex(SystemExit, "the create gave no VM"):
+            self.nebius.start("fsla-box", 20, command="c948b38fbf86", instance="nebius-2", taken={"vm-first"})
 
     def test_a_new_vm_that_never_runs_is_ended_by_the_start_that_made_it(self):
         """2026-12-04: a create left its VM STOPPED, the start failed, and the VM sat for days, named by no state."""

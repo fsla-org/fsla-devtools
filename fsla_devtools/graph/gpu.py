@@ -620,6 +620,19 @@ def legacy_record(kind: str | None = None) -> Path | None:
     return path.with_name(LEGACY) if single.get("kind") == _kind(kind) else None
 
 
+def other_box_ids(name: str) -> set[str]:
+    """The ids of the boxes the router's other states name (every `gpu/*.json` but `name`'s): a start never takes one."""
+    found = set()
+    for path in state_path(name).parent.glob("*.json"):
+        if path.name == f"{name}.json":
+            continue
+        try:
+            found.add(str(json.loads(path.read_text())["box"]["id"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
 def read_state(kind: str | None = None) -> dict | None:
     try:
         return json.loads(state_path(kind).read_text())
@@ -1442,7 +1455,8 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             #: a provider whose box holds the providers' key itself (`key_env`) is handed the key file's path
             provider.direct = entry.get("buildbuddy")
             try:
-                box = provider.start(settings.get("image"), minutes, command=command)
+                box = provider.start(settings.get("image"), minutes, command=command, instance=name,
+                                     taken=other_box_ids(name))
             except boxes.Preempted as gone:
                 if gone.box is not None:
                     #: reclaimed while it booted: its record kept as stopped, so the retry resumes it

@@ -25,6 +25,7 @@ import json
 import re
 import subprocess
 import time
+from collections.abc import Collection
 from pathlib import Path
 
 from fsla_devtools.graph.boxes import Billed, Box, Preempted, Price, Setting, Status, arm_watchdog, box_name
@@ -97,6 +98,8 @@ class Nebius:
     cold_start_secs = 320
     #: its idle hold avoids a resume: an idle box is stopped, and the next start resumes it
     avoids = {"kind": "resume_stopped"}
+    #: the kinds its starts take (`boxes.START_KINDS`): a create from the image family, and a resume of a stopped box
+    start_kinds = {"create": "from_image", "resume": "resume_stopped"}
 
     def __init__(self, settings: dict):
         self.s = settings
@@ -235,8 +238,12 @@ class Nebius:
                 f"for i in json.load(sys.stdin).get('items',[]) if i['metadata'].get('name')=='{box.name}-boot'))\"); "
                 f"do {cli} compute disk delete --id $d; done")
 
-    def start(self, image: str, minutes: int, command: str | None = None) -> Box:
-        name = box_name(self.kind, time.strftime("%Y%m%d-%H%M%S", time.gmtime()), command)
+    def start(self, image: str, minutes: int, command: str | None = None, instance: str | None = None,
+              taken: Collection[str] = ()) -> Box:
+        """A new VM, named for this executor (`instance`). A create never adopts a VM it did not make: one found by its
+        name is taken only where it is named as this start named it and no other state of the router (`taken`: the
+        VM ids they name) holds it."""
+        name = box_name(self.kind, time.strftime("%Y%m%d-%H%M%S", time.gmtime()), command, instance)
         public = Path(self.s["ssh_key"] + ".pub").read_text().strip()
         started = time.time()
         code, out, err = self.cli(
@@ -254,9 +261,10 @@ class Nebius:
         made = as_json(out)
         vm = made.get("metadata", {}).get("id") or made.get("resource_id")
         if not vm:
-            #: a create whose reply names no VM: found by its name, so nothing is left unaccounted for
-            vm = next((i["metadata"]["id"] for i in self._list("instance") or [] if i["metadata"].get("name") == name),
-                      None)
+            #: a create whose reply names no VM: found by its name, so nothing is left unaccounted for; never a VM another
+            #: state names (a name two starts shared once gave the second the first's VM)
+            vm = next((i["metadata"]["id"] for i in self._list("instance") or []
+                       if i["metadata"].get("name") == name and i["metadata"]["id"] not in taken), None)
         if not vm:
             raise SystemExit(f"the create gave no VM (exit {code}): {(out + err)[:600]}")
         box = Box(kind=self.kind, id=vm, name=name, created=started, phases={"created": round(time.time() - started, 1)},

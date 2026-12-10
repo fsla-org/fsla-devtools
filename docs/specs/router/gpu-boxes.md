@@ -51,7 +51,7 @@ price is read once. Each platform's route is placed among all of them. No other 
 of a cold box already weighs its start (the cold starts' median, ~5 min resumed, longer created) against the queue a busy box
 has (`Placer._queue`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, detached, for a GPU step alone), and a step whose wait is shorter queues; a
-box already starting is waited for and never started again, and no more than `max_boxes` exist. Each box stops by the same idle
+box already starting is waited for and never started again, and no more than `max_boxes` exist. A step whose only wait on a starting box is its queue behind the steps placed on that box starts no second box of its provider unless that queue is longer than a box's start (the start's own estimate): two cold boxes started together save no start (`Placer._assess_box`). Each box stops by the same idle
 hold, its own minder's (`gpu.mind`: the hold from the cold starts, an idle box stopped, a box that ends itself booked). THE BOX
 AFFINITY binds a group to one executor and its box id: a group on the second box stays there, and is lost only with that
 box. `bazel --gpu status` lists each box, `--provider <kind>-2` names one, `bazel --gpu boxes` and the box watch list every
@@ -263,8 +263,8 @@ left of its life and money covers one more hold, the box's own guard -- a sandbo
 idle time, renewed by the minder; once none is left to run, or the command ends, the keep ends at once and the hold
 after the box's last step is the one asked, as above.
 **What the placer prices a start at** (a new VM placed at 261 s on a mixed median took 535 s to start,
-245 s of it re-preparing the image a pin had changed). Each start is priced from the samples of its own kind alone
-(`placement.start_medians`): a resume of a stopped box (`resume_stopped`), a create from the image (`from_image`), and a
+245 s of it re-preparing the image a pin had changed). Each start is priced from the samples of its own provider's kind alone
+(`placement.start_medians`, the kind its provider's `start_kinds` names: Nebius's create `from_image` and resume `resume_stopped`, Modal's create `sandbox` and no resume): a resume of a stopped box (`resume_stopped`), a create from the image (`from_image`), and a
 create or resume that REBUILDS the image (a sample the start labelled `rebuilt`: `gpu.refreshed` re-prepared and saved
 it), each the median of its last five and the provider's declared start until three exist. Every sample carries the
 NativeLink release the worker ran (`pin`, `gpu.worker_pin`: the first 12 of the pinned asset's digest), and a sample
@@ -315,8 +315,10 @@ A start is refused when the book plus its worst case passes the ceiling, or a pr
 by hand's is the cap's minutes at the cap price; a start on demand's (`--for-secs`, one step's timeout) its cold start,
 the step and the idle hold after it (`gpu.worst_minutes`), never past the cap. <a id="no-task-owns-a-box"></a>NO TASK OR AGENT OWNS A BOX (Blake,
 2026-12-01: the router knows Bazel, not our tasks; boxes are the router's resource, shared as it decides): a box is named
-for its provider, its start time and the id of the command that started it (`fsla-box-<provider>-<time>-<command>`;
-`hand` for a start by hand, `--command ID --pid N` as the placer passes them; `router` where the step carried no
+for its provider, its start time, the id of the command that started it and, past its provider's first box, its instance's
+number (`fsla-box-<provider>-<time>-<command>[-<n>]`, `boxes.box_name`: two boxes of one command started in one second
+never share a name, a create adopts no VM it did not make, and a VM found by its name is taken only where no other state of
+the router names it; `hand` for a start by hand, `--command ID --pid N` as the placer passes them; `router` where the step carried no
 command id), and the router's log is its record. The
 front door sends each build, test and run command's id and process to the router (`x-fsla-command`, `x-fsla-pid`
 headers); it prints on the command's own output each box started on demand for its steps (provider, the step, what sent
@@ -372,6 +374,8 @@ placer records no fault for it (the provider stays healthy; the step's retry pla
 for real faults. No preemption rate is priced into the router's cost.
 
 ## Why
+
+Blake (2026-12-10), on three fixes to the router after two boxes of one command shared a name and one VM, Modal's start was priced at its declared 94 s against 127 s measured, and a second box started to save 14.9 s of queue: "Your your fixes seem fine".
 
 Blake (2026-12-01): "Why do we have to manually kill the box, why can't we like tell the router the box timeout or
 something and override the default per command".

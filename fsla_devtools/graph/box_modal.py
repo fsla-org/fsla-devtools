@@ -56,6 +56,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Collection
 from pathlib import Path
 
 from fsla_devtools.graph.boxes import (
@@ -352,6 +353,8 @@ class Modal:
     cold_start_secs = COLD_START_SECS
     #: its idle hold avoids a new sandbox on the warm Volume: an idle sandbox ends, and the next start makes one
     avoids = {"kind": "sandbox", "volume_warm": True}
+    #: the kinds its starts take (`boxes.START_KINDS`): a sandbox, made new each time (it is never stopped: no resume)
+    start_kinds = {"create": "sandbox", "resume": None}
     #: no clock lock (gVisor: no host control; VM runtime: no GPU) and no counters (gVisor delivers no activity records)
     withholds = ("gpu_clock_lock", "gpu_counters")
     #: THE SANDBOX FEATURES ITS ACTIONS CAN HOLD (amendment 6), none: under gVisor linux-sandbox's read-only binds of the
@@ -480,11 +483,12 @@ class Modal:
         argv = [self.s["python"], "-I", str(SDK), "terminate", json.dumps({"id": box.id})]
         return " ".join(f"'{a}'" for a in argv)
 
-    def start(self, image: str | None, minutes: int, command: str | None = None) -> Box:
+    def start(self, image: str | None, minutes: int, command: str | None = None, instance: str | None = None,
+              taken: Collection[str] = ()) -> Box:
         if minutes > MAX_MINUTES:
             raise SystemExit(f"modal: a sandbox lives at most {MAX_MINUTES} minutes (Modal's limit), asked {minutes}")
         now = time.time()
-        name = box_name(self.kind, dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S"), command)
+        name = box_name(self.kind, dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S"), command, instance)
         pub = Path(self.s["ssh_key"] + ".pub").read_text().strip()
         code, reply, err = self.call("create", {
             "app": self.s["app"], "name": name, "image": image_spec(),
