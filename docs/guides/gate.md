@@ -20,7 +20,9 @@ and the checks tagged `commit` ([below](#the-commit-hook)).
 A target says what it is by its tags, set in the rule or the macro that makes it, so a new target is tagged by
 construction and never by a list; a run filters the whole graph by them. No target groups tests: the aggregates check
 (`fsla_devtools.aggregates`, `repo_checks`' `aggregates`, or `aggregates_test` in a workspace with no environment of this
-module's) refuses a `test_suite` and a filegroup of tests that the repository's allowlist does not name with why. Every
+module's) refuses a `test_suite` and a filegroup of tests that the repository's allowlist does not name with why. A target that reaches a device-routed target is `manual` or a test
+tagged `gpu`: `bazel run //:checks.device_tags` (`fsla_devtools.device_tags`, `repo_checks`' `device_tags`) refuses the target that is
+neither, unless the repository's allowlist names it with why. Every
 repository uses this vocabulary and cites this section:
 
 | Tag | What carries it | Set by |
