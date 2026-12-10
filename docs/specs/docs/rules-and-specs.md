@@ -82,7 +82,7 @@ a 2,000-character preview with the path (no setting raises it; each hook output 
 outputs of one event are given). So the block of a call goes out as N slices, each under 8,000 characters: the user's settings
 run the dispatcher N times (`--part I --parts N`), each run runs the hooks marked `"parts": true` in the manifest, and part I
 prints slice I (the first part to run builds the block and marks the docs shown; the others read it from a small file of the
-state folder, keyed by the call, that the last one removes; a part with no slice prints nothing). The slices are cut at doc
+state folder, keyed by the call and the checkout, that the last one removes; a part with no slice prints nothing). The slices are cut at doc
 boundaries IN THE BLOCK'S ORDER (`fsla_devtools.rules.hook.ranked`): most specific docs first (a doc whose globs name the file
 or its folder before a repository-wide one); among the docs of one specificity, the pages whose front matter states `order:`
 first, lowest first, then the pages that state none; each tie rules before specs, then by id. So a set of pages that shares

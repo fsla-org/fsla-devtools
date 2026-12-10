@@ -339,11 +339,12 @@ def page(doc: Doc) -> str:
 
 def part_of(call: dict, root: Path, part: int, parts: int, entry: int | None = None) -> str | None:
     """Slice number `part` of `parts` of the block the call gets. The first of the call's parts to run makes the block and
-    marks it shown; the others read it from a small file (keyed by the call) and the last removes it. With `entry`, the
+    marks it shown; the others read it from a small file (keyed by the call and the checkout: one call into two checkouts
+    runs each one's hook in every part) and the last removes it. With `entry`, the
     process the harness started for this part (the dispatcher's run), the parts END IN SLICE ORDER: a part with a slice
     marks `entry` for the part after it, and returns only once the part before it has ended (`after`) or ORDER_WAIT has
     passed; a part with no slice returns at once."""
-    key = hashlib.sha256(json.dumps(call, sort_keys=True).encode()).hexdigest()[:24]
+    key = hashlib.sha256(json.dumps([str(root.resolve()), call], sort_keys=True).encode()).hexdigest()[:24]
     folder = state_dir() / "calls"
     folder.mkdir(parents=True, exist_ok=True)
     cache = folder / f"{key}.json"

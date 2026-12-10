@@ -342,6 +342,23 @@ class Hook(unittest.TestCase):
         self.assertIn("Each CTA-uniform", "\n".join(run_parts(other, call)))
         self.assertEqual(run_parts(self.root, call), [])
 
+    def test_one_call_into_two_checkouts_gives_each_checkout_its_own_slices(self):
+        other = repo({**TREE, "docs/rules/kernels/uniform-switch.md": RULE.replace("Every CTA", "Each CTA")})
+        mine = repo({**TREE, "docs/rules/kernels/uniform-switch.md": RULE})
+        call = {"session_id": "s1", "tool_name": "Bash", "cwd": str(mine),
+                "tool_input": {"command": f"cat {other}/src/carry/carry.cuh src/carry/carry.cuh"}}
+        said = {other: [], mine: []}
+        for part in range(PARTS):  # the dispatcher runs each checkout's hook in every part, the parts interleaved
+            for root in (other, mine):
+                out = io.StringIO()
+                with mock.patch.dict(os.environ, {"FSLA_HOOK_PART": str(part), "FSLA_HOOK_PARTS": str(PARTS)}), \
+                        redirect_stdout(out):
+                    hook_main(root, io.StringIO(json.dumps(call)))
+                said[root].append(out.getvalue())
+        self.assertIn("Each CTA-uniform", "".join(said[other]))
+        self.assertNotIn("Every CTA-uniform", "".join(said[other]))
+        self.assertIn("Every CTA-uniform", "".join(said[mine]))
+
     def test_an_error_in_reading_the_call_shows_nothing(self):
         for bad in ({"tool_input": 7}, {"tool_input": {"command": ["x"]}, "tool_name": "Bash"}):
             out = io.StringIO()
