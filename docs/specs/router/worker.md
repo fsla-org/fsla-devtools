@@ -53,41 +53,37 @@ under linux-sandbox in a warm worker container starts in 9-19 ms, against 0.45-0
 runs): a folder a killed or crashed action left is never collected otherwise, and piled up. Its store is bounded by
 `router.router.desk.work_gb` and evicts least recently used first ([where the caches live](../machine/disk.md#the-cache-tiers)).
 
-### <a id="the-directory-cache"></a>The directory cache
+### <a id="the-input-staging"></a>The input staging
 
-**Every worker caches its input directories** (`worker.directory_cache`, `directory_cache` in
-each worker's NativeLink config, desk and providers alike): an input made of directories -- the venv -- is laid out once
-per REAPI `Directory` digest under `<state>/directory_cache` (the work directory's sibling: one filesystem) and hardlinked
-into each action's directory, its CAS files not looked up, fetched and linked one by one each action;
-`experimental_subtree_caching` keys every subdirectory by its own digest, so a changed input leaves the venv's subtrees
-reused (while they are kept: under the entry bound below, an environment's own entry stays and its deep subtrees do
-not, so a changed lock lays its environment out again from the CAS). Bounded by size, least recently used evicted first, at most `DIRECTORY_CACHE_ENTRIES` entries: half the worker's
-CAS bound, the desk's `work_gb // 2` (at least 1 GiB) and a box's `BOX_CAS_GB // 2` (20 GiB), on the disk: NativeLink bounds the
-bytes of the files' sizes, which a venv's small files and directories take 1.6 times over on the disk, 1.7 allowed (`worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE`, measured 7.93 GiB by NativeLink's records, 12.73 GiB by `du`), so the bound handed to NativeLink is the disk bound over that. A cached file is a hardlink
-of the CAS file, so the bound is the most it pins beyond the CAS's own (an entry in use is pinned past it until its action
-ends). The cache, and the store's executable copies, are kept across a worker's start where each entry still matches its
-tree and its blobs are in the store (NativeLink's fork, v1.9.0-fsla.11), the entries past a bound evicted at once. Not
-`experimental_readonly_input_mounts` (it needs NativeLink's own mount namespaces; each action's are linux-sandbox's).
+**No worker caches its input directories** (Blake, 2026-12-09): no worker config the router writes, the desk's
+(`router.desk_worker_config`) nor a box's (`gpu.worker_config`), carries NativeLink's `directory_cache`, so the worker
+lays out each action's inputs by one hard link a file from its store -- an executable input from the blob's one
+executable copy (`<cas>.exec/<digest>`, made once and kept across a worker's start), any other from the store's file
+-- and fetches into the store only what it lacks. Measured on the desk (2026-12-09, WSL2 ext4, a private router, one
+action at a time over a warm store, the worker's `setupTime` from Bazel's execution log), over a tree of `fsla_env.venv`'s
+shape (its 22,047 paths and 1,802 folders, each file small and distinct but the 59 `INSTALLER`s, nine folders below the
+action's root like a kernel's oracle test): the cache with subtrees and 270 entries, the first action 36.6 s and the
+six after it 25.0 to 37.4 s (median 32.4); with 20,000 entries 53.5 s, then 25.1 to 45.9 s; caching whole input roots
+only, 8.2 s, then 6.4 to 7.6 s; NO CACHE, 1.0 s, then 1.1 to 1.9 s (median 1.3), about 25 times faster. Without torch's
+9,529 headers (12,518 files) no cache took 0.7 s, then 0.7 to 0.9 s. fsla's real tree (24,706 files, 6.6 GB) under the
+270-entry cache took 34.0 to 71.1 s an action (median 40.6). The cache was slower because every new action built an
+entry for each folder from its input root down to the shared environment -- nine for an oracle test, none ever reused --
+each a hard-link pass over the whole tree, before the pass into the action's own folder.
 
-<a id="the-link-bound"></a>**THE ENTRY BOUND IS THE LINK BOUND** (2026-12-09: a box's worker failed every action after its 96th
-GPU step, `Too many links (os error 31)`, the router's placements ending `fault`, `exit_code: -178`). ext4 gives one file at
-most 65,000 names (`worker.LINK_MAX`), and every cache entry holds its own hardlink of each file of its tree -- a
-subtree's entry, then each of its ancestors' entries again -- of one inode a blob: the store's file, or its one
-executable copy (`<cas>.exec/<digest>`, never a second). One blob is in a tree many times: rules_python's `INSTALLER`
-(53 bytes, `https://github.com/bazel-contrib/rules_python#pipstar`, digest `6bdad2f8...-53`) is in every wheel's `.dist-info`,
-59 times in an fsla device test's tree (`fsla_env.venv`'s 59 wheels), and the nine entries from that test's input root down
-to its runfiles folder (`bazel-out`, `k8-fastbuild`, `bin`, `csrc`, `fsla`, `src`, the kernel's folder,
-`oracle.<cell>.sh.runfiles`), which no other test shares, each hold all 59: 531 names an action, kept as long as its
-entries are; at 20,000 entries none was evicted (an ancestor records no bytes its descendants own, so the size bound
-never reached them), and the box held 64,954 names of the blob when its 96th step had ended. NativeLink bounds the cache by
-entries and bytes alone (no age, no link count), so the bound is on the entries: the most names of one blob is
-`DIRECTORY_CACHE_ENTRIES` x `TREE_COPIES_MAX` (the most copies of one file in an input tree: 59 measured, 120 allowed, a
-tree of two environments) = 270 x 120 = 32,400, half the limit; the other half, 32,600, holds the in-flight actions'
-trees (120 names each), the entries pinned past the bound while in use and the evicted trees not yet deleted. A tree of
-more than 240 copies of one file can pass the limit. Least recently used first keeps what every action hits (the environment's
-own entry) and evicts the ancestors no later action reuses. A worker started with this bound over a cache that holds
-more evicts down to it at once, so a box or the desk heals at its worker's next start.
+<a id="the-link-bound"></a>**A blob's links are its copies in the trees of the actions in flight.** ext4 gives one file at
+most 65,000 names; every name of a blob is its store file or executable copy and one link a copy in each running action's
+tree, removed when the action ends. rules_python's `INSTALLER` (53 bytes, `https://github.com/bazel-contrib/rules_python#pipstar`),
+in every wheel's `.dist-info`, is 59 copies in an fsla device test's tree, so a worker of N slots holds at most 59 N + 1
+names of it. Under the cache (2026-12-09) each action left nine kept entries of all 59 -- 531 names an action -- and a
+box's worker failed every action with `Too many links (os error 31)` after its 96th GPU step, at 64,954 names.
+
+A worker started with no cache configured never opens `<state>/directory_cache` (the fork builds the cache only from a
+configured `directory_cache`), so a cache an earlier worker left there stays on its disk, root's files, until removed.
+The ruling of 2026-11-29 that turned the cache on had an input made of directories laid out once per digest and MOUNTED
+read-only into each action; the fork's cache never mounts one: it hard-links each cached file into the action's folder
+(`hardlink_directory_tree`), and its read-only mounts are a separate option (`experimental_readonly_input_mounts`) that
+needs NativeLink's own mount namespaces, which our actions, in linux-sandbox's, do not use.
 
 ## Why
 
-No why is stated beyond the what.
+Blake (2026-12-09), shown the measured setup times with the directory cache and without: "turn it off".
