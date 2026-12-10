@@ -693,6 +693,19 @@ unit_test(
 )
 
 unit_test(
+    name = "test_runfiles_files",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_runfiles_files.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:test_runfiles_files.py",
+        "//tests/rules:closure",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_session_programs",
     size = "small",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_session_programs.py"],

@@ -12,6 +12,7 @@ macro with a `private/build/` file, the macro is in `private/macro/` and the rul
 - the checks of the commit (`checkout_test`, `docrefs_test`, `declarations_test`, `rules_test`, `aggregates_test`):
   `private/build/checkout.bzl`
 - a tree tool as a test or a run target (`tool_test`, `tool_run`): `private/build/tool.bzl`
+- a target's files with its runfiles, the closure a rule that lays out `data` by label carries (`runfiles_files`): `private/build/runfiles.bzl`
 - a repository's standard checks and its `//:checks.results`, declared once (`repo_checks`): `private/macro/checks.bzl`
 - the pytest tiers, device lanes and a kernel's sanitizer lane (`pytest_tier`, `device_lane`, `device_sanitize`, `GPU`): `private/build/tier.bzl`
 - a device action, a build action routed by its needs (`NEEDS`, `DEVICE`, `DEVICE_EXEC_GROUPS`, `device_routing`,
@@ -104,6 +105,7 @@ load(
     _timing_bundle = "timing_bundle",
 )
 load("//bazel/private/macro:timing.bzl", _diff_side = "diff_side", _timing_entry = "timing_entry")
+load("//bazel/private/build:runfiles.bzl", _runfiles_files = "runfiles_files")
 load("//bazel/private/build:tool.bzl", _tool_run = "tool_run", _tool_test = "tool_test")
 load("//bazel/private/macro:tree.bzl", _stray_files_test = "stray_files_test", _tree_part = "tree_part", _tree_test = "tree_test")
 load("//bazel/private/python:environment.bzl", _PyEnvironmentInfo = "PyEnvironmentInfo", _at_version = "at_version")
@@ -141,6 +143,7 @@ rules_test = _rules_test
 aggregates_test = _aggregates_test
 tool_test = _tool_test
 tool_run = _tool_run
+runfiles_files = _runfiles_files
 GPU = _GPU
 pytest_tier = _pytest_tier
 device_lane = _device_lane
