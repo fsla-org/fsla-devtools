@@ -5,11 +5,10 @@
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "31f1e2d208df306a", "target": "docs/guides/gate.md#the-tags"}
-{"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "", "target": "docs/rules/build/symbolic-macros.md"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "5293fd87e5731504", "target": "docs/specs/docs/doc-references.md#the-doc-references"}
-{"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "a696517bd61175c7", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "d4e914febd1d4bec", "target": "docs/specs/graph/build-graph.md#the-stub"}
+{"pinned_at": "9ec179bbaf17", "reviewed": true, "sha256": "e30d1495d3d83eb0", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "9ec179bbaf17", "reviewed": true, "sha256": "b5ff823681e3fa33", "target": "docs/specs/graph/build-graph.md#the-stub"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "a3f457d97e3e6a1c", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}
@@ -35,6 +34,7 @@
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/mirror.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "c010d544372a251f", "target": "fsla_devtools/needs.py::unmet"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/results/store.py"}
+{"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "", "target": "fsla_devtools/rules/shared/build/symbolic-macros.md"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/starlark_layout.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "a5e0a8554a59b1f0", "target": "fsla_devtools/timing/__init__.py::interpreter"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/tripwire.py"}

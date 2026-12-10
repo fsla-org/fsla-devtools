@@ -3,8 +3,8 @@ id: build/bazelrc
 rule: `.bazelrc` holds named configurations and names no machine, and a user's overrides are imported last.
 applies-to:
   - ".bazelrc"
-  - "bazel/gate.bazelrc"
-enforced-by: //:checks.hermetic (reads `.bazelrc` for the sandbox flags a hermetic workspace holds); review: a machine's name or path in a configuration
+  - "**/*.bazelrc"
+enforced-by: the `hermetic` check of each repository's `repo_checks` (`//:checks.hermetic`; reads `.bazelrc` for the sandbox flags a hermetic workspace holds); review: a machine's name or path in a configuration
 ---
 A flag a command needs is a `--config=<name>` (`gate`), a path, a host or a device is the machine's dev config, which the
 front door writes into its own rc, and the user's `try-import` comes after everything the repository states.

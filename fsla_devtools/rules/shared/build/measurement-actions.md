@@ -4,7 +4,7 @@ rule: A measurement or a report is an action with declared outputs, and anything
 applies-to:
   - "**/BUILD.bazel"
   - "**/*.bzl"
-enforced-by: //:checks.hermetic (the `no-cache` and `local` marks are opt-outs, each in hermetic.json with its reason); review: whether an action is a pure function of its inputs
+enforced-by: the `hermetic` check of each repository's `repo_checks` (`//:checks.hermetic`; the `no-cache` and `local` marks are opt-outs, each in hermetic.json with its reason); review: whether an action is a pure function of its inputs
 ---
 A measurement is a device action whose output is a sample directory, stored by the store step; it is `manual` (a pattern
 never measures) and never replayed from a cache that does not hold the thing it depends on. A script that prints a number

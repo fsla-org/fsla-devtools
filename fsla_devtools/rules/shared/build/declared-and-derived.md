@@ -4,7 +4,7 @@ rule: A declaration is an argument of the target it is about, in that target's B
 applies-to:
   - "**/BUILD.bazel"
   - "**/*.bzl"
-enforced-by: review: whether a list, a table or a count could be derived is a reading, and ownership.md's third consequence states the same rule for every file
+enforced-by: review: whether a list, a table or a count could be derived is a reading, and fsla-devtools' ownership rule's third consequence states the same rule for every file
 ---
 No side file, no typed map of targets in another package's BUILD file and no list of names beside the thing it lists: what a
 check or a macro needs to know about a target is its argument, and what the build already selects (the tracked tree, the

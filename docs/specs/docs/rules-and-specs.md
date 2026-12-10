@@ -40,7 +40,7 @@ owner's.
 
 **The shared rules** live once, in `fsla_devtools/rules/shared/` (the documentation rules: a doc states the current
 state only, a change keeps true the docs it touches, docs have the form above; the agent rules: answer before building, briefs, no polling waits, never
-`--no-verify`, refuse and not choose; and that the process stays out of the repository), and apply in every repository beside its
+`--no-verify`, refuse and not choose; the Bazel rules, fifteen pages under `shared/build/` that apply to every repository's BUILD files, `.bzl` files, `.bazelrc` and `MODULE.bazel`, their `enforced-by` naming each repository's own `repo_checks` target of the check; and that the process stays out of the repository), and apply in every repository beside its
 own; a shared glob that matches nothing in a repository does not apply there.
 
 **The check**, `python -m fsla_devtools.rules check` (this workspace's `rules` test, and every repository's: a

@@ -4,8 +4,7 @@ rule: A run selects targets by tag and package, and no target exists only to gro
 applies-to:
   - "**/BUILD.bazel"
   - "**/*.bzl"
-enforced-by: //:checks.aggregates (refuses a `test_suite` and a filegroup of tests that the repository's allowlist does not name with why)
-guide: docs/guides/gate.md
+enforced-by: the `aggregates` check of each repository's `repo_checks` (`//:checks.aggregates`; refuses a `test_suite` and a filegroup of tests that the repository's allowlist does not name with why)
 ---
 A target says what it is by its tags (`lint`, `commit`, `unit`, `gpu`, ...), set by the rule or macro that makes it, and a
 run filters the whole graph: `bazel test //... --build_tests_only --test_tag_filters=lint`. A kept aggregate is an allowlist
