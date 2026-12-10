@@ -1577,7 +1577,7 @@ class Lifecycle(_Box):
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"\n{now - 5000}\n\n{now}\n", stderr="")
         looks = iter([["4e2fac59558a"], ["4e2fac59558a"], []])
         clock = iter(range(now, now + 10**6, 400))
-        with mock.patch.object(boxlog.HoldWatch, "pending", lambda self, scheduler, alive=None: next(looks)), \
+        with mock.patch.object(boxlog.HoldWatch, "pending", lambda self, scheduler, alive=None, serves=None: next(looks)), \
                 mock.patch.object(boxlog.HoldWatch, "placed", lambda self, scheduler, now=None: 0), \
                 mock.patch.object(gpu, "hold_bound", lambda *a, **k: 10**6), \
                 mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
@@ -1590,13 +1590,94 @@ class Lifecycle(_Box):
         holds = [int(c.args[2].split("echo ")[1].split(" >")[0]) for c in self.ssh.call_args_list
                  if boxes.HOLD_FILE in c.args[2]]
         self.assertGreater(max(holds), holds[-1] + 1000)
-        held = [r for r in boxlog.read() if r["event"] == "held"]
-        self.assertEqual([r["commands"] for r in held], [["4e2fac59558a"]])
+        held = [r for r in boxlog.read() if r.get("event") == "held"]
+        #: the keep's end is logged too: no command keeps it
+        self.assertEqual([r["commands"] for r in held], [["4e2fac59558a"], []])
         #: `bazel --gpu boxes` says why the box is up while it is kept, and no more once it stopped
         records = boxlog.read()
-        upto = next(i for i, r in enumerate(records) if r["event"] == "held") + 1
+        upto = next(i for i, r in enumerate(records) if r.get("event") == "held") + 1
         self.assertEqual(boxlog.current(records[:upto], time.time())[0]["held_for"], ["4e2fac59558a"])
         self.assertNotIn("held_for", boxlog.current(records, time.time())[0])
+
+    def test_a_box_is_not_kept_for_a_step_it_cannot_serve(self):
+        log = Path(self.tmp.name) / "serve.jsonl"
+        clocked = "sm_90a+gpu_clock_lock+gpu_exclusive"
+        rows = [{"t": 1, "op": "schedule", "command": "c1", "pid": 11,
+                 "gpu": {clocked: {"count": 2, "served_by": ["NEBIUS_0"]},
+                         "sm_86": {"count": 2, "served_by": ["NEBIUS_0"]}}},
+                {"t": 2, "op": "place", "operation": "o1", "chosen": "NEBIUS_0", "command": "c1", "cpu": False},
+                {"t": 2, "op": "place", "operation": "o2", "chosen": "MODAL_1", "command": "c1", "cpu": False},
+                {"t": 3, "op": "settle", "command": "c1", "remaining": {clocked: 2}}]
+        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        watch = boxlog.HoldWatch(log)
+        alive = {11: True}.get
+        #: the clock lock its platforms declare, its own agent does not offer: the step runs on no such box
+        bare = {"agent": {"offers": ["gpu_lock", "quiet_lock"]}}
+        clock = {"agent": {"offers": ["gpu_lock", "quiet_lock", "lock_clock"]}}
+        self.assertFalse(boxlog.box_serves(clocked, bare))
+        self.assertTrue(boxlog.box_serves(clocked, clock))
+        self.assertTrue(boxlog.box_serves("sm_90a", bare))
+        self.assertEqual(watch.pending("NEBIUS_0", alive, serves=lambda s: boxlog.box_serves(s, bare)), [])
+        self.assertEqual(watch.pending("NEBIUS_0", alive, serves=lambda s: boxlog.box_serves(s, clock)), ["c1"])
+        #: a step only another provider serves keeps the box the command also used never
+        self.assertEqual(watch.pending("MODAL_1", alive, serves=lambda s: boxlog.box_serves(s, clock)), [])
+
+    def test_bazel_gpu_boxes_never_names_a_command_whose_plan_ended(self):
+        #: the live case of 2026-12-10: at 11:58 the sandbox was "kept past its hold for the GPU steps still to come of
+        #: command c948b38fbf86", whose plan had ended at 11:49:41 -- the display read the last `held` line alone
+        rows = [{"t": 10, "op": "box", "event": "start", "provider": "modal", "box": "sb-1", "name": "n", "command": "c1"},
+                {"t": 20, "op": "box", "event": "idle", "provider": "modal", "box": "sb-1", "since": 15, "hold": 600},
+                {"t": 21, "op": "box", "event": "held", "provider": "modal", "box": "sb-1", "commands": ["c1", "c2"]}]
+        self.assertEqual(boxlog.current(rows, 30)[0]["held_for"], ["c1", "c2"])
+        ended = [*rows, {"t": 25, "op": "plan_end", "command": "c1", "released": "ended"}]
+        self.assertEqual(boxlog.current(ended, 30)[0]["held_for"], ["c2"])
+        gone = [*ended, {"t": 26, "op": "plan_end", "command": "c2", "released": "client_gone"}]
+        self.assertNotIn("held_for", boxlog.current(gone, 30)[0])
+        #: the minder's own word that the keep ended
+        released = [*rows, {"t": 27, "op": "box", "event": "held", "provider": "modal", "box": "sb-1", "commands": []}]
+        self.assertNotIn("held_for", boxlog.current(released, 30)[0])
+        #: and the log reads the plans' ends with its box events
+        log = Path(self.tmp.name) / "display.jsonl"
+        log.write_text("".join(json.dumps(r) + "\n" for r in [*ended, {"t": 28, "op": "place", "operation": "x"}]))
+        self.assertEqual([r["op"] for r in boxlog.read(log)], ["box", "box", "box", "plan_end"])
+        self.assertEqual(boxlog.current(boxlog.read(log), 30)[0]["held_for"], ["c2"])
+
+    def test_a_commands_end_ends_its_keep_at_once_and_the_box_holds_its_own_hold_from_its_last_step(self):
+        #: the plan let go while the box was kept: the lease is no longer renewed, the box's own hold is written back
+        #: to its guard and the log says no command keeps it
+        self.assertEqual(gpu.start(30), 0)
+        now = int(time.time())
+        self.ssh.return_value = mock.Mock(returncode=0, stdout=f"\n{now - 5000}\n\n{now}\n", stderr="")
+        log = boxlog.path()
+        state = gpu.read_state()
+        scheduler = next(e["scheduler"] for e in router.providers(router.settings()) if e["name"] == "nebius")
+        rows = [{"t": now, "op": "schedule", "command": "c1", "pid": os.getpid(),
+                 "gpu": {"sm_90a": {"count": 3, "served_by": [scheduler]}}},
+                {"t": now, "op": "place", "operation": "o1", "chosen": scheduler, "command": "c1", "cpu": False},
+                {"t": now, "op": "done", "operation": "o1", "scheduler": scheduler, "outcome": "result"}]
+        with open(log, "a") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        looks = iter(range(3))
+
+        def sleep(_):
+            #: the command ends after the minder's first look
+            if next(looks) == 1:
+                with open(log, "a") as f:
+                    f.write(json.dumps({"t": now, "op": "plan_end", "command": "c1", "released": "ended"}) + "\n")
+
+        clock = iter(range(now, now + 10**6, 400))
+        with mock.patch.object(gpu, "hold_bound", lambda *a, **k: 10**6), \
+                mock.patch.object(gpu.time, "sleep", sleep), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
+                mock.patch.object(gpu, "close_tunnel"):
+            self.assertEqual(gpu.mind(), 0)
+        self.assertTrue(state)
+        held = [r["commands"] for r in boxlog.read() if r.get("event") == "held"]
+        self.assertEqual(held, [["c1"], []])
+        holds = [int(c.args[2].split("echo ")[1].split(" >")[0]) for c in self.ssh.call_args_list
+                 if boxes.HOLD_FILE in c.args[2]]
+        self.assertGreater(holds[-2], holds[-1] + 1000)
+        self.assertIn(("stop", "vm-1"), self.fake.calls)
+        self.assertNotIn("held_for", boxlog.current(boxlog.read(), time.time())[0])
 
     def test_a_command_that_never_used_the_box_or_whose_plan_is_done_keeps_nothing(self):
         log = Path(self.tmp.name) / "plans.jsonl"

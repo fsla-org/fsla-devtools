@@ -3,12 +3,15 @@
 Bazel). Before a build or a test, the front door asks Bazel's own query for the command's GPU steps -- every target in
 the closure of its patterns that declares a need on a device exec group: a device test's `test` group, a device
 action's `device` group (bazel/private/build/gpu.bzl's `needs_constraints`) -- and sends them to the router's placer by
-need set with their count (`placement.Placer.schedule`). As Bazel reports each planned target done in its Build Event
-Protocol (a test's `testSummary`, cached runs among them; a device action's target's `targetCompleted`), the front door
-settles it with the placer (`Settler`); at the command's end it lets the plan go. Before a `bazel run` it sends the run
-target's own needs, which the terminal never meets (`fsla_devtools.needs.TERMINAL`): the placer refuses the run. A
-command is planned only where it asks for GPU work (the front door's `--gpu_work`, or a command naming its device work,
-`device_work`, whose rows the plan reuses): every other command serves no GPU platform, and runs no GPU step.
+need set with their count, and how many of them are device actions (`placement.Placer.schedule`). As Bazel reports
+each planned target done in its Build Event Protocol (a test's `testSummary`, cached runs among them; a device action's
+target's `targetCompleted`), the front door settles it with the placer (`Settler`); the placer settles a planned device
+action itself when it sees it end, a device action that is no requested target among them, which Bazel reports no
+completion of (`placement.Plan.done`); at the command's end the front door lets the plan go. Before a `bazel run` it
+sends the run target's own needs, which the terminal never meets (`fsla_devtools.needs.TERMINAL`): the placer refuses the
+run. A command is planned only where it asks for GPU work (the front door's `--gpu_work`, or a command naming its
+device work, `device_work`, whose rows the plan reuses): every other command serves no GPU platform, and runs no GPU
+step.
 
 The query is loading alone (no analysis), run in the command's own server with its startup options and rc files, so its
 packages are the build's own (measured on fsla's //...: 0.24-0.58 s warm, 3-4 s cold, which the build's own loading
@@ -268,6 +271,8 @@ class Settler(threading.Thread):
         whole = data.rfind(b"\n") + 1
         self.at += whole
         settled: dict[str, int] = {}
+        #: how many of them are device actions (the placer counts the device actions it saw end beside them: `Plan.done`)
+        actions: dict[str, int] = {}
         for line in data[:whole].splitlines():
             if b'"testSummary"' not in line and b'"targetCompleted"' not in line:
                 continue
@@ -278,8 +283,10 @@ class Settler(threading.Thread):
                     found = self.left.pop((label, group), None) if label else None
                     if found:
                         settled[found] = settled.get(found, 0) + 1
+                        if group == DEVICE_GROUP:
+                            actions[found] = actions.get(found, 0) + 1
         if settled:
-            _ask({"op": "settle", "command": self.command, "settled": settled})
+            _ask({"op": "settle", "command": self.command, "settled": settled, **({"actions": actions} if actions else {})})
 
     def run(self) -> None:
         while not self.stop.wait(SETTLE_SECS):
@@ -331,7 +338,8 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
     steps = select(rows, command, rest)
     if not steps:
         return None
-    answer = _ask({"op": "schedule", "command": ident, "pid": pid, "steps": counts(steps), "jobs": jobs(rest)})
+    answer = _ask({"op": "schedule", "command": ident, "pid": pid, "steps": counts(steps),
+                   "actions": counts([s for s in steps if s.group == DEVICE_GROUP]), "jobs": jobs(rest)})
     if "planned" not in answer:
         return None
     given = _value(rest, BEP_FLAG)
