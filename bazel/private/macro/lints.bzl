@@ -57,8 +57,8 @@ graph_only_test = macro(
     },
 )
 
-def _py_targets_test_impl(name, visibility, package, load_from, doc, files, write, venv, **kwargs):
-    args = ["--package", package, "--data", json.encode(files), "--load", load_from, "--doc", doc]
+def _py_targets_test_impl(name, visibility, package, load_from, doc, files, exports, write, venv, **kwargs):
+    args = ["--package", package, "--data", json.encode(files), "--load", load_from, "--doc", doc, "--exports", json.encode(exports)]
     tree_test(
         name = name,
         visibility = visibility,
@@ -73,8 +73,9 @@ def _py_targets_test_impl(name, visibility, package, load_from, doc, files, writ
 py_targets_test = macro(
     doc = """THE PYTHON'S TARGETS FOLLOW ITS IMPORTS (fsla_devtools.py_targets): each BUILD file of `package` is what the generator
     writes from the modules' imports. `load_from` is the label the BUILD files load `tree_part` from, `doc` the anchor their
-    docstring cites, `files` a module's file to the files it reads beside its imports, `data` the package's tracked files;
-    with `write`, `bazel run :<name>.<write>` writes the BUILD files.""",
+    docstring cites, `files` a module's file to the files it reads beside its imports, `exports` the directories whose targets
+    are the package's declared exports (public; every other directory's are visible to the repository's own subpackages
+    alone), `data` the package's tracked files; the BUILD files take their part of the tree from `TRACKED`; with `write`, `bazel run :<name>.<write>` writes the BUILD files.""",
     implementation = _py_targets_test_impl,
     inherit_attrs = tree_test,
     attrs = {
@@ -82,6 +83,7 @@ py_targets_test = macro(
         "load_from": attr.string(mandatory = True, configurable = False),
         "doc": attr.string(mandatory = True, configurable = False),
         "files": attr.string_list_dict(configurable = False),
+        "exports": attr.string_list(configurable = False, doc = "the directories (from the root) whose targets are declared exports"),
         "write": attr.string(configurable = False, doc = "the name (a suffix of `<name>.`) of the run target that writes the BUILD files"),
         "data": attr.label_list(mandatory = True, allow_files = True),
         "cmd": None,

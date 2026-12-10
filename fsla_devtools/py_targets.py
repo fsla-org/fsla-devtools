@@ -7,7 +7,10 @@ srcs the module's file and its direct imports' targets.
 
 Run from the repository's root: `bazel run` of the declaration's write target in the checkout, its `py_targets_test` in a tree.
 `--data` is a JSON object, a module's file to the files it reads beside its imports; `--load` the label the BUILD files load
-`tree_part` from; `--doc` the anchor the generated docstring cites.
+`tree_part` from; `--doc` the anchor the generated docstring cites; `--exports` a JSON list of the directories (from the root)
+that are the package's declared exports, whose targets are public and whose docstring opens with `Exports:`. Every other
+directory's targets are visible to the repository's own subpackages alone, and its part of the tree is the symbolic
+`tree_part(name = "tracked", files = TRACKED[package_name()], ...)`.
 """
 from __future__ import annotations
 
@@ -102,7 +105,13 @@ def label(group: tuple[str, ...], here: str) -> str:
     return f":{target_name(group)}" if directory == here else f"//{directory}:{target_name(group)}"
 
 
-def build_files(root: Path, package: str, data: dict[str, list[str]], load: str, doc: str) -> dict[str, str]:
+#: where the tree repository's tracked files are loaded from, and who sees a package's targets unless it exports them
+TREE = "@devtools_tree//:tree.bzl"
+OWN = "//:__subpackages__"
+
+
+def build_files(root: Path, package: str, data: dict[str, list[str]], load: str, doc: str,
+                exports: tuple[str, ...] = ()) -> dict[str, str]:
     """Each directory's BUILD.bazel text."""
     files = sorted(str(p.relative_to(root)) for p in (root / package).rglob("*.py") if "__pycache__" not in p.parts)
     by_name = {module_of(path): path for path in files}
@@ -127,14 +136,19 @@ def build_files(root: Path, package: str, data: dict[str, list[str]], load: str,
 
     texts = {}
     for directory, directory_groups in sorted(by_directory.items()):
+        exported = directory in exports
+        visibility = "//visibility:public" if exported else OWN
         out = [
             f'"""THE `{directory}` MODULES, a target each (a cycle of them through the package\'s `__init__` is `core`): '
             "a target holds the module's file and its direct imports' targets (its own package's `__init__` counted: python "
-            f'runs it first; {doc})."""',
+            f'runs it first; {doc}).'
+            + ("\n\nExports: the modules' targets, which other repositories load." if exported else "")
+            + '"""',
             "",
             f'load("{load}", "tree_part")',
+            f'load("{TREE}", "TRACKED")',
             "",
-            'package(default_visibility = ["//visibility:public"])',
+            f'package(default_visibility = ["{visibility}"])',
             "",
         ]
         for group in directory_groups:
@@ -149,7 +163,8 @@ def build_files(root: Path, package: str, data: dict[str, list[str]], load: str,
                 "#: EVERY MODULE of the package, for what carries or reads the whole of it (a timing entry's bundle, "
                 f'a check that walks the source)\nfilegroup(\n    name = "package",\n    srcs = [\n{body}    ],\n)\n'
             )
-        out += ["#: this package's part of the tree the checks read", "tree_part()", ""]
+        out += ["#: this package's part of the tree the checks read",
+                'tree_part(\n    name = "tracked",\n    files = TRACKED[package_name()],\n)', ""]
         texts[f"{directory}/BUILD.bazel"] = "\n".join(out)
     return texts
 
@@ -160,10 +175,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--data", default="{}", help="JSON: a module's file -> the files it reads beside its imports")
     ap.add_argument("--load", required=True, help="the label the BUILD files load `tree_part` from")
     ap.add_argument("--doc", required=True, help="the doc anchor the generated docstring cites")
+    ap.add_argument("--exports", default="[]", help="JSON: the directories whose targets are declared exports (public)")
     ap.add_argument("--check", action="store_true", help="fail when a BUILD file differs, writing nothing")
     a = ap.parse_args(argv)
     root = mirror.root()
-    texts = build_files(root, a.package, json.loads(a.data), a.load, a.doc)
+    texts = build_files(root, a.package, json.loads(a.data), a.load, a.doc, tuple(json.loads(a.exports)))
     stale = [path for path, text in texts.items() if not (root / path).exists() or (root / path).read_text() != text]
     if a.check:
         if stale:
