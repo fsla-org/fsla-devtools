@@ -37,13 +37,13 @@ sources or the tree carry; a name the tree carries nowhere is a finding, and `<!
 is gone (and fails once the tree carries it again).
 
 ```bash
-bazel test //:docrefs                        # the gate
-bazel run //:docrefs -- pending              # each pending target, its citing docs, and its change since the pin
-bazel run //:docrefs -- accept DOC...        # pin DOC's new and changed references, after reading them
-bazel run //:docrefs -- accept --whole DOC   # every reference in DOC was read
-bazel run //:docrefs -- prune                # drop the pins no doc makes
-bazel run //:docrefs -- init                 # pin today's references, unread; refused when a lock exists
-bazel run //:docrefs -- move OLD NEW         # a path moved: citations and pins follow, refused unless the content is the same
+bazel test //:checks.docrefs                        # the gate
+bazel run //:checks.docrefs -- pending              # each pending target, its citing docs, and its change since the pin
+bazel run //:checks.docrefs -- accept DOC...        # pin DOC's new and changed references, after reading them
+bazel run //:checks.docrefs -- accept --whole DOC   # every reference in DOC was read
+bazel run //:checks.docrefs -- prune                # drop the pins no doc makes
+bazel run //:checks.docrefs -- init                 # pin today's references, unread; refused when a lock exists
+bazel run //:checks.docrefs -- move OLD NEW         # a path moved: citations and pins follow, refused unless the content is the same
 ```
 
 A repository turns it on with a `docrefs_test` (`bazel/defs.bzl`), whose attributes are its configuration:
@@ -60,7 +60,7 @@ A repository turns it on with a `docrefs_test` (`bazel/defs.bzl`), whose attribu
 | `anchor` | the workspace's `MODULE.bazel` |
 
 The test runs in the checkout, outside the sandbox and never cached: its input is the tracked tree and its history.
-This repository's own (`//:docrefs`, in the gate) pins this README's citations in `README.md.refs`.
+This repository's own (`//:checks.docrefs`, in the gate) pins this README's citations in `README.md.refs`.
 
 ## Why
 

@@ -2,13 +2,13 @@
 read of another workspace's entries from the bundle cache (bundle.py), and the host C++ toolchain's root, unpacked from its
 RPMs (rpm_root.py, the `host_toolchain` tag) and the libraries its programs load, linked from that root (elf_needs.py)."""
 
-load("//bazel:workspace.bzl", "tool_run", "tree_part")
+load("//bazel:workspace.bzl", "tree_part")
 
-exports_files([
-    "bundle.py",
-    "elf_needs.py",
-    "rpm_root.py",
-])
+#: every file of the package, which its part of the tree (`tree_part`) names: the repository's checks read them
+exports_files(
+    glob(["**"]),
+    visibility = ["//:__subpackages__"],
+)
 
 #: this directory's files, which a test that imports or reads them takes (the directories import each other, so each target is its own directory's alone)
 filegroup(
@@ -17,8 +17,8 @@ filegroup(
         ["*"],
         exclude = ["BUILD.bazel"],
     ),
-    visibility = ["//visibility:public"],
+    visibility = ["//tests:__subpackages__"],
 )
 
-tree_part()
+tree_part(name = "tracked")
 

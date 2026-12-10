@@ -5,14 +5,11 @@ architecture (`gpu_device`) and are tagged `gpu` by it: the first execution plat
 sandbox with the driver mounted or on an executor's, and a machine with none skips them. `bazel test //... --test_tag_filters=unit,-gpu` runs the
 host's, `--test_tag_filters=gpu` the device's; `bazel test //tests:test_agent` runs one."""
 
-load("//bazel:workspace.bzl", "package_hermetic_test", "tree_part", "unit_test")
+load("@devtools_env//:flags.bzl", "VENV")
+load("//bazel:defs.bzl", "package_hermetic_test")
+load("//bazel:workspace.bzl", "tree_part", "unit_test")
 
 package(default_visibility = ["//:__pkg__"])
-
-exports_files(
-    glob(["*.py", "*.json"]),
-    visibility = ["//tests/rules:__pkg__"],
-)
 
 unit_test(
     name = "device_cells",
@@ -945,9 +942,20 @@ filegroup(
     visibility = ["//:__pkg__"],
 )
 
+#: every file of the package, which its part of the tree (`tree_part`) names: the repository's checks read them
+exports_files(
+    glob(["**"]),
+    visibility = ["//:__subpackages__"],
+)
+
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(name = "tracked")
 
 #: THE HERMETIC CHECK of every test above (fsla-devtools' `package_hermetic_test`, the last call of the file): a test file's target is read
 #: by the check as soon as it is made, with no list to keep
-package_hermetic_test()
+package_hermetic_test(
+    name = "hermetic",
+    allowlist = "//:hermetic.json",
+    sandbox = True,
+    venv = VENV,
+)

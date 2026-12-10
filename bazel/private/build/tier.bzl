@@ -180,63 +180,6 @@ GPU = "resources:gpu:1"
 #: (`--test_tag_filters=gpu`, `-gpu`); the resource above is the scheduler's, this the vocabulary's
 DEVICE_TAG = "gpu"
 
-def _memory(name, memory_gb, kwargs):
-    """`kwargs` with the test's memory need (`memory_gb`) as its exec property `MEMORY` (device.bzl), beside any it
-    states; none: unchanged (its worker's slot's share)."""
-    if memory_gb == None:
-        return kwargs
-    return kwargs | {"exec_properties": kwargs.get("exec_properties", {}) | {MEMORY: memory_property(name, memory_gb)}}
-
-def _device_test(name, needs, tags, memory_gb = None, **kwargs):
-    """A device test routed by its needs: the GPU resource for this machine's scheduling (an executor's own resource is
-    its platform's exec property), how and where it runs its platform's (no tag opts it out of the sandbox or the
-    executor), its memory need (`memory_gb`), and compatible only where the machine serves its needs."""
-    if not needs:
-        fail("%s: a device test declares its needs (`needs = [\"sm_90a\"]`, gpu.bzl's `NEEDS`)" % name)
-    _device_tier_test(name = name, needs = needs, tags = tags + [GPU, DEVICE_TAG],
-                      exec_group_compatible_with = {"test": needs_constraints(name, needs)},
-                      target_compatible_with = needs_compatibility(needs), **_memory(name, memory_gb, kwargs))
-
-def pytest_tier(name, needs = [], tags = [], memory_gb = None, **kwargs):
-    """A test tier as one target. A CPU tier runs in the hermetic sandbox, here or on a remote executor (it opts out of
-    neither), and sees no device: it takes the quiet lock itself from the host agent (its directory, `agent.agent_dir`,
-    this machine's sandbox mounts; an executor has none, where it holds nothing) and reads the machine's dev config, an
-    input (`//platforms:dev_config`). A device tier declares its `needs`
-    (`["sm_90a"]`, gpu.bzl's `NEEDS`): it takes the GPU (`GPU`), and runs on the first of the machine's execution platforms that satisfies its needs, this machine's own first, its
-    backend saying how -- here in the hermetic sandbox, taking the GPU lock itself from the host agent (its directory,
-    `agent.agent_dir`, the sandbox mounts); on an executor's platform, whose resources hold the device, none; a machine
-    that serves none skips it. A tier whose run takes more memory than its worker's slot's share states it
-    (`memory_gb`, GiB: its exec property `EstimatedMemory`, which the router places on and its worker holds)."""
-    if needs:
-        _device_test(name, needs, tags, memory_gb, **kwargs)
-        return
-    _tier_test(name = name, tags = tags, **_memory(name, memory_gb, kwargs))
-
-def device_lane(name, cmd, needs, tags = [], memory_gb = None, **kwargs):
-    """A device lane: a command over the tree on a device, as a device tier runs (routed by its `needs`, the GPU, keyed on
-    its platform, its memory need `memory_gb` as a tier's), never part of a suite a commit runs (`manual`)."""
-    _device_test(name, needs, tags + ["manual"], memory_gb, cmd = cmd, **kwargs)
-
-def device_sanitize(name, tests, needs, sanitizer, pin, exceptions = {}, tool_names = [], **kwargs):
-    """A kernel's sanitizer lane: compute-sanitizer, the toolkit's own (`sanitizer`, its label), over each of `tests` (pytest
-    node ids, each a test of the kernel) under each tool, by `fsla_devtools.sanitize`, which reads the whole report and holds
-    the binary to the toolkit pin's (`pin`, its label) version text. `exceptions` is the kernel's declared exceptions beside
-    it (`allowed_api`, `asserted`: `fsla_devtools.sanitize.exceptions_of`), `tool_names` narrows the tools (its default
-    memcheck, synccheck and initcheck). Run as a `device_lane` is, by a person when a kernel's stage completes: never part of
-    a suite a commit runs. `kwargs` are `device_lane`'s (`venv`, `data`: the library under test and what the tests read)."""
-    pin_file = Label(pin).name
-    cmd = ["python3", "-m", "fsla_devtools.sanitize", "--sanitizer", "{compute-sanitizer}", "--pin", "{%s}" % pin_file]
-    for test in tests:
-        cmd += ["--test", test]
-    for tool in tool_names:
-        cmd += ["--tool", tool]
-    if exceptions:
-        cmd += ["--exceptions", json.encode(exceptions)]
-    device_lane(
-        name = name,
-        cmd = cmd,
-        needs = needs,
-        timeout = "eternal",
-        tools = {sanitizer: "compute-sanitizer", pin: pin_file},
-        **kwargs
-    )
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+tier_test_rule = _tier_test
+device_tier_test_rule = _device_tier_test

@@ -12,5 +12,5 @@ filegroup(
 filegroup(
     name = "tracked",
     srcs = glob(["*"]),
-    visibility = ["//visibility:public"],
+    visibility = ["//:__pkg__"],
 )

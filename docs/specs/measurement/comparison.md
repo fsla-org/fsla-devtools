@@ -3,7 +3,7 @@ id: measurement/comparison
 spec: Two things are compared under a tolerance rule, slot by slot, by one primitive; a pair of a subject and its reference is declared once and its arms are Bazel targets, a target a cell, each running the one test.
 applies-to:
   - "fsla_devtools/compare/**"
-  - "bazel/private/build/comparison.bzl"
+  - "bazel/private/macro/comparison.bzl"
 ---
 ## What
 
@@ -87,7 +87,7 @@ comparison(
     name = "oracle",
     pair = "tests.oracle.pairs.carry:carry",
     test = "tests/oracle/test_oracle_arm.py",
-    registry = CELLS,
+    registry = CELLS.keys(),
     arms = [
         arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424"),
         arm("carry-dense-64x64-T2048-carried-s10952", params = {"fold_tile": "shared"}),

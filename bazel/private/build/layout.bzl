@@ -72,8 +72,5 @@ _starlark_layout_test = rule(
     },
 )
 
-def starlark_layout_test(name, srcs = ["//:tree"], venv = None, python = None, check = None, **kwargs):
-    """THE STARLARK LAYOUT LINT of a workspace: the `.bzl` files of `srcs` (its tracked tree) against the standard
-    layout. It runs on `venv`, or on `python` with `check` (a workspace with no environment of this module's)."""
-    _starlark_layout_test(name = name, srcs = srcs, module = native.module_name(), venv = venv, python = python,
-                          check = check, **kwargs)
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+starlark_layout_test_rule = _starlark_layout_test

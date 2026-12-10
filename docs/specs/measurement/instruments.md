@@ -62,7 +62,7 @@ writable, where the dev config names a store (`fsla_devtools.graph.platforms.res
 there and nowhere else -- never the remote executor, never outside the sandbox, that platform's strategies being
 linux-sandbox's alone; the router's spawn strategies (`remote,local`) hold no sandbox, so the front door names the step's
 own, `build --strategy=ResultsStore=linux-sandbox` (`fsla_devtools.graph.platforms`' `STORE_STRATEGY`). It is kept from the disk and remote caches (`no-cache`, an `opt_outs` entry of
-`bazel/hermetic.json`) and keyed on THE STORE'S IDENTITY (`STORE_ATTRS`: `@host_platforms//:results/store.json`, the
+`bazel/hermetic.json`) and keyed on THE STORE'S IDENTITY (`STORE_ATTRS`: `@host_platforms//:checks.results/store.json`, the
 records mounted and their checkout's HEAD, which the front door writes and hands every store step through the flag
 `//platforms:results_store`), since `no-cache` does not reach Bazel's local action cache (2026-11-29: a second build of a
 store target hit it): a machine pointed at another store, or a store whose checkout moved, runs its store steps again,

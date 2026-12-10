@@ -12,7 +12,7 @@ applies-to:
 
 Every FSLA repository is developed in public, with its whole history. `.github/declarations.json` in a repository
 declares every tracked path (`ships` lists path prefixes; a path is declared when it is an entry or falls under one),
-and `python -m fsla_devtools.mirror --check` refuses a tracked path under no entry, in the gate (`//:declarations`). Its other fields are
+and `python -m fsla_devtools.mirror --check` refuses a tracked path under no entry, in the gate (`//:checks.declarations`). Its other fields are
 the tripwire's own: `allow` names shapes the repository's files may carry, each with its reason, `emails` the addresses
 a file may carry (the author's), and `agent_files` whether `.claude/` and `CLAUDE.md` are refused at any depth (default
 true; a code repository whose agent configuration is public declares `"agent_files": false`).
@@ -28,7 +28,7 @@ pre-push hook, over every commit patch by patch, so a secret added and removed i
 reads HEAD whole. A refusal is a line `TRIPWIRE REFUSED: path:line: the check`.
 
 ```bash
-bazel test //:declarations                   # every tracked path declared
+bazel test //:checks.declarations                   # every tracked path declared
 ```
 
 A workspace gates it with a `declarations_test` (`bazel/defs.bzl`), which runs `fsla_devtools/mirror.py --check` (standard

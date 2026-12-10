@@ -59,7 +59,7 @@ class Tree(unittest.TestCase):
         return docrefs.tracked()
 
     def run_tool(self, *args: str) -> tuple[int, str]:
-        """The tool's command line, as `bazel run //:docrefs -- ARGS` gives it under the repository's configuration."""
+        """The tool's command line, as `bazel run //:checks.docrefs -- ARGS` gives it under the repository's configuration."""
         docrefs._text.cache_clear()
         out = io.StringIO()
         with redirect_stdout(out):
@@ -260,7 +260,7 @@ class Gate(Tree):
         code, out = self.run_tool()
         self.assertEqual(code, 1)
         self.assertIn("docs/p.md:3: `fsla/a.py::f` changed since its pin", out)
-        self.assertIn("bazel run //:docrefs -- accept docs/p.md", out)
+        self.assertIn("bazel run //:checks.docrefs -- accept docs/p.md", out)
         code, out = self.run_tool("pending")
         self.assertIn("fsla/a.py::f: CHANGED since", out)
         self.assertIn("+    return x + 2", out)

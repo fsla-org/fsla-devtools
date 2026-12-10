@@ -32,6 +32,6 @@
   },
   "runs": {
     "kind:_rules_test": "the rules check reads the checkout's tracked files, which git lists, in place",
-    "kind:_docrefs_test": "THE DOC REFERENCES' COMMANDS (`bazel run //:docrefs -- pending|accept|prune|init|move`): they read the checkout's docs and history in place and rewrite its docs' reference locks (`<doc>.refs`, beside each doc) and, for `move`, the citing docs -- the checkout's own files, which no action may write; they compute no result"
+    "kind:_docrefs_test": "THE DOC REFERENCES' COMMANDS (`bazel run //:checks.docrefs -- pending|accept|prune|init|move`): they read the checkout's docs and history in place and rewrite its docs' reference locks (`<doc>.refs`, beside each doc) and, for `move`, the citing docs -- the checkout's own files, which no action may write; they compute no result"
   }
 }

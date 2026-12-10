@@ -23,6 +23,7 @@ load(
     "timing_entry",
 )
 load("//bazel:workspace.bzl", "tree_part")
+load(":required.bzl", "required_file")
 load(":store_inputs.bzl", "store_inputs")
 
 #: the root package's hermetic check reads these targets whole
@@ -73,6 +74,7 @@ diff_verdict(
 diff_test(
     name = "planted_test",
     size = "small",
+    tags = ["unit"],
     venv = VENV,
     verdict = ":planted",
 )
@@ -91,10 +93,12 @@ comparison(
     name = "ruled_flat",
     left = ":flat",
     minimum = 4,
-    params = {"clauses": [[0.0, 0.0]]},
+    params = json.encode({"clauses": [[0.0, 0.0]]}),
     right = ":ruled",
     rules = {"y": "tests.fake_sides:RULE"},
+    size = "small",
     strategy = "per-slot",
+    tags = ["unit"],
     threads = 1,
     venv = VENV,
 )
@@ -117,8 +121,13 @@ comparison(
     ],
     derived = {"set": "tests.fake_pair:derived_set"},
     pair = "tests.fake_pair:PAIR",
-    registry = REGISTRY,
-    tags = ["manual"],
+    registry = REGISTRY.keys(),
+    size = "small",
+    tags = [
+        "manual",
+        "needs-pytest",
+        "unit",
+    ],
     test = "tests/compare_arm.py",
     venv = VENV,
     visibility = ["//tests:__pkg__"],
@@ -153,7 +162,7 @@ timing_entry(
     bundle = ":bundle",
     cells = CELLS,
     executor = "tests.fake_entries:fixed",
-    params = {"ms": 1.0},
+    params = json.encode({"ms": 1.0}),
 )
 
 timing_entry(
@@ -233,17 +242,16 @@ results_store(
 #: A STORE'S REQUIRED INPUTS (`requires`): a file the store step lists as an input, so it runs only where that file was built. One
 #: that builds, one that fails (the store of a required file that fails to build fails, whatever the sample), and none; `store_inputs`
 #: reads each step's inputs for `tests/test_store_requires.py`. Each is `manual` and compatible only where a store is mounted
-genrule(
+required_file(
     name = "required_held",
-    outs = ["required_held.txt"],
-    cmd = "echo held > $@",
+    content = "held",
     tags = ["manual"],
 )
 
-genrule(
+required_file(
     name = "required_refused",
-    outs = ["required_refused.txt"],
-    cmd = "echo refused; false",
+    content = "refused",
+    fails = True,
     tags = ["manual"],
 )
 
@@ -280,4 +288,10 @@ store_inputs(
     visibility = ["//tests:__pkg__"],
 )
 
-tree_part()
+#: every file of the package, which its part of the tree (`tree_part`) names: the repository's checks read them
+exports_files(
+    glob(["**"]),
+    visibility = ["//:__subpackages__"],
+)
+
+tree_part(name = "tracked")

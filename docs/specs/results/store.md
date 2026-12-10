@@ -87,17 +87,17 @@ repository's own index is a build output (`results_index`, `bazel/defs.bzl`), ne
 
 THE CELLS' RENAMES (`fsla_devtools/cells/renames.json`) are read as data, never written into a sample: the index holds them as `cell_names`, and `timing_members`, `timing_samples`, `memory_rows`, `diff_cells` and `cells` give a `canonical_cell` beside the stored `cell`. `verdict` pairs members, `--cell` selects, `--where cell=...` matches and the dashboard groups by the canonical name, so a sample stored under an old name and one under its new name are of one cell; `check(root)` reads the samples as stored.
 
-`//:results` (`repo_checks`' run target, in every repository, on the graph's environment) is the store's command line, its
+`//:checks.results` (`repo_checks`' run target, in every repository, on the graph's environment) is the store's command line, its
 arguments after `--`:
 
 ```bash
-bazel run //:results -- [--root RECORDS] check   # the default root: store.root's records/
-bazel run //:results -- show [LABEL]
-bazel run //:results -- index [--db FILE]
-bazel run //:results -- sql "SELECT ..."
-bazel run //:results -- history|latest LABEL [--where PATH=VALUE]
-bazel run //:results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A]
-bazel run //:results -- dashboard --out suite.html [--reference LABEL] [--run RUN]
+bazel run //:checks.results -- [--root RECORDS] check   # the default root: store.root's records/
+bazel run //:checks.results -- show [LABEL]
+bazel run //:checks.results -- index [--db FILE]
+bazel run //:checks.results -- sql "SELECT ..."
+bazel run //:checks.results -- history|latest LABEL [--where PATH=VALUE]
+bazel run //:checks.results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A]
+bazel run //:checks.results -- dashboard --out suite.html [--reference LABEL] [--run RUN]
 ```
 
 **The verdict** (`fsla_devtools.results.verdict`) is a query, never a stored row. Timing is comparable only within the

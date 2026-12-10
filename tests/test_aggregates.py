@@ -70,13 +70,13 @@ class CommitHook(unittest.TestCase):
     def test_the_failed_checks_are_read_from_the_event_stream(self):
         events = Path(tempfile.mkdtemp()) / "bep.json"
         rows = [
-            {"id": {"testSummary": {"label": "//:ruff"}}, "testSummary": {"overallStatus": "FAILED"}},
-            {"id": {"testSummary": {"label": "//:rules"}}, "testSummary": {"overallStatus": "PASSED"}},
-            {"id": {"targetCompleted": {"label": "//:stub"}}, "completed": {"success": False}},
-            {"id": {"targetCompleted": {"label": "//:declarations"}}, "aborted": {"reason": "SKIPPED"}},
+            {"id": {"testSummary": {"label": "//:checks.ruff"}}, "testSummary": {"overallStatus": "FAILED"}},
+            {"id": {"testSummary": {"label": "//:checks.rules"}}, "testSummary": {"overallStatus": "PASSED"}},
+            {"id": {"targetCompleted": {"label": "//:checks.stub"}}, "completed": {"success": False}},
+            {"id": {"targetCompleted": {"label": "//:checks.declarations"}}, "aborted": {"reason": "SKIPPED"}},
         ]
         events.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
-        self.assertEqual(failures(events), ["//:declarations", "//:ruff", "//:stub"])
+        self.assertEqual(failures(events), ["//:checks.declarations", "//:checks.ruff", "//:checks.stub"])
         self.assertEqual(failures(events.with_name("none.json")), [])
 
     def test_an_ordinary_commits_index_is_not_handed_on(self):

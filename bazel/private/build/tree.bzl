@@ -66,36 +66,6 @@ _device_tree_test = rule(
           "machine's platform or on an executor's.",
 )
 
-def tree_test(name, needs = [], tags = [], **kwargs):
-    """A check over the tree's tracked files. With `needs` (gpu.bzl's `NEEDS`; `["gpu_device"]` for a device of any
-    architecture) it runs on a device, routed to the first execution platform that has them -- in the hermetic sandbox
-    here, with the driver mounted, or on an executor -- and takes the GPU resource (`GPU`) and the `gpu` tag; a machine
-    that serves none skips it."""
-    if not needs:
-        _tree_test(name = name, tags = tags, **kwargs)
-        return
-    _device_tree_test(name = name, needs = needs, tags = tags + [GPU, DEVICE_TAG],
-                      exec_group_compatible_with = {"test": needs_constraints(name, needs)},
-                      target_compatible_with = needs_compatibility(needs), **kwargs)
-
-def stray_files_test(name, exempt, data, **kwargs):
-    """THE STRAY-FILE CHECK (fsla_devtools.stray_files): every tracked file belongs to a target the repository's build
-    files name, or to an exemption. `exempt` is the repository's declaration, each path pattern (`*` within a directory, `**`
-    across them) with the reason its file needs no target; `data` is the tree."""
-    tree_test(
-        name = name,
-        cmd = ["python3", "-m", "fsla_devtools.stray_files", "--exempt", json.encode(exempt)],
-        data = data,
-        git = True,
-        **kwargs
-    )
-
-def tree_part(tracked, parts = {}):
-    """This package's part of the tree (`tracked`, the tree repository's TRACKED): `tracked`, every tracked file it
-    holds; `tracked_python`, its Python files; and each of `parts` (name -> a directory prefix), the tracked files under
-    it -- so a check's data names the files it reads."""
-    files = tracked[native.package_name()]
-    native.filegroup(name = "tracked", srcs = files, visibility = ["//visibility:public"])
-    native.filegroup(name = "tracked_python", srcs = [f for f in files if f.endswith(".py")], visibility = ["//visibility:public"])
-    for name, prefix in parts.items():
-        native.filegroup(name = name, srcs = [f for f in files if f.startswith(prefix)], visibility = ["//visibility:public"])
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+tree_test_rule = _tree_test
+device_tree_test_rule = _device_tree_test

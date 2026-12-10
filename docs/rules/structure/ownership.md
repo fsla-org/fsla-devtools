@@ -4,7 +4,7 @@ rule: A job lives in the repository that owns it, once, derived where it can be 
 applies-to:
   - "bazel/**"
   - "fsla_devtools/**"
-enforced-by: //:stray_files in every repository (every tracked file belongs to a target or to a listed exemption with its reason); fsla's //:ratchet_ownership (fsla holds no code that runs or parses the disassembler or the profiler, and imports warpline only through its Bazel rules); review: the rest of the table below
+enforced-by: //:checks.stray_files in every repository (every tracked file belongs to a target or to a listed exemption with its reason); fsla's //:ratchet_ownership (fsla holds no code that runs or parses the disassembler or the profiler, and imports warpline only through its Bazel rules); review: the rest of the table below
 ---
 Every repository cites this page; it is the one statement of who owns what.
 
@@ -23,7 +23,7 @@ Every repository cites this page; it is the one statement of who owns what.
 1. **A job in the wrong repository moves to its owner**, even where the owner lacks it today: the answer to "the owner does not do that yet" is to build it there, never to keep it here. Checked by fsla's `//:ratchet_ownership` for the one case a tool can see (a disassembler or profiler run or parsed in fsla, warpline imported outside fsla's Bazel rules), and by review for the rest.
 2. **A wrapper goes, and its bit of policy moves to the owner.** A script that calls the owner's tool and adds a rule of its own is deleted; the rule becomes the owner's check. Checked by review.
 3. **Nothing is hand-kept that can be derived.** A side file, a list of names, a table, a copy of generated output or a range or count typed by hand is derived from what it describes, or the test that keeps it in step is the sign it should be. Checked by review.
-4. **One path.** No twin, no fallback, no convenience duplicate: a job has one way to run, and it is an ordinary Bazel target on the graph's environment. Checked by `//:stray_files` (a file no target names is stray) and by review.
+4. **One path.** No twin, no fallback, no convenience duplicate: a job has one way to run, and it is an ordinary Bazel target on the graph's environment. Checked by `//:checks.stray_files` (a file no target names is stray) and by review.
 
 ## Good
 

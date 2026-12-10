@@ -25,7 +25,7 @@ repository uses this vocabulary and cites this section:
 
 | Tag | What carries it | Set by |
 |---|---|---|
-| `lint` | a check of source text or of the tree: the standard checks (ruff, the declarations, the rules, the doc references, the Starlark layout, the stray files, the aggregates, the hermetic check), a committed file's check and a repository's own lints | `repo_checks` (`bazel/private/build/checks.bzl`), `package_hermetic_test`, `committed_file`, a repository's lint macros |
+| `lint` | a check of source text or of the tree: the standard checks (ruff, the declarations, the rules, the doc references, the Starlark layout, the stray files, the aggregates, the hermetic check), a committed file's check and a repository's own lints | `repo_checks` (`bazel/private/macro/checks.bzl`), `package_hermetic_test`, `committed_file`, a repository's lint macros |
 | `commit` | a lint cheap and important enough for every commit, which the commit hook runs: never the doc references (an edit near a cited section trips them mid-work), nothing that builds a library, nothing on a device | `repo_checks` (`COMMIT`), a repository's lint macros |
 | `check` | a kernel's compiled-code check | the repository's kernel macro (fsla's `kernel_checks`) |
 | `unit`, `integration`, `oracle` | a test of that tier | the repository's tier macros (here `unit_test`, every test of `//tests`) |

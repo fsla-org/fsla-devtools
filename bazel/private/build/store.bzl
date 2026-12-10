@@ -47,7 +47,7 @@ def store_routing(kwargs = {}):
     """A store target's attributes: compatible while this machine's sandbox mounts the store (`//platforms:serves_results`,
     which the front door sets), else incompatible with `no_results_mount_here`; and `manual` beside `kwargs`' tags, so
     only a target named writes into the store. `kwargs`' other attributes are kept."""
-    tags = kwargs.get("tags", [])
+    tags = kwargs.get("tags") or []
     return kwargs | {
         "target_compatible_with": select({
             Label("//platforms:serves_results"): [],
@@ -94,7 +94,5 @@ _store_samples = rule(
     },
 )
 
-def store_samples(name, samples, venv, **kwargs):
-    """THE STORE STEP over `samples`' sample directories: `bazel build` stores each at its own label, once (a sample
-    the store holds stores nothing). Routed to this machine's sandbox, whose results mount it alone writes."""
-    _store_samples(name = name, samples = samples, venv = venv, **store_routing(kwargs))
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+store_samples_rule = _store_samples

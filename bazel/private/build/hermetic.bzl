@@ -196,36 +196,5 @@ _hermetic_test = rule(
     },
 )
 
-def hermetic_test(name, targets, venv = None, allowlist = None, cc = False, tree = "//:tree", python = None, check = None,
-                  sandbox = False, **kwargs):
-    """THE HERMETIC CHECK of a workspace: its gate's `targets` read whole, its lockfile, `.bazelrc`, `tree` (its tracked
-    files: their `.bzl` are scanned) and this module's own repository rules, against the default allowlist and the
-    workspace's `allowlist`; `cc` for a workspace that compiles C++. It runs on `venv` (an environment carrying this
-    module's package), or on `python` with `check` (a workspace with no environment of this module's)."""
-    _hermetic_test(
-        name = name,
-        targets = targets,
-        allowlist = allowlist,
-        lock = "//:MODULE.bazel.lock",
-        bazelrc = "//:.bazelrc",
-        sources = [tree, Label("//bazel:starlark")],
-        cc = cc,
-        sandbox = sandbox,
-        venv = venv,
-        python = python,
-        check = check,
-        **kwargs
-    )
-
-def package_hermetic_test(name = "hermetic", **kwargs):
-    """THE HERMETIC CHECK OF A PACKAGE'S TESTS: `hermetic_test` over every test the package has made when it is called (the
-    last call of the BUILD file), found by `native.existing_rules()`, so a test the package gains is read with no list to
-    keep; its other arguments are `hermetic_test`'s. A repository's `targets` name no test of such a package."""
-    #: a test is a rule whose kind ends in `_test` (Bazel's own requirement); another hermetic check is no target of this one
-    tests = sorted([":" + rule for rule, attrs in native.existing_rules().items()
-                    if attrs["kind"].endswith("_test") and attrs["kind"] != "_hermetic_test" and rule != name])
-    if not tests:
-        fail("%s: the package has made no test yet: call `package_hermetic_test` last in its BUILD file" % name)
-    #: the allowlist's `runs` name the repository's run targets, which its own check reads; a check of the graph, a `lint`
-    tags = kwargs.pop("tags", [])
-    hermetic_test(name = name, targets = tests, runs = False, tags = tags + [t for t in ["lint"] if t not in tags], **kwargs)
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+hermetic_test_rule = _hermetic_test
