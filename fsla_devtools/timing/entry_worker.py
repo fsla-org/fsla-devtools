@@ -12,7 +12,7 @@ The protocol is JSON lines on the process's original stdout; what an executor pr
     {"op": "drop", "id"}                                  ->  {"dropped": true}
     {"op": "memory", "executor", "cell", "params", "calls"} ->  {"memory": {...}} | {"failed": WHY}
     {"op": "clock", "executor"}                           ->  {"ghz": GHZ | null}
-    {"op": "reps", "executor", "cell", "params", "binds", "reps", "warmup", "flush", "out"}
+    {"op": "reps", "executor", "cell", "params", "binds", "reps", "warmup", "flush", "probe_launch", "out"}
                                      ->  {"conditions": {...}} | {"failed": WHY}  (fsla_devtools.timing.reps)
     {"op": "exit"}
 
@@ -166,7 +166,7 @@ def serve() -> None:
                     timed = load(request["executor"])(_cell(request["cell"]), request["params"])
                     _release()
                     reply = {"conditions": run_reps(timed, request["reps"], request["warmup"], request["flush"],
-                                                    request["out"])}
+                                                    request["out"], request.get("probe_launch", False))}
                 except Exception:  # noqa: BLE001 -- the entry's domain failure
                     reply = {"failed": traceback.format_exc()[-3000:]}
                 finally:

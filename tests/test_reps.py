@@ -1,7 +1,7 @@
 """AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools.timing.reps`): warmed outside the profiler's region, each rep its reset
 (after the first call), its prepare and, where asked, an L2 flush before its launch, each call alone inside the region, then
 the entry's collect; an entry without a launch is refused; one warm-up call traced, the conditions naming the kernel it
-launched (one: `kernel`; several or none: `kernels`) and written to the file `WARPLINE_CONDITIONS` names. `torch` is a
+launched (`kernels` always, `kernel` where one) and written to the file `WARPLINE_CONDITIONS` names. `torch` is a
 stand-in that logs and the tracer a fake, so no test needs a GPU."""
 import contextlib
 import io
@@ -53,15 +53,15 @@ class Reps(unittest.TestCase):
         got = run_reps(self.timed(ready=lambda n: self.log.append(f"ready {n}"),
                                   prepare=lambda i: self.log.append(f"prepare {i}"),
                                   collect=lambda out: self.log.append(f"collect {out}")),
-                       reps=2, warmup=1, flush=True, out="dir", trace=self.tracer(["k"]))
-        self.assertEqual(got, {"reps": 2, "warmup": 1, "flush": "l2", "kernel": "k"})
+                       reps=2, warmup=1, flush=True, out="dir", probe_launch=True, trace=self.tracer(["k"]))
+        self.assertEqual(got, {"reps": 2, "warmup": 1, "flush": "l2", "kernels": ["k"], "kernel": "k"})
         self.assertEqual(self.log, ["trace", "launch", "ready 2", "reset", "prepare 0", "flush", "region", "launch", "end",
                                     "reset", "prepare 1", "flush", "region", "launch", "end", "collect dir"])
 
     def test_a_profiled_run_is_asked_for_no_flush_and_an_entry_without_a_launch_is_refused(self):
         from fsla_devtools.timing.reps import run_reps
 
-        run_reps(self.timed(), reps=1, warmup=1, trace=self.tracer([]))
+        run_reps(self.timed(), reps=1, warmup=1, probe_launch=True, trace=self.tracer([]))
         self.assertEqual(self.log, ["trace", "launch", "reset", "region", "launch", "end"])
         with self.assertRaisesRegex(ValueError, "no launch"):
             run_reps(Timed(call=lambda: None, built={}, instrument="x"), reps=1)
@@ -69,11 +69,11 @@ class Reps(unittest.TestCase):
     def test_the_traced_warm_up_is_the_first_call_and_no_rep(self):
         from fsla_devtools.timing.reps import run_reps
 
-        run_reps(self.timed(), reps=1, warmup=3, trace=self.tracer(["k"]))
+        run_reps(self.timed(), reps=1, warmup=3, probe_launch=True, trace=self.tracer(["k"]))
         self.assertEqual(self.log, ["trace", "launch", "reset", "launch", "reset", "launch", "reset", "region", "launch",
                                     "end"])
         self.log.clear()
-        run_reps(self.timed(), reps=1, warmup=0, trace=self.tracer(["k"]))
+        run_reps(self.timed(), reps=1, warmup=0, probe_launch=True, trace=self.tracer(["k"]))
         self.assertEqual(self.log[:2], ["trace", "launch"])
         self.assertEqual(self.log.count("region"), 1)
 
@@ -81,15 +81,54 @@ class Reps(unittest.TestCase):
         from fsla_devtools.timing.reps import run_reps
 
         def got(names):
-            return run_reps(self.timed(), reps=1, warmup=1, trace=self.tracer(names))
+            return run_reps(self.timed(), reps=1, warmup=1, probe_launch=True, trace=self.tracer(names))
 
-        self.assertEqual(got(["void a::k<2>(A)"])["kernel"], "void a::k<2>(A)")
+        one = got(["void a::k<2>(A)"])
+        self.assertEqual((one["kernel"], one["kernels"]), ("void a::k<2>(A)", ["void a::k<2>(A)"]))
         two = got(["a", "b"])
         self.assertNotIn("kernel", two)
         self.assertEqual(two["kernels"], ["a", "b"])
         none = got([])
         self.assertNotIn("kernel", none)
         self.assertEqual(none["kernels"], [])
+
+    def test_without_the_flag_nothing_is_traced_and_no_kernel_is_reported(self):
+        from fsla_devtools.timing.reps import run_reps
+
+        def refused(call):
+            raise AssertionError("traced without the flag")
+
+        got = run_reps(self.timed(), reps=1, warmup=2, trace=refused)
+        self.assertEqual(got, {"reps": 1, "warmup": 2, "flush": None})
+        self.assertEqual(self.log, ["launch", "reset", "launch", "reset", "region", "launch", "end"])
+
+    def test_a_tracer_that_fails_never_fails_the_run_and_says_why(self):
+        from fsla_devtools.timing.reps import run_reps
+
+        def before(call):
+            raise RuntimeError("CUPTI is busy")
+
+        def after(call):
+            call()
+            raise ValueError("no events")
+
+        for trace, why in ((before, "RuntimeError: CUPTI is busy"), (after, "ValueError: no events")):
+            self.log.clear()
+            got = run_reps(self.timed(), reps=1, warmup=2, probe_launch=True, trace=trace)
+            self.assertEqual(got, {"reps": 1, "warmup": 2, "flush": None, "launch_probe": f"failed: {why}"})
+            #: the warm-up is still two calls, the rep one
+            self.assertEqual(self.log.count("launch"), 3)
+            self.assertEqual(self.log.count("region"), 1)
+
+    def test_a_failure_of_the_entrys_own_call_under_the_tracer_is_the_runs(self):
+        from fsla_devtools.timing.reps import run_reps
+
+        def boom():
+            raise OSError("launch failed")
+
+        timed = Timed(call=lambda: None, built={}, instrument="x", launch=boom)
+        with self.assertRaisesRegex(OSError, "launch failed"):
+            run_reps(timed, reps=1, warmup=1, probe_launch=True, trace=lambda call: (call(), [])[1])
 
     def tracer(self, names):
         def trace(call):
@@ -99,7 +138,7 @@ class Reps(unittest.TestCase):
 
         return trace
 
-    def run_main(self, env):
+    def run_main(self, env, extra=()):
         from fsla_devtools.timing import reps
 
         conditions = {"reps": 1, "warmup": 1, "flush": None, "kernel": "k"}
@@ -115,7 +154,8 @@ class Reps(unittest.TestCase):
                 mock.patch.dict(sys.modules, fakes), contextlib.redirect_stdout(io.StringIO()) as printed:
             if "WARPLINE_CONDITIONS" not in env(tmp):
                 os.environ.pop("WARPLINE_CONDITIONS", None)
-            code = reps.main(["--runfiles", tmp, "--entry", "e.json", "--reps", "1", "--out", f"{tmp}/out"])
+            code = reps.main(["--runfiles", tmp, "--entry", "e.json", "--reps", "1", *extra, "--out", f"{tmp}/out"])
+            self.asked = worker.ask.call_args[0][0]
             written = Path(tmp, "conditions.json")
             return code, json.loads(printed.getvalue()), json.loads(written.read_text()) if written.exists() else None
 
@@ -123,6 +163,12 @@ class Reps(unittest.TestCase):
         code, printed, written = self.run_main(lambda tmp: {"WARPLINE_CONDITIONS": f"{tmp}/conditions.json"})
         self.assertEqual((code, written), (0, printed))
         self.assertEqual(written["kernel"], "k")
+
+    def test_the_flag_reaches_the_worker_only_where_given(self):
+        self.run_main(lambda tmp: {})
+        self.assertFalse(self.asked["probe_launch"])
+        self.run_main(lambda tmp: {}, extra=["--probe-launch"])
+        self.assertTrue(self.asked["probe_launch"])
 
     def test_main_writes_no_file_where_the_environment_names_none(self):
         code, printed, written = self.run_main(lambda tmp: {})
