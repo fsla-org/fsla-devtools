@@ -220,6 +220,8 @@ tool_run(
     checkout = True,
     tool = "tests/dependent_workspace.py",
     venv = VENV,
+    #: the root's hermetic check reads it, as every run target its allowlist names
+    visibility = ["//:__pkg__"],
 )
 
 unit_test(
