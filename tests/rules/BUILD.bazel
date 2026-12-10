@@ -12,6 +12,7 @@ load(
     "//bazel:defs.bzl",
     "arm",
     "comparison",
+    "device_sanitize",
     "diff_side",
     "diff_test",
     "device_session",
@@ -321,3 +322,24 @@ exports_files(
 )
 
 tree_part(name = "tracked")
+
+#: A KERNEL'S SANITIZER LANE, as a caller declares one (`device_sanitize`): the default timeout is `eternal`, a caller's own wins;
+#: both are analysed, never run (a lane is `manual`)
+device_sanitize(
+    name = "sanitize_default",
+    pin = "//tests:fake_entries.py",
+    sanitizer = "//tests:fake_instrument.py",
+    tests = ["tests/test_kernel.py::test_a"],
+    needs = ["gpu_device"],
+    venv = VENV,
+)
+
+device_sanitize(
+    name = "sanitize_long",
+    pin = "//tests:fake_entries.py",
+    sanitizer = "//tests:fake_instrument.py",
+    tests = ["tests/test_kernel.py::test_a"],
+    needs = ["gpu_device"],
+    timeout = "long",
+    venv = VENV,
+)

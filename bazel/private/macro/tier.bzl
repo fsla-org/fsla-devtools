@@ -57,7 +57,7 @@ device_lane = macro(
     attrs = {"needs": attr.string_list(mandatory = True, configurable = False, doc = "what the lane needs of its platform")},
 )
 
-def _device_sanitize_impl(name, visibility, tests, sanitizer, pin, exceptions, tool_names, **kwargs):
+def _device_sanitize_impl(name, visibility, tests, sanitizer, pin, exceptions, tool_names, timeout, size, **kwargs):
     pin_file = pin.name
     cmd = ["python3", "-m", "fsla_devtools.sanitize", "--sanitizer", "{compute-sanitizer}", "--pin", "{%s}" % pin_file]
     for test in tests:
@@ -70,8 +70,8 @@ def _device_sanitize_impl(name, visibility, tests, sanitizer, pin, exceptions, t
         name = name,
         visibility = visibility,
         cmd = cmd,
-        timeout = "eternal",
-        size = kwargs.pop("size", None) or "enormous",
+        timeout = timeout,
+        size = size,
         tools = {sanitizer: "compute-sanitizer", pin: pin_file},
         **kwargs
     )
@@ -91,6 +91,8 @@ device_sanitize = macro(
         "pin": attr.label(mandatory = True, configurable = False, allow_single_file = True, doc = "the toolkit's pin file"),
         "exceptions": attr.string(configurable = False, doc = "the kernel's declared exceptions, as JSON text"),
         "tool_names": attr.string_list(configurable = False, doc = "the tools to run; none: memcheck, synccheck and initcheck"),
+        "timeout": attr.string(default = "eternal", configurable = False, values = ["short", "moderate", "long", "eternal"], doc = "the test timeout; a sanitizer's whole run is eternal unless the caller states one"),
+        "size": attr.string(default = "enormous", configurable = False, values = ["small", "medium", "large", "enormous"], doc = "the test size; enormous unless the caller states one"),
         "cmd": None,
         "tools": None,
     },
