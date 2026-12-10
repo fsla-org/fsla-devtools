@@ -696,6 +696,18 @@ measured_paths(
     ],
 )
 
+#: A CALLER'S TARGET OVER A SESSION'S MEMBER RECORDS (`members`): each `<name>.<key>` of each form, from another package
+measured_paths(
+    name = "session_members",
+    srcs = [
+        "//tests/rules:session_members.first",
+        "//tests/rules:session_members.second",
+        "//tests/rules:session_members_actions.only",
+        "//tests/rules:session_members_split.first",
+        "//tests/rules:session_members_split.second",
+    ],
+)
+
 unit_test(
     name = "test_session_measured",
     size = "small",
@@ -704,6 +716,7 @@ unit_test(
         "//fsla_devtools:files",
         "//fsla_devtools/graph:files",
         "//tests:session_measured",
+        "//tests:session_members",
         "//tests:test_session_measured.py",
     ],
     git = True,
@@ -718,6 +731,20 @@ unit_test(
         "//fsla_devtools/graph:files",
         "//tests:test_runfiles_files.py",
         "//tests/rules:closure",
+    ],
+    git = True,
+)
+
+unit_test(
+    name = "test_session_member",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_session_member.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//fsla_devtools/results:files",
+        "//fsla_devtools/timing:files",
+        "//tests:test_session_member.py",
     ],
     git = True,
 )

@@ -8,15 +8,35 @@ load(
     "device_action_rule",
     "device_session_rule",
     "session_program_rule",
+    "session_member_rule",
     "session_rounds_rule",
     "session_show_rule",
     "session_store_rule",
 )
 load("//bazel/private/build:store.bzl", "store_routing")
 
-def _device_session_impl(name, visibility, entries, needs, venv, workspace, clock, claim, processes_per_bundle, memory, calls,
+def _member_targets(name, visibility, members, measured, venv, compatible):
+    """`<name>.<key>` for each member: its entry's record of the session's one sample."""
+    for key, label in members.items():
+        session_member_rule(name = name + "." + key, visibility = visibility, measured = measured, entry = label, venv = venv,
+                            tags = ["manual"], target_compatible_with = compatible)
+
+def _device_session_impl(name, visibility, entries, members, needs, venv, workspace, clock, claim, processes_per_bundle, memory, calls,
                          rounds, reps, warmup, timeout_s, clock_mhz, actions, split_store, trace, requires, tags):
     clock_mhz = clock_mhz or None
+
+    if bool(entries) == bool(members):
+        fail("%s: a session names its entries (`entries`) or its members by key (`members`), exactly one (%r, %r)" % (name, entries, members))
+    if members:
+        if memory:
+            fail("%s: a memory pass has no per-member record (`members`)" % name)
+        for key in members:
+            if not key or key in ["measured", "program", "store", "txt"] or key.startswith("action") or key.endswith(".program") or \
+               [c for c in key.elems() if not (c.isalnum() or c in "_-")]:
+                fail("%s: member key %r is no target name suffix of its own (letters, digits, `_`, `-`; not `measured`, `program`, `store`, `action<i>`)" % (name, key))
+        entries = [native.package_relative_label(label) for label in members.values()]
+        if len(entries) != len({str(e): 1 for e in entries}):
+            fail("%s: an entry is a member of the session once" % name)
     kwargs = {"tags": tags, "requires": requires}
     routing = device_routing(name, needs, timeout_s, clock_mhz)
     stored = store_routing(kwargs)
@@ -38,12 +58,14 @@ def _device_session_impl(name, visibility, entries, needs, venv, workspace, cloc
         session_store_rule(name = name + ".store", visibility = visibility, measured = ":%s.measured" % name, venv = venv, **(stored | {
             "target_compatible_with": compatible,
         }))
+        _member_targets(name, visibility, members, ":%s.measured" % name, venv, routing["target_compatible_with"])
         return
     if memory or actions == 1:
         session_program_rule(name = name + ".program", visibility = visibility, entries = entries, rounds = rounds, **program)
         device_session_rule(name = name, visibility = visibility, session = ":%s.program" % name, venv = venv, **(routing | stored | {
             "target_compatible_with": compatible,
         }))
+        _member_targets(name, visibility, members, ":" + name, venv, compatible)
         return
     #: THE ACTIONS SHARE A BOX (Blake, 2026-12-03): every action declares the session's label as its affinity key, so the
     #: router places them on one box and, a box lost, restarts the session together on one new box
@@ -58,6 +80,7 @@ def _device_session_impl(name, visibility, entries, needs, venv, workspace, cloc
         device_action_rule(name = part, visibility = visibility, session = ":%s.program" % part, venv = venv, affinity = key, tags = ["manual"], **routing)
         parts.append(":" + part)
     session_rounds_rule(name = name, visibility = visibility, rounds = parts, venv = venv, **stored)
+    _member_targets(name, visibility, members, ":" + name, venv, compatible)
 
 device_session = macro(
     doc = """A SESSION OR A MEMORY PASS over `entries`, always a DEVICE ACTION (Blake, 2026-11-29: no session
@@ -91,13 +114,23 @@ device_session = macro(
     uncommitted changes is measured; `bazel build :<name>.store` stores that same action's sample at the session's label,
     refusing uncommitted changes as every store does.
 
+    `members = {"<key>": "<entry label>", ...}` (in place of `entries`, one of the two; the keys unique, letters, digits, `_` and `-`)
+    names the members by key, in the session's order, and gives each `<name>.<key>`: THAT MEMBER'S RECORD of the one session
+    (`fsla_devtools.timing.member`), a sample directory whose `session.json` is the session's own (its run, clock, box,
+    rounds, reps) with `members` holding that member alone, printed as the session is. It is a CPU slice of the session's
+    measured sample (`<name>.measured` of a `split_store` session, else the session's target): the device action stays one,
+    and its inputs, outputs and cache key do not move with the keys. The record and the measured sample take the macro's
+    `visibility`.
+
     `trace` (Blake, 2026-12-05): what each timed call traces (fsla_devtools/timing/stopwatch.py): `["cuda"]`, the
     kernels' windows, by default; `["cuda", "cpu"]` adds the host's operations' windows, at more host-time overhead;
     `[]` traces nothing, the end-to-end time alone with no tracing cost (no GPU time, no breakdown): what a comparison
     reports.""",
     implementation = _device_session_impl,
     attrs = {
-        "entries": attr.label_list(mandatory = True, doc = "the timing entries the session measures"),
+        "entries": attr.label_list(configurable = False, doc = "the timing entries the session measures (or `members`, one of the two)"),
+        "members": attr.string_dict(configurable = False, doc = "the session's members by key, `{\"<key>\": \"<entry label>\"}` in the session's order: " +
+                                                                 "each gets `<name>.<key>`, that member's record of the one session"),
         "needs": attr.string_list(mandatory = True, configurable = False, doc = "what the session needs of its platform (gpu.bzl's `NEEDS`)"),
         "venv": VENV_ATTR,
         "workspace": attr.string(configurable = False, doc = "the repository's module name; by default this package's"),
