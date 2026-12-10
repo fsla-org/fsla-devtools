@@ -27,15 +27,20 @@ import importlib
 import json
 import os
 import re
+import traceback
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import Cell, Rule, assert_planted_errors_fail, assert_slots_close
+from . import Cell, Rule, assert_planted_errors_fail, slots_close
 from .drawn import Drawn, Space
 
 #: the environment variable a comparison's test target hands its arm in, as JSON
 ARM_ENV = "FSLA_COMPARISON_ARM"
+#: THE FIELDS OF AN ARM THAT SAY WHAT RUNS (`run`): the pair, the cell or the derived set, the call's parameters. A
+#: comparison's batch is handed these alone (bazel/private/macro/comparison.bzl's `_RUNS`), so the rest -- what the arm
+#: expects -- is its test's, and changing it runs nothing again
+RUNS = ("pair", "cell", "cells", "params")
 
 
 @dataclass(frozen=True)
@@ -117,65 +122,167 @@ class Arm:
         return cls.from_json(text)
 
 
-class SlotsFailed(AssertionError):
-    """An arm whose slots failed their comparison: ``slots`` names each, in the reference's order; the text is theirs."""
-
-    def __init__(self, slots: list[str], text: str):
-        super().__init__(text)
-        self.slots = slots
+class ArmFailed(AssertionError):
+    """An arm judged failed from its outcome (`judge`): the text names what failed, as the run raised it."""
 
 
-def _run(pair: Pair, cell, params: Mapping[str, Any], refuses: str | None, teeth: bool) -> None:
-    """One cell of an arm: the call refused by its expected text, or every slot of the reference compared."""
-    contract = pair.serves(cell)
-    if refuses is not None and contract is None:
-        raise AssertionError(f"{cell.name}: the arm expects a refusal ({refuses!r}) and the pair's contract serves the cell")
-    expected = refuses if refuses is not None else contract
-    if expected is not None:
-        call = pair.prepare(cell, params)
-        try:
-            pair.subject(call)
-        except Exception as ex:  # noqa: BLE001 -- the refusal is the expected outcome, matched by its text
-            if re.search(expected, str(ex)):
-                return
-            raise AssertionError(f"{cell.name}: refused, but not by {expected!r}: {type(ex).__name__}: {ex}") from ex
-        raise AssertionError(f"{cell.name}: the subject served a call it must refuse ({expected!r})")
-    _compare(pair, cell, params, teeth)
+def _error(at: str, ex: BaseException) -> dict:
+    """An exception of the run, as its outcome records it: where it was raised, its type, its text and its traceback."""
+    return {"at": at, "type": type(ex).__name__, "message": str(ex),
+            "traceback": "".join(traceback.format_exception(type(ex), ex, ex.__traceback__))}
 
 
-def _compare(pair: Pair, cell, params: Mapping[str, Any], teeth: bool, inside_space: bool = False) -> None:
-    """THE BODY of every arm, fixed or drawn: the call prepared once, the subject and the reference run once each, and
-    every slot the reference produced compared under its rule. A cell INSIDE THE SPACE of a drawn arm is one the subject
-    must serve: its refusal is a failure."""
-    call = pair.prepare(cell, params)
+def _cell_outcome(pair: Pair, cell, params: Mapping[str, Any], contract: str | None) -> dict:
+    """THE BODY of every arm, fixed or drawn, as its RAW OUTCOME: the call prepared once, the subject run once, and -- where
+    the pair's ``contract`` serves the cell (None) -- the reference run once and every slot it produced compared under its
+    rule (`fsla_devtools.compare.slots_close`: the numbers the rule judged), then the first ruled slot's rule shown planted
+    errors where every slot passed (``teeth``, judged only for an arm that asks). Where the contract refuses the cell,
+    only the subject runs: its refusal is the outcome. Every exception is recorded where it was raised (``error``), never
+    raised: what the arm expected is the judgment's (`judge`)."""
+    out = {"cell": cell.name, "serves": contract, "error": None, "slots": None, "teeth": None}
+    at = "prepare"
     try:
+        call = pair.prepare(cell, params)
+        at = "subject"
         got = pair.subject(call)
-    except Exception as ex:
-        if not inside_space:
-            raise
-        raise AssertionError(f"{cell.name}: the subject refused a cell inside the space the pair declares "
-                             f"({type(ex).__name__}: {ex})") from ex
-    want, rule_cells = pair.reference(call)
-    if set(got) != set(want):
-        raise AssertionError(f"{cell.name}: the subject produced {sorted(got)} and the reference {sorted(want)}")
-    if not want:
-        raise AssertionError(f"{cell.name}: the reference produced no slot, so nothing was compared")
-    unruled = sorted(set(want) - set(pair.slots))
-    if unruled:
-        raise AssertionError(f"{cell.name}: the pair {pair.name} states no rule for {unruled}")
-    failed: dict[str, AssertionError] = {}
+        if contract is not None:
+            return out
+        at = "reference"
+        want, rule_cells = pair.reference(call)
+        at = "compare"
+        if set(got) != set(want):
+            raise AssertionError(f"{cell.name}: the subject produced {sorted(got)} and the reference {sorted(want)}")
+        if not want:
+            raise AssertionError(f"{cell.name}: the reference produced no slot, so nothing was compared")
+        unruled = sorted(set(want) - set(pair.slots))
+        if unruled:
+            raise AssertionError(f"{cell.name}: the pair {pair.name} states no rule for {unruled}")
+    except Exception as ex:  # noqa: BLE001 -- the outcome records it; the judgment says whether it was expected
+        out["error"] = _error(at, ex)
+        return out
+    out["slots"] = []
     for slot in want:
         try:
-            assert_slots_close(got[slot], want[slot], rule=pair.slots[slot], what=f"{cell.name} {slot}",
-                               cell=rule_cells.get(slot))
-        except AssertionError as ex:
-            failed[slot] = ex
-    if failed:
-        raise SlotsFailed(list(failed), "\n".join(str(ex) for ex in failed.values()))
-    if teeth:
+            judged = slots_close(got[slot], want[slot], rule=pair.slots[slot], what=f"{cell.name} {slot}",
+                                 cell=rule_cells.get(slot))
+        except Exception as ex:  # noqa: BLE001 -- a slot the comparison refuses (two shapes) fails, named
+            judged = {"slots": None, "failed": None, "worst": None, "message": f"{type(ex).__name__}: {ex}"}
+        out["slots"].append({"slot": slot, **judged})
+    if not any(s["message"] for s in out["slots"]):
         slot = next(s for s in pair.slots if s in want)
-        assert_planted_errors_fail(got[slot], want[slot], rule=pair.slots[slot], what=f"{cell.name} {slot}",
-                                   cell=rule_cells.get(slot))
+        try:
+            assert_planted_errors_fail(got[slot], want[slot], rule=pair.slots[slot], what=f"{cell.name} {slot}",
+                                       cell=rule_cells.get(slot))
+            out["teeth"] = {"slot": slot, "message": None}
+        except Exception as ex:  # noqa: BLE001 -- a rule without teeth is the teeth arm's failure, recorded
+            out["teeth"] = {"slot": slot, "message": f"{ex}" if isinstance(ex, AssertionError) else
+                            f"{type(ex).__name__}: {ex}"}
+    return out
+
+
+@dataclass(frozen=True)
+class Failure:
+    """How an arm failed, from its outcome: the failure's type and text (`"<ExceptionName>: <message>"` is what an owed
+    arm's `raises` matches), the slots whose comparison failed (its type `SlotsFailed`), and the run's tracebacks."""
+
+    type: str
+    message: str
+    slots: tuple[str, ...] | None = None
+    detail: str = ""
+
+    @property
+    def text(self) -> str:
+        return f"{self.type}: {self.message}"
+
+
+def _raised(error: dict) -> Failure:
+    return Failure(error["type"], error["message"], detail=error.get("traceback", ""))
+
+
+def _cell_failure(o: dict, refuses: str | None, teeth: bool) -> Failure | None:
+    """One cell's outcome against its form: held to its refusal (the arm's ``refuses``, else the pair's contract), or
+    every slot passing and, for ``teeth``, the planted errors failing. None where it holds."""
+    error, cell = o["error"], o["cell"]
+    contract = o["serves"]
+    if refuses is not None and contract is None:
+        return Failure("AssertionError", f"{cell}: the arm expects a refusal ({refuses!r}) and the pair's contract "
+                                         "serves the cell")
+    expected = refuses if refuses is not None else contract
+    if expected is not None:
+        if error is None:
+            return Failure("AssertionError", f"{cell}: the subject served a call it must refuse ({expected!r})")
+        if error["at"] != "subject":
+            return _raised(error)
+        if re.search(expected, error["message"]):
+            return None
+        return Failure("AssertionError", f"{cell}: refused, but not by {expected!r}: {error['type']}: "
+                                         f"{error['message']}", detail=error.get("traceback", ""))
+    if error is not None:
+        return _raised(error)
+    failed = [s for s in o["slots"] if s["message"]]
+    if failed:
+        return Failure("SlotsFailed", "\n".join(s["message"] for s in failed), slots=tuple(s["slot"] for s in failed))
+    if teeth and o["teeth"]["message"]:
+        return Failure("AssertionError", o["teeth"]["message"])
+    return None
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """An arm judged from its outcome: whether it ``passed``, whether it is an ``owed`` arm failing as stated (pytest's
+    expected failure), and the ``text`` a test prints -- the failure, or the owed arm's reason -- with ``detail``, the
+    run's tracebacks."""
+
+    passed: bool
+    text: str = ""
+    owed: bool = False
+    detail: str = ""
+
+
+def _process_failure(process: dict) -> Verdict:
+    """An arm whose process did not finish: past its timeout, or dead. It fails, owed or not, as a killed test does."""
+    if "timeout_s" in process:
+        return Verdict(False, f"TimeoutError: the arm ran past its timeout of {process['timeout_s']} s")
+    return Verdict(False, f"ArmDied: the arm's process died ({process['died']}) before it recorded an outcome")
+
+
+def judge(arm: Arm, outcome: dict | None, process: dict | None = None) -> Verdict:
+    """THE ARM'S EXPECTATION, applied to its RAW OUTCOME (`run`), standard library alone: a plain arm passes where every
+    slot passed; a refusal arm (``refuses``, or the pair's contract) where the subject refused by that text; ``teeth``
+    also where the planted errors failed; a derived set where each of its cells held to the contract; an OWED arm is an
+    expected failure while it fails for the stated reason (``failing``, those slots and no other, or ``raises``), a
+    failure when it fails another way (naming both), and a failure once it passes (it is owed no more). An arm whose
+    process timed out or died (``process``) fails, owed or not."""
+    if process:
+        return _process_failure(process)
+    if outcome is None:
+        raise ValueError(f"an arm's outcome or its process' failure is judged, and {arm} has neither")
+    if arm.cells is not None:
+        if outcome.get("error"):
+            failure = _raised(outcome["error"])
+            return Verdict(False, failure.text, detail=failure.detail)
+        failures = [(c["cell"], f) for c in outcome["cells"] if (f := _cell_failure(c, None, False))]
+        if failures:
+            text = f"AssertionError: {len(failures)} cells of {arm.cells} failed:\n" + "\n".join(
+                f"{cell}: {f.text}" for cell, f in failures)
+            return Verdict(False, text, detail="".join(f.detail for _cell, f in failures))
+        return Verdict(True)
+    if arm.owed is None:
+        failure = _cell_failure(outcome, arm.refuses, arm.teeth)
+        return Verdict(True) if failure is None else Verdict(False, failure.text, detail=failure.detail)
+    failure = _cell_failure(outcome, None, arm.teeth)
+    if failure is None:
+        return Verdict(False, f"AssertionError: {arm.cell}: the arm is owed ({arm.owed}) and passes: it is owed no more")
+    if arm.failing is not None:
+        matched = failure.slots is not None and set(failure.slots) == set(arm.failing)
+        stated = f"the comparison of slots {list(arm.failing)} fails"
+    else:
+        matched = re.search(arm.raises, failure.text) is not None
+        stated = f"a failure matching {arm.raises!r}"
+    if not matched:
+        return Verdict(False, f"AssertionError: {arm.cell}: owed ({arm.owed}) for {stated}, and it fails another way: "
+                              f"{failure.text}", detail=failure.detail)
+    return Verdict(True, f"owed: {arm.owed} ({failure.text})", owed=True)
 
 
 def _cell_of(pair: Pair, name: str):
@@ -185,48 +292,45 @@ def _cell_of(pair: Pair, name: str):
     return taken[name]
 
 
+def run(pair: Pair, arm: Arm) -> dict:
+    """THE ARM RUN, its RAW OUTCOME: what runs is the arm's cell (or each cell of its derived set) and its parameters
+    alone -- its expectation is the judgment's (`judge`), so changing it runs nothing again. A cell's outcome is
+    `_cell_outcome`'s; a derived set's is ``{"cells": [...]}``, each of its cells' (or ``{"error": ...}`` where the set
+    itself raised)."""
+    if arm.drawn is not None:
+        raise ValueError(f"a drawn arm runs as one test (`check`), not as an outcome; got {arm}")
+    if arm.cells is not None:
+        try:
+            cells = list(load(arm.cells)())
+        except Exception as ex:  # noqa: BLE001 -- the set's own failure is its outcome
+            return {"error": _error("cells", ex), "cells": []}
+        return {"error": None, "cells": [_cell_outcome(pair, cell, arm.params, pair.serves(cell)) for cell in cells]}
+    try:
+        cell = _cell_of(pair, arm.cell)
+        contract = pair.serves(cell)
+    except Exception as ex:  # noqa: BLE001 -- a cell the pair does not take, or a contract that raises, is the outcome
+        return {"cell": arm.cell, "serves": None, "error": _error("cell", ex), "slots": None, "teeth": None}
+    return _cell_outcome(pair, cell, arm.params, contract)
+
+
 def check(arm: Arm) -> None:
-    """THE ONE TEST BODY, for every arm of every pair: its cell's call prepared once, the subject and the reference run
-    once each, and every slot compared under its rule -- or its refusal matched, its teeth shown, its owed failure
-    expected (pytest's `xfail`, strict: an owed arm that passes fails). A derived set runs each of its cells so, and
-    fails naming every cell that failed. A DRAWN arm runs the same body over cells drawn from the pair's space
-    (`fsla_devtools.compare.drawn`)."""
+    """THE ONE TEST BODY, for every arm of every pair, in one process: the arm run (`run`) and judged (`judge`) -- its
+    owed failure pytest's expected failure (`xfail`, strict: an owed arm that passes fails). A DRAWN arm runs the same
+    body over cells drawn from the pair's space (`fsla_devtools.compare.drawn`). A comparison's batch (`fsla_devtools.
+    compare.batch`) runs the same two halves apart: the run on the device, the judgment in the arm's own test."""
     pair = load(arm.pair)
     if arm.drawn is not None:
         from .drawn import check as check_drawn
 
         check_drawn(pair, arm)
         return
-    if arm.cells is not None:
-        failures = []
-        for cell in load(arm.cells)():
-            try:
-                _run(pair, cell, arm.params, None, False)
-            except Exception as ex:  # noqa: BLE001 -- every cell of the set is run, and each failure named
-                failures.append(f"{cell.name}: {type(ex).__name__}: {ex}")
-        if failures:
-            raise AssertionError(f"{len(failures)} cells of {arm.cells} failed:\n" + "\n".join(failures))
-        return
-    cell = _cell_of(pair, arm.cell)
-    if arm.owed is None:
-        _run(pair, cell, arm.params, arm.refuses, arm.teeth)
-        return
-    try:
-        _run(pair, cell, arm.params, None, arm.teeth)
-    except Exception as ex:  # noqa: BLE001 -- the owed failure is judged against how the arm says it fails
-        if arm.failing is not None:
-            matched = isinstance(ex, SlotsFailed) and set(ex.slots) == set(arm.failing)
-            stated = f"the comparison of slots {list(arm.failing)} fails"
-        else:
-            matched = re.search(arm.raises, f"{type(ex).__name__}: {ex}") is not None
-            stated = f"a failure matching {arm.raises!r}"
-        if not matched:
-            raise AssertionError(f"{arm.cell}: owed ({arm.owed}) for {stated}, and it fails another way: "
-                                 f"{type(ex).__name__}: {ex}") from ex
+    verdict = judge(arm, run(pair, arm))
+    if verdict.owed:
         import pytest
 
-        pytest.xfail(f"owed: {arm.owed} ({type(ex).__name__}: {ex})")
-    raise AssertionError(f"{arm.cell}: the arm is owed ({arm.owed}) and passes: it is owed no more")
+        pytest.xfail(verdict.text)
+    if not verdict.passed:
+        raise ArmFailed(verdict.text + (f"\n{verdict.detail}" if verdict.detail else ""))
 
 
-__all__ = ["ARM_ENV", "Arm", "Pair", "check", "load"]
+__all__ = ["ARM_ENV", "RUNS", "Arm", "ArmFailed", "Failure", "Pair", "Verdict", "check", "judge", "load", "run"]

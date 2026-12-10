@@ -29,7 +29,7 @@ repository uses this vocabulary and cites this section:
 | `commit` | a lint cheap and important enough for every commit, which the commit hook runs: never the doc references (an edit near a cited section trips them mid-work), nothing that builds a library, nothing on a device | `repo_checks` (`COMMIT`), a repository's lint macros |
 | `check` | a kernel's compiled-code check | the repository's kernel macro (fsla's `kernel_checks`) |
 | `unit`, `integration`, `oracle` | a test of that tier | the repository's tier macros (here `unit_test`, every test of `//tests`) |
-| `gpu` | a test that needs a device (beside `resources:gpu:1`, the scheduler's resource) | the device rules: `tree_test`, `pytest_tier` and `device_lane` with `needs` |
+| `gpu` | a test that needs a device (beside `resources:gpu:1`, the scheduler's resource), or whose result a device action makes (a comparison's arm: its batch runs on the device, the test on a CPU) | the device rules: `tree_test`, `pytest_tier` and `device_lane` with `needs`, and `comparison` with `needs` |
 
 ```bash
 bazel test //... --build_tests_only --test_tag_filters=lint          # every lint

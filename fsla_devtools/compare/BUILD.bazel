@@ -1,6 +1,18 @@
-"""fsla_devtools/compare: this directory's files as the unit tests' inputs."""
+"""fsla_devtools/compare: this directory's files as the unit tests' inputs, and the comparison's rerun.
 
+Exports: `rerun`, the build setting a run of any repository sets on its command line."""
+
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("//bazel:workspace.bzl", "tree_part")
+
+#: THE RERUN OF A COMPARISON'S BATCHES (docs/specs/measurement/comparison.md#batches): a word in every batch's manifest, so
+#: `--@fsla_devtools//fsla_devtools/compare:rerun=<word>` runs each batch the command reaches again once, cached under that
+#: word like any output; empty, the default, runs each once for its inputs
+string_flag(
+    name = "rerun",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
 
 #: every file of the package, which its part of the tree (`tree_part`) names: the repository's checks read them
 exports_files(

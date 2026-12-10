@@ -354,11 +354,12 @@ def failure(cell, why: str) -> str:
 
 
 def check(pair, arm) -> None:
-    """THE DRAWN ARM: the pair's body (`pair._compare`, the fixed arm's) over ``arm.drawn.examples`` cells drawn from the
-    pair's space; every failure names its cell and its record, shrunk to the simplest failing cell of the space."""
+    """THE DRAWN ARM: the pair's body (`pair._cell_outcome`, the fixed arm's, judged as a plain arm is) over
+    ``arm.drawn.examples`` cells drawn from the pair's space, each served by the space's contract whatever the pair's
+    `serves` says; every failure names its cell and its record, shrunk to the simplest failing cell of the space."""
     from hypothesis import HealthCheck, given, settings
 
-    from .pair import _compare
+    from .pair import _cell_failure, _cell_outcome
 
     space = pair.space
     if space is None:
@@ -369,10 +370,14 @@ def check(pair, arm) -> None:
               suppress_health_check=list(HealthCheck))
     @given(cells(space))
     def body(cell):
-        try:
-            _compare(pair, cell, arm.params, teeth=False, inside_space=True)
-        except Exception as ex:  # noqa: BLE001 -- every failure names the cell it drew
-            raise AssertionError(failure(cell, f"{type(ex).__name__}: {ex}")) from ex
+        outcome = _cell_outcome(pair, cell, arm.params, contract=None)
+        error = outcome["error"]
+        if error is not None and error["at"] == "subject":
+            raise AssertionError(failure(cell, f"AssertionError: {cell.name}: the subject refused a cell inside the space "
+                                               f"the pair declares ({error['type']}: {error['message']})"))
+        failed = _cell_failure(outcome, None, False)
+        if failed is not None:
+            raise AssertionError(failure(cell, failed.text))
 
     body()
 
