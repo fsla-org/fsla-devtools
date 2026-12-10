@@ -11,6 +11,10 @@ overrides it): a subagent's calls carry its parent's session id and its own `age
 here), so each agent sees each doc once in its own context. A doc is keyed by its id and its content's digest: a doc
 edited since it was shown is shown again. A call with no session id is shown everything and records nothing. The hook
 never blocks a call: on any failure it says nothing.
+
+Run in N parts (the dispatcher's `--part I --parts N`), the block goes out in slices, the docs ranked most specific first
+and, among the docs of one specificity, the pages that state an `order:` first, by it (`ranked`); and the parts END IN
+SLICE ORDER: part I returns only once the dispatcher run of part I-1 has ended, or ORDER_WAIT has passed (`part_of`).
 """
 from __future__ import annotations
 
@@ -20,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import sys
 import time
 from pathlib import Path
@@ -49,6 +54,11 @@ PER_SLICE = 6000
 NOTICE_DOCS = 40
 #: how long the slices of a call wait in the state folder for the parts that read them
 CACHE_SECONDS = 30
+#: how long a part with a slice waits, once it holds its slice, for the part before it to end before it prints anyway (the
+#: dispatcher gives a hook 5 s, the user's settings give a hook entry 10 s)
+ORDER_WAIT = 2.0
+#: how often a part looks for the mark of the part before it
+ORDER_POLL = 0.002
 
 
 def state_dir() -> Path:
@@ -71,7 +81,7 @@ def named(paths: list[str]) -> str:
 
 def _prune(folder: Path) -> None:
     cutoff = time.time() - KEEP_DAYS * 86400
-    for old in [*folder.glob("*.json"), *folder.glob("*.lock")]:
+    for old in [*folder.glob("*.json"), *folder.glob("*.lock"), *folder.glob("calls/*")]:
         with contextlib.suppress(OSError):
             if old.stat().st_mtime < cutoff:
                 old.unlink()
@@ -144,6 +154,13 @@ def specificity(doc: Doc, paths: list[str]) -> int:
         literal = next((i for i, seg in enumerate(parts) if any(c in seg for c in "*?[")), len(parts))
         best = max(best, literal + (50 if literal == len(parts) else 0))
     return best
+
+
+def ranked(docs: list[Doc], by_doc: dict[str, list[str]]) -> list[Doc]:
+    """The order a call's docs are cut into slices: most specific first (`specificity`); among the docs of one specificity
+    the pages that state an `order:` first, by it, then those that do not; each tie by kind (rules first), then id."""
+    return sorted(docs, key=lambda d: (-specificity(d, by_doc[d.id]), d.order is None, d.order or 0, d.kind != "rule",
+                                       d.id))
 
 
 def text_of(doc: Doc, covers: list[str] | None) -> str:
@@ -272,7 +289,7 @@ def blocks(call: dict, root: Path, parts: int, part_room: int = SLICE) -> list[s
         for doc in covering(docs, root, path):
             by_doc.setdefault(doc.id, []).append(path)
             ordered[doc.id] = doc
-    found = sorted(ordered.values(), key=lambda d: (-specificity(d, by_doc[d.id]), d.kind != "rule", d.id))
+    found = ranked(list(ordered.values()), by_doc)
     if not found:
         return []
     store = state_file(call)
@@ -320,10 +337,14 @@ def page(doc: Doc) -> str:
     return f"fsla_devtools/rules/{doc.path}" if doc.shared else doc.path
 
 
-def part_of(call: dict, root: Path, part: int, parts: int) -> str | None:
+def part_of(call: dict, root: Path, part: int, parts: int, entry: int | None = None) -> str | None:
     """Slice number `part` of `parts` of the block the call gets. The first of the call's parts to run makes the block and
-    marks it shown; the others read it from a small file (keyed by the call) and the last removes it."""
-    key = hashlib.sha256(json.dumps(call, sort_keys=True).encode()).hexdigest()[:24]
+    marks it shown; the others read it from a small file (keyed by the call and the checkout: one call into two checkouts
+    runs each one's hook in every part) and the last removes it. With `entry`, the
+    process the harness started for this part (the dispatcher's run), the parts END IN SLICE ORDER: a part with a slice
+    marks `entry` for the part after it, and returns only once the part before it has ended (`after`) or ORDER_WAIT has
+    passed; a part with no slice returns at once."""
+    key = hashlib.sha256(json.dumps([str(root.resolve()), call], sort_keys=True).encode()).hexdigest()[:24]
     folder = state_dir() / "calls"
     folder.mkdir(parents=True, exist_ok=True)
     cache = folder / f"{key}.json"
@@ -337,14 +358,87 @@ def part_of(call: dict, root: Path, part: int, parts: int) -> str | None:
             made = blocks(call, root, parts)
             if not made:
                 return None
-            held = {"slices": made, "left": parts}
+            held = {"slices": made, "left": parts, "block": os.urandom(6).hex()}
         held["left"] -= 1
         if held["left"] > 0:
             cache.write_text(json.dumps(held))
         else:
             cache.unlink(missing_ok=True)
             folder.joinpath(f"{key}.lock").unlink(missing_ok=True)
-    return held["slices"][part] if part < len(held["slices"]) else None
+    slices = held["slices"]
+    if part >= len(slices):
+        return None
+    if entry is not None:
+        marks = folder / f"{key}.{held.get('block', '')}"
+        if part + 1 < len(slices):
+            mark(Path(f"{marks}.{part}"), entry)
+        if part > 0:
+            after(Path(f"{marks}.{part - 1}"), entry, time.monotonic() + ORDER_WAIT)
+    return slices[part]
+
+
+def started(pid: int) -> str:
+    """A process's start time (Linux's `/proc`), which tells it from a later process given the same id; '' where unknown."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return ""
+
+
+def mark(path: Path, entry: int) -> None:
+    """The mark of a part that has its slice: the process whose end the part after it waits for, and its start time."""
+    temporary = path.with_name(path.name + f".{os.getpid()}")
+    temporary.write_text(f"{entry} {started(entry)}")
+    os.replace(temporary, path)
+
+
+def ended(pid: int, start: str) -> bool:
+    """Whether a process has ended: gone, a zombie, or its id now another process's."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return state[0] in ("Z", "X") or bool(start) and state[19] != start
+    except (OSError, IndexError):
+        return False
+
+
+def after(previous: Path, entry: int, deadline: float) -> None:
+    """Return once the part before has ended -- its mark appears and the process it names (another than `entry`: one
+    process running both parts runs them in order) ends -- or at `deadline`, whichever is first. The mark is removed."""
+    try:
+        while not previous.exists():
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(ORDER_POLL)
+        try:
+            pid, _, start = previous.read_text().partition(" ")
+            pid = int(pid)
+        except (OSError, ValueError):
+            return
+        if pid == entry:
+            return
+        try:
+            handle = os.pidfd_open(pid)
+        except ProcessLookupError:
+            return
+        except (AttributeError, OSError):
+            handle = None
+        if handle is None:  # no pidfd: look every ORDER_POLL
+            while not ended(pid, start) and time.monotonic() < deadline:
+                time.sleep(ORDER_POLL)
+            return
+        try:
+            if not ended(pid, start):
+                select.select([handle], [], [], max(0.0, deadline - time.monotonic()))
+        finally:
+            os.close(handle)
+    finally:
+        previous.unlink(missing_ok=True)
 
 
 def edit(call: dict, root: Path) -> str | None:
@@ -354,7 +448,9 @@ def edit(call: dict, root: Path) -> str | None:
     part = int(os.environ.get("FSLA_HOOK_PART") or 0)
     if not paths_of(call, root):
         return None
-    return part_of(call, root, part, parts)
+    #: run in parts, the hook is the child of the dispatcher's run the harness started for this part: that run's end is
+    #: what the harness sees, so it is the one the next part waits for
+    return part_of(call, root, part, parts, os.getppid() if parts > 1 else None)
 
 
 def reset(call: dict) -> None:
@@ -375,6 +471,11 @@ def main(root: Path, stdin=None) -> int:
         context = edit(call, root)
         if context:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}))
+            if stdin is None and int(os.environ.get("FSLA_HOOK_PARTS") or 1) > 1:
+                #: a part's process ends as soon as it has printed: the parts end in a chain, and the interpreter's
+                #: teardown (some 9 ms) would lengthen every link of it
+                sys.stdout.flush()
+                os._exit(0)
     except Exception:  # a hook never blocks a call
         return 0
     return 0

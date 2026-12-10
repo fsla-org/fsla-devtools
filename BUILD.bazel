@@ -76,6 +76,7 @@ repo_checks(
     with_aggregates = True,
     targets = [
         ":rules_checkout",
+        "//tests:dependent_workspace",
         "//tests/rules:memory",
         "//tests/rules:pooled",
         "//tests/rules:planted_test",

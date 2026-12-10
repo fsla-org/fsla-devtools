@@ -7,6 +7,7 @@
     "@@//tests/rules:fake_drawn.drawn_search": "a comparison's search arm draws fresh cells each run, so it carries `external` to run every time it is named: its result must never be replayed from a cache"
   },
   "runs": {
-    "//:checks.results": "THE STORE'S RECORDS: reads the stored records (the index, the dashboard, a verdict); it measures nothing"
+    "//:checks.results": "THE STORE'S RECORDS: reads the stored records (the index, the dashboard, a verdict); it measures nothing",
+    "//tests:dependent_workspace": "A DEPENDENT WORKSPACE, LOADED: a plain Bazel of the machine loads a workspace that depends on this checkout, which needs that Bazel and the module registry no worker holds; it builds and measures nothing"
   }
 }

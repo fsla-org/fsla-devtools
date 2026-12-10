@@ -34,7 +34,9 @@ guide: docs/guides/switches.md
 `spec:` (exactly one: the file's kind, whose folder it sits in) is the one-line statement, which a brief shows alone.
 `applies-to` is the paths it governs, globs from the repository's root (`*` within a path segment, `**` across segments,
 `?` one character), as a list or one glob inline. A rule's `enforced-by` names the gate, lint or hook target that
-enforces it, or `review:` and why it cannot be mechanical. `guide` (optional) names the guide holding the how. A rule's
+enforces it, or `review:` and why it cannot be mechanical. `guide` (optional) names the guide holding the how. `order`
+(optional, a rule's or a spec's) is an integer, the page's place in the reading order of a set of pages, which the rules
+hook cuts its slices in (below); anything but an integer is refused. A rule's
 body holds a `## Good` and a `## Bad` example, a spec's a `## What` and a `## Why`; every why a spec states is its
 owner's.
 
@@ -80,10 +82,31 @@ a 2,000-character preview with the path (no setting raises it; each hook output 
 outputs of one event are given). So the block of a call goes out as N slices, each under 8,000 characters: the user's settings
 run the dispatcher N times (`--part I --parts N`), each run runs the hooks marked `"parts": true` in the manifest, and part I
 prints slice I (the first part to run builds the block and marks the docs shown; the others read it from a small file of the
-state folder, keyed by the call, that the last one removes; a part with no slice prints nothing). The slices are cut at doc
-boundaries, most specific docs first (a doc whose globs name the file or its folder before a repository-wide one); a doc longer
-than a slice, or one that must fill the room a slice has left, is cut at its section headings (then its blank lines), never mid-paragraph. THE SLICES ARRIVE IN NO FIXED ORDER (the N hook entries run
-in parallel and the harness gives their outputs as each ends), so every slice stands alone: it says so in its header, and every
+state folder, keyed by the call and the checkout, that the last one removes; a part with no slice prints nothing). The slices are cut at doc
+boundaries IN THE BLOCK'S ORDER (`fsla_devtools.rules.hook.ranked`): most specific docs first (a doc whose globs name the file
+or its folder before a repository-wide one); among the docs of one specificity, the pages whose front matter states `order:`
+first, lowest first, then the pages that state none; each tie rules before specs, then by id. So a set of pages that shares
+its globs states its reading order (an index page first, then each layer's pages, then how to think about them), a page with
+no `order:` is ranked by specificity, kind and id alone, and no `order:` lifts a page above a more specific doc. A doc longer
+than a slice, or one that must fill the room a slice has left, is cut at its section headings (then its blank lines), never
+mid-paragraph.
+
+THE PARTS END IN SLICE ORDER. The N hook entries run in parallel and the harness gives their outputs as each ends, so part I
+ends only after part I-1 has ended. The process the harness starts for a part is the dispatcher's run, the hook's parent: a
+part that holds a slice with another after it marks that process (its id and its start time, a small file of the call's
+state folder, `calls/<call>.<block>.<I>`), and part I > 0 waits for the mark of part I-1 and then for the process it names to
+end (Linux's `pidfd_open`; elsewhere a look every 2 ms), and only then prints. THE WAIT IS BOUNDED: `ORDER_WAIT`, 2 seconds
+from when the part holds its slice (the dispatcher gives a hook 5 s, the user's settings give a hook entry 10 s), after
+which the part prints anyway, so a stuck or failed part holds the parts after it for at most that and never hangs a tool
+call. A part with no slice returns at once (the parts with slices are the first ones, so no part waits for it), one process
+that runs several parts in turn waits for none, and a part's process exits as soon as it has printed. Only a call that
+shows a block pays: each link of the chain costs one process's end, some 5 to 10 ms on the desk, so a block of 34 slices
+ends about a tenth to a fifth of a second later than unordered parts would (the budget: under one second). The tests hold
+that the parts' processes end in slice order and that a stuck part holds the others no longer than the bound; that the
+harness then shows the outputs in the order their hooks ended is its behaviour, which no desk test observes.
+
+Ordered delivery is a help, never a dependency: the slices may still arrive in any order (a harness that orders outputs
+otherwise, a part past its bound), so every slice stands alone: it says so in its header, and every
 piece of a doc cut across slices opens with the doc's kind, id and statement and its place (`piece 2 of 5`), carries whole
 sections, and says nothing of continuing or continued. A doc is marked shown only when its whole text went out
 in a slice. What N slices cannot carry is named in the last slice (the docs and their pages) and left unmarked, so a later
@@ -129,3 +152,6 @@ command runs outside it.
 Blake (2026-12-01): "i think we can fold explanations and specifications into one class of docs, just called specifications. and we say specifications must contain explanations of why they are the way they are, and the why must come from / be approved by me, not vibed by an agent".
 
 Blake (2026-12-01): "ok then we dont need a parallel tree, we can just have like specs/kernels specs/interface etc".
+
+Blake (2026-12-09), on the GPU reference put in the agent's context as pages when kernel work starts, "the whole layers
+built up": "can we split it into atomic sections and inject each" and "can our hooks coordinate".
