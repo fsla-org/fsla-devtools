@@ -32,6 +32,7 @@ WARMUP = 3
 #: the environment variable naming the file a run's conditions are written to (warpline's)
 CONDITIONS = "WARPLINE_CONDITIONS"
 
+
 def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: str | None = None,
              probe_launch: bool = False, trace: Callable[[Callable[[], object]], list[str]] | None = None) -> dict:
     """`timed`'s launch run `reps` times by the harness's rules, each call alone inside the profiler's region; its
