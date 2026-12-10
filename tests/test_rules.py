@@ -1,21 +1,26 @@
 """The rules and specs (`fsla_devtools.rules`): the gate's check refusing each planted bad file, the edit hook showing a
-doc once a session and agent and again after a compaction, the brief's one-liners, and this repository passing."""
+doc once a session and agent and again after a compaction, its parts ending in slice order when the real dispatcher runs
+them together, the brief's one-liners, and this repository passing."""
 from __future__ import annotations
 
 import io
 import json
 import os
 import re
+import selectors
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from fsla_devtools.rules import FormError, glob_match, parse
+from fsla_devtools.rules import FormError, glob_match, load, parse
 from fsla_devtools.rules.__main__ import statements
 from fsla_devtools.rules.check import check
+from fsla_devtools.rules.hook import ORDER_WAIT, ranked, specificity
 from fsla_devtools.rules.hook import main as hook_main
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,6 +139,16 @@ class Check(unittest.TestCase):
 
     def test_both_kinds_or_neither(self):
         self.assert_refused({"docs/rules/a.md": RULE.replace("rule: ", "spec: x\nrule: ")}, "exactly one")
+
+    def test_an_order_is_an_integer(self):
+        self.assertEqual(parse(SPEC.replace("applies-to:", "order: 3\napplies-to:"), "x.md").order, 3)
+        self.assertIsNone(parse(SPEC, "x.md").order)
+        self.assertEqual(parse(RULE.replace("applies-to:", "order: -1\napplies-to:"), "x.md").order, -1)
+        for bad in ("first", "1.5", ""):
+            with self.assertRaisesRegex(FormError, "order"):
+                parse(SPEC.replace("applies-to:", f"order: {bad}\napplies-to:"), "x.md")
+        unordered = SPEC.replace("applies-to:", "order: one\napplies-to:")
+        self.assertIn("is not an integer", "\n".join(self.refusals({"docs/specs/carry/launch.md": unordered})))
 
     def test_a_bad_id(self):
         self.assert_refused({"docs/rules/a.md": RULE.replace("id: kernels/uniform-switch", "id: Uniform Switch")},
@@ -327,6 +342,23 @@ class Hook(unittest.TestCase):
         self.assertIn("Each CTA-uniform", "\n".join(run_parts(other, call)))
         self.assertEqual(run_parts(self.root, call), [])
 
+    def test_one_call_into_two_checkouts_gives_each_checkout_its_own_slices(self):
+        other = repo({**TREE, "docs/rules/kernels/uniform-switch.md": RULE.replace("Every CTA", "Each CTA")})
+        mine = repo({**TREE, "docs/rules/kernels/uniform-switch.md": RULE})
+        call = {"session_id": "s1", "tool_name": "Bash", "cwd": str(mine),
+                "tool_input": {"command": f"cat {other}/src/carry/carry.cuh src/carry/carry.cuh"}}
+        said = {other: [], mine: []}
+        for part in range(PARTS):  # the dispatcher runs each checkout's hook in every part, the parts interleaved
+            for root in (other, mine):
+                out = io.StringIO()
+                with mock.patch.dict(os.environ, {"FSLA_HOOK_PART": str(part), "FSLA_HOOK_PARTS": str(PARTS)}), \
+                        redirect_stdout(out):
+                    hook_main(root, io.StringIO(json.dumps(call)))
+                said[root].append(out.getvalue())
+        self.assertIn("Each CTA-uniform", "".join(said[other]))
+        self.assertNotIn("Every CTA-uniform", "".join(said[other]))
+        self.assertIn("Every CTA-uniform", "".join(said[mine]))
+
     def test_an_error_in_reading_the_call_shows_nothing(self):
         for bad in ({"tool_input": 7}, {"tool_input": {"command": ["x"]}, "tool_name": "Bash"}):
             out = io.StringIO()
@@ -464,6 +496,145 @@ class Slices(unittest.TestCase):
         self.assertEqual(parts_for(12_000), 3)
         needed = parts_for(size)
         self.assertNotIn("NOT DELIVERED", "\n".join(run_parts(self.root, self.call, needed)))
+
+
+def ordered_doc(ident: str, glob: str, order: int | None, kind: str = "spec") -> str:
+    """A small doc whose front matter states `order` (none where None)."""
+    text = big_doc(ident, glob, 1, kind)
+    return text.replace("applies-to:", f"order: {order}\napplies-to:") if order is not None else text
+
+
+class StatedOrder(unittest.TestCase):
+    """`order:` puts the pages that state it first among the docs of their specificity, by it; a page without it is cut
+    where it was."""
+
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"FSLA_RULES_STATE": tempfile.mkdtemp()})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_pages_that_state_an_order_come_first_by_it_after_the_more_specific_docs(self):
+        root = repo({**TREE,
+                     "docs/specs/gpu/index.md": ordered_doc("gpu/index", "src/**", 0),
+                     "docs/specs/gpu/layer-two.md": ordered_doc("gpu/layer-two", "src/**", 20),
+                     "docs/specs/gpu/layer-one.md": ordered_doc("gpu/layer-one", "src/**", 10),
+                     "docs/specs/gpu/thinking.md": ordered_doc("gpu/thinking", "src/**", 90),
+                     "docs/specs/gpu/aside.md": ordered_doc("gpu/aside", "src/**", None),
+                     "docs/rules/gpu/plain.md": ordered_doc("gpu/plain", "src/**", None, "rule"),
+                     "docs/specs/carry/near.md": ordered_doc("carry/near", "src/carry/*.cuh", None)})
+        call = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Read",
+                "tool_input": {"file_path": str(root / "src/carry/carry.cuh")}}
+        text = "\n".join(run_parts(root, call, 12))
+        seen = [m for m in re.findall(r"^== (?:rule|spec) (\S+?)(?: \(piece \d+ of \d+\))?:", text, re.M)
+                if m.startswith(("gpu/", "carry/"))]
+        self.assertEqual(list(dict.fromkeys(seen)), ["carry/near", "gpu/index", "gpu/layer-one", "gpu/layer-two",
+                                                     "gpu/thinking", "gpu/plain", "gpu/aside"])
+
+    def test_without_an_order_the_ranking_is_the_one_before_it(self):
+        docs, _ = load(ROOT)
+        self.assertTrue(all(d.order is None for d in docs))
+        for path in ("fsla_devtools/rules/hook.py", "tests/BUILD.bazel", "docs/specs/docs/rules-and-specs.md", "MODULE.bazel"):
+            found = [d for d in docs if d.applies(path)]
+            by_doc = {d.id: [path] for d in found}
+            self.assertEqual(ranked(found, by_doc),
+                             sorted(found, key=lambda d: (-specificity(d, by_doc[d.id]), d.kind != "rule", d.id)), path)
+
+
+DISPATCHER = ROOT / "fsla_devtools" / "hooks" / "dispatcher.py"
+#: a checkout's rules hook as `bazel/rules_hook.py` is (the hook's `main` on the checkout), from this tree's package; for
+#: the stuck-part test, the part FSLA_TEST_STALL_PART names is held once it has its slice and has marked it
+PART_HOOK = """import os, sys, time
+sys.path.insert(0, {package!r})
+from pathlib import Path
+from fsla_devtools.rules import hook
+if os.environ.get("FSLA_TEST_STALL_PART") == os.environ.get("FSLA_HOOK_PART"):
+    marked = hook.mark
+    def mark(*args):
+        marked(*args)
+        time.sleep(float(os.environ["FSLA_TEST_STALL_SECONDS"]))
+    hook.mark = mark
+sys.exit(hook.main(Path(__file__).resolve().parents[2]))
+"""
+
+
+class InSliceOrder(unittest.TestCase):
+    """The real dispatcher, run N times together on one call as the user's settings run it (one process a part, in
+    parallel), over a checkout whose manifest wires the rules hook in parts: the parts with a slice END in slice order."""
+
+    def setUp(self):
+        files = {**TREE, **{f"docs/rules/area/r{n}.md": big_doc(f"area/r{n}", "src/**/*.cuh", 3) for n in range(12)},
+                 ".claude/action-hooks.json": json.dumps({"PreToolUse": [
+                     {"matcher": ".*", "command": ".claude/hooks/rules.py", "references": True, "parts": True}]}),
+                 ".claude/hooks/rules.py": PART_HOOK.format(package=str(ROOT))}
+        self.root = repo(files).resolve()
+        self.roots = self.root.parent / f"{self.root.name}-roots.json"
+        self.roots.write_text(json.dumps([str(self.root)]))
+        self.addCleanup(self.roots.unlink)
+        self.state = tempfile.mkdtemp()
+        from fsla_devtools.rules import tracked
+        from fsla_devtools.rules.hook import largest_block, parts_for
+        docs, _ = load(self.root)
+        self.parts = parts_for(largest_block(docs, tracked(self.root))[0])
+
+    def together(self, session: str, stall: tuple[int, float] | None = None) -> list[tuple[int, float, str]]:
+        """Every part's dispatcher started at once on one call: (part, seconds from the start to its end, its added
+        context), in the order the parts' outputs ended."""
+        call = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Read", "cwd": str(self.root),
+                "tool_input": {"file_path": str(self.root / "src/carry/carry.cuh")}}
+        env = {**os.environ, "FSLA_RULES_STATE": self.state}
+        procs = []
+        for part in range(self.parts):
+            extra = {"FSLA_TEST_STALL_PART": str(stall[0]), "FSLA_TEST_STALL_SECONDS": str(stall[1])} if stall else {}
+            procs.append(subprocess.Popen(
+                [sys.executable, str(DISPATCHER), "--roots", str(self.roots), "--part", str(part), "--parts",
+                 str(self.parts)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**env, **extra}))
+        start = time.monotonic()
+        for proc in procs:
+            proc.stdin.write(json.dumps(call).encode())
+            proc.stdin.close()
+        chosen = selectors.DefaultSelector()
+        for part, proc in enumerate(procs):
+            chosen.register(proc.stdout, selectors.EVENT_READ, part)
+        said = dict.fromkeys(range(self.parts), b"")
+        ends = []
+        while len(ends) < self.parts:
+            ready = chosen.select(timeout=30)
+            self.assertTrue(ready, "a part never ended")
+            for key, _ in ready:
+                data = os.read(key.fileobj.fileno(), 65536)
+                if data:
+                    said[key.data] += data
+                    continue
+                chosen.unregister(key.fileobj)
+                ends.append((key.data, time.monotonic() - start))
+        for proc in procs:
+            proc.stdout.close()
+            proc.wait()
+        return [(part, at, json.loads(said[part])["hookSpecificOutput"]["additionalContext"] if said[part] else "")
+                for part, at in ends]
+
+    def test_parts_started_together_end_in_slice_order_every_time(self):
+        for repetition in range(20):
+            with self.subTest(repetition):
+                ends = self.together(f"r{repetition}")
+                printed = [part for part, _, said in ends if said]
+                self.assertGreater(len(printed), 2)
+                self.assertEqual(printed, list(range(len(printed))), [(p, round(t, 3)) for p, t, _ in ends])
+                for part, _, said in ends:
+                    if said:
+                        self.assertIn(f"part {part + 1} of {len(printed)}", said.split("\n")[0])
+        self.assertEqual([p for p in (Path(self.state) / "calls").iterdir() if p.suffix != ".lock"], [])
+
+    def test_a_stuck_part_holds_the_parts_after_it_no_longer_than_the_bound(self):
+        stall = ORDER_WAIT + 2.5
+        ends = self.together("stuck", stall=(0, stall))
+        printed = {part: at for part, at, said in ends if said}
+        self.assertEqual(ends[-1][0], 0, [(p, round(t, 3)) for p, t, _ in ends])
+        self.assertGreater(len(printed), 2)
+        for part, at in printed.items():
+            if part:
+                self.assertLess(at, ORDER_WAIT + 2.0, (part, at))
+        self.assertGreaterEqual(printed[0], stall)
 
 
 class ForBriefs(unittest.TestCase):

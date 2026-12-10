@@ -25,6 +25,8 @@ A repository's docs are three kinds. A GUIDE (`docs/guides/`) is a plain page: h
 - `enforced-by` (a rule's, required): the gate, lint or hook target that enforces it, or `review: <why it cannot be
   mechanical>`.
 - `guide` (optional): the guide that holds the how, a path in the repository (a shared rule's, in the shared folder).
+- `order` (optional): an integer, the page's place in a set's reading order: the rules hook delivers, among the docs of
+  one specificity, the pages that carry it first, by it, then the rest (`hook.ranked`).
 - The body: a rule's holds a `## Good` and a `## Bad` example, a spec's a `## What` and a `## Why`.
 
 THE SHARED RULES live once, in this package's `shared/` folder, and apply in every repository beside its own; a shared
@@ -44,7 +46,8 @@ SHARED = Path(__file__).resolve().parent / "shared"
 #: each kind's folder in a repository
 FOLDERS = {"rule": "docs/rules", "spec": "docs/specs"}
 #: the front matter's keys: every kind's, and each kind's own
-KEYS = {"rule": ("id", "rule", "applies-to", "enforced-by", "guide"), "spec": ("id", "spec", "applies-to", "guide")}
+KEYS = {"rule": ("id", "rule", "applies-to", "enforced-by", "guide", "order"),
+        "spec": ("id", "spec", "applies-to", "guide", "order")}
 REQUIRED = {"rule": ("id", "rule", "applies-to", "enforced-by"), "spec": ("id", "spec", "applies-to")}
 #: the headings each kind's body holds
 SECTIONS = {"rule": ("Good", "Bad"), "spec": ("What", "Why")}
@@ -52,6 +55,7 @@ FENCE = "---"
 ID = re.compile(r"[a-z0-9]+(?:[-/][a-z0-9]+)*")
 KEY = re.compile(r"([a-z][a-z-]*):(?:\s+(.*))?$")
 ITEM = re.compile(r"\s*-\s+(.+)$")
+ORDER = re.compile(r"-?[0-9]+")
 REVIEW = "review:"
 
 
@@ -71,6 +75,8 @@ class Doc:
     guide: str
     body: str
     shared: bool
+    #: the page's place in its set's reading order (`order:`), or None
+    order: int | None = None
 
     @property
     def digest(self) -> str:
@@ -134,6 +140,9 @@ def parse(text: str, path: str, shared: bool = False) -> Doc:
     enforced = fields.get("enforced-by", "")
     if enforced.startswith(REVIEW) and not enforced[len(REVIEW):].strip():
         raise FormError(f"{path}:1: `enforced-by: {REVIEW}` states why the rule cannot be mechanical")
+    order = fields.get("order")
+    if order is not None and not ORDER.fullmatch(order):
+        raise FormError(f"{path}:1: `order: {order}` is not an integer")
     body = "\n".join(lines[end + 1:]).strip()
     headings = set(re.findall(r"^##\s+(\w+)", body, re.M))
     missing = [s for s in SECTIONS[kind] if s not in headings]
@@ -141,7 +150,8 @@ def parse(text: str, path: str, shared: bool = False) -> Doc:
         raise FormError(f"{path}: a {kind}'s body holds " + " and ".join(f"`## {s}`" for s in SECTIONS[kind])
                         + f" (missing {', '.join(missing)})")
     return Doc(path=path, kind=kind, id=fields["id"], statement=fields[kind], applies_to=tuple(fields["applies-to"]),
-               enforced_by=enforced, guide=fields.get("guide", ""), body=body, shared=shared)
+               enforced_by=enforced, guide=fields.get("guide", ""), body=body, shared=shared,
+               order=None if order is None else int(order))
 
 
 def _translate(glob: str) -> str:
