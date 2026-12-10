@@ -541,6 +541,15 @@ class Downloads(unittest.TestCase):
             downloads.trim_if_due(self.NOW + downloads.DAY + 1)
         self.assertFalse(later.exists())
 
+    def test_a_fresh_build_cache_with_no_bazel_folder_is_trimmed_not_failed(self):
+        #: a dev config naming a new `machine.build_cache` failed every front-door command on the trim's lock
+        self.download("aa", 40)
+        self.write_host({"build_cache": str(self.root / "fresh"),
+                         "repository_cache": str(self.root / "cache" / "bazel" / "repository")})
+        with redirect_stderr(io.StringIO()):
+            downloads.trim_if_due(self.NOW)
+        self.assertTrue((self.root / "fresh" / "bazel" / ".downloads-trim.lock").is_file())
+
     def test_a_trim_another_holds_is_skipped_and_a_null_age_trims_nothing(self):
         import fcntl
 
