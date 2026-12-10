@@ -2,8 +2,8 @@
 when it finds nothing) on its own file, over the directories its module imports (reached by its imports) and what it reads. The device's
 (`device_*.py`: the cells realized on the card, torch's CUDA runtime through the driver, and the timing session's memory pass) need a device of any
 architecture (`gpu_device`) and are tagged `gpu` by it: the first execution platform with one runs them, on this machine's platform in the hermetic
-sandbox with the driver mounted or on an executor's, and a machine with none skips them. `bazel test //... --build_tests_only --test_tag_filters=unit,-gpu` runs the
-host's, `--build_tests_only --test_tag_filters=gpu` the device's; `bazel test //tests:test_agent` runs one."""
+sandbox with the driver mounted or on an executor's, and a machine with none skips them. `bazel test //... --test_tag_filters=unit,-gpu` runs the
+host's, `bazel test --gpu_work //... --test_tag_filters=gpu` the device's (GPU work is asked for); `bazel test //tests:test_agent` runs one."""
 
 load("@devtools_env//:flags.bzl", "VENV")
 load("//bazel:defs.bzl", "package_hermetic_test", "tool_run")
@@ -59,18 +59,6 @@ unit_test(
         "//tests:test_aggregates.py",
     ],
     git = True,
-)
-
-unit_test(
-    name = "test_device_tags",
-    size = "small",
-    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_device_tags.py"],
-    data = [
-        "//fsla_devtools:files",
-        "//fsla_devtools/graph:files",
-        "//tests:test_device_tags.py",
-        "//tests/device_tags:found",
-    ],
 )
 
 unit_test(
@@ -726,7 +714,6 @@ unit_test(
 #: and builds none of them; a target that read one would be a device action)
 measured_paths(
     name = "session_measured",
-    tags = ["manual"],
     srcs = [
         "//tests/rules:session_iterative.measured",
         "//tests/rules:session_split.action0",
@@ -737,7 +724,6 @@ measured_paths(
 #: A CALLER'S TARGET OVER A SESSION'S MEMBER RECORDS (`members`): each `<name>.<key>` of each form, from another package
 measured_paths(
     name = "session_members",
-    tags = ["manual"],
     srcs = [
         "//tests/rules:session_members.first",
         "//tests/rules:session_members.second",
@@ -750,7 +736,6 @@ measured_paths(
 unit_test(
     name = "test_session_measured",
     size = "small",
-    tags = ["gpu"],
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_session_measured.py"],
     data = [
         "//fsla_devtools:files",

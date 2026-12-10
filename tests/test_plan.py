@@ -147,6 +147,50 @@ class Begin(unittest.TestCase):
             #: an older router's placer refuses nothing
             self.assertIsNone(plan.check_run(["bazel"], ["//x:y"], Path(self.tmp.name)))
 
+    def test_the_rows_the_front_door_read_are_planned_without_a_second_query(self):
+        def refuse(head, expr):
+            raise AssertionError("queried again")
+
+        with mock.patch.object(plan, "_ask", self.ask), mock.patch.object(plan, "query", refuse), \
+                mock.patch("fsla_devtools.config.machine", lambda key: self.tmp.name):
+            planned = plan.begin(["bazel"], "test", ["//x:floor"], "c1", 42, Path(self.tmp.name),
+                                 plan.parse(row("//x:floor")))
+        self.assertEqual(self.asked[-1]["steps"], {"sm_90a": 1})
+        self.assertIsNotNone(planned)
+
+
+class DeviceWork(unittest.TestCase):
+    """GPU WORK IS OPT-IN: a command names its device work where every pattern names a target and one reaches a device
+    target; a wildcard names none, and nothing is queried for it."""
+
+    def work(self, command, rest, rows=Rows.TEXT):
+        asked = []
+
+        def query(head, expr):
+            asked.append(expr)
+            return plan.parse(rows)
+
+        with mock.patch.object(plan, "query", query):
+            return plan.device_work(["bazel"], command, rest, Path(".")), asked
+
+    def test_a_command_naming_its_targets_reaches_their_device_targets(self):
+        found, asked = self.work("test", ["//tests/floor:h100_test", "-k"])
+        self.assertTrue(found)
+        self.assertEqual(asked, [plan.expression(["//tests/floor:h100_test"], [])])
+
+    def test_a_wildcard_names_no_device_work_and_queries_nothing(self):
+        for rest in (["//..."], ["//csrc/...", "//tests:a"], ["//tests:all"], ["//tests:*"], ["//a/...:all"],
+                     ["--test_tag_filters=unit,-gpu", "--", "//..."], []):
+            self.assertEqual(self.work("test", rest), ([], []), rest)
+
+    def test_a_named_cpu_target_reaching_no_device_target_names_none(self):
+        self.assertEqual(self.work("build", ["//:library"], rows="")[0], [])
+
+    def test_a_run_names_its_target_alone_and_never_its_program_s_arguments(self):
+        found, asked = self.work("run", ["//measure:report", "--", "//...", "-x"])
+        self.assertTrue(found)
+        self.assertEqual(asked, [plan.expression(["//measure:report"], [])])
+
 
 if __name__ == "__main__":
     unittest.main()

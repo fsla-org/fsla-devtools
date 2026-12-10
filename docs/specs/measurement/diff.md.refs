@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "0489fdb1f585", "reviewed": true, "sha256": "0c68593496d77609", "target": "docs/specs/measurement/comparison.md#the-comparison"}
-{"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "2432afd3367ed092", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
+{"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "f7cc61b715162c35", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/diff/__init__.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/diff/side.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/diff/verdict.py"}

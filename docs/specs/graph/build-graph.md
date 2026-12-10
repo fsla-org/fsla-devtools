@@ -25,7 +25,10 @@ checkout it runs from (an rc file of the workspace's own) -- the pinned commit's
 `workspace.devtools`, so a change made there is the one the graph runs -- takes no lock of the machine's for a command
 (every action's worker takes its own: [the machine's locks](../machine/config-and-locks.md#the-dev-config-and-the-machines-locks)) and holds the
 build's limit ([below](../../guides/build-limit.md#the-builds-limit)). Every action runs on the router's workers
-([the one worker](../router/worker.md#the-one-worker)).
+([the one worker](../router/worker.md#the-one-worker)). It serves the machine's GPU platforms to a command that asks
+for GPU work alone -- its own flag, `--gpu_work`, or a build, test or run whose every pattern names a target and reaches a
+device target -- so every other command, a plain or tag-filtered one among them, builds no device target and starts no
+box, as the gate does ([GPU work is opt-in](../router/gpu-routing.md#gpu-work-is-opt-in)).
 
 <a id="bazel-run"></a>**`bazel run` gets the opt-outs' treatment** (Blake, 2026-11-29): a program it starts escapes the
 worker, the sandbox and the router, so everything that computes a result is an action instead. An allowlist's `runs`
@@ -197,4 +200,7 @@ itself (fsla's lab).
 
 ## Why
 
-No why is stated beyond the what.
+Blake (2026-12-10), on GPU work a plain or tag-filtered command built, and a check that held every target reaching it to
+a `manual` or `gpu` tag: "why is this something that this check has to do vs our gate run configuration just detecting
+and blokcing anythgin that depends on gpu"; "so did it fix it by tagging thigns incorreclty? saying they need gpu when
+they dont?"; shown a front door that serves no GPU unless a command asks: "ok".

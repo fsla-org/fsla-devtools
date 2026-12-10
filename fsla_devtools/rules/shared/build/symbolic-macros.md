@@ -11,7 +11,7 @@ attributes of its own; a value no attribute type holds (a dict of mixed values) 
 at the call (`files = [...]`), never found in the package (`glob`, `native.existing_rules`). The package's identity
 (`native.package_name()`, `native.module_name()`) may be read; its contents may not. The one reader of the package is a
 finalizer macro (`finalizer = True`), which runs after the BUILD file and reads every target it made. The fan-out is inside the
-macro, never a comprehension at the top level of a BUILD file, and a target of it is selectable alone (`bazel test :oracle.carry-dense-64x64`).
+macro, never a comprehension at the top level of a BUILD file, and a target of it is selectable alone (`bazel test --gpu_work :oracle.carry-dense-64x64`).
 A target the caller reads without running the macro's main target (a device session's program, `:<name>.program`, whose manifest a gate test of the session's composition reads, and its measured sample, `:<name>.measured` of a split session or `:<name>.action<i>` of a session over several actions, which a caller's test reads without running anything new) is a product, not a helper: it takes the macro's `visibility`.
 
 ## Good

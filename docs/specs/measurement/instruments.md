@@ -45,8 +45,8 @@ name Bazel derives, which moves with Bazel's release and the module graph.
 
 ```bash
 bazel build //measure:store_static_manifest     # record each static manifest, or nothing where the store holds it
-bazel build //measure:store_oracle_tier         # run the oracle tier on the platform its needs route it to, record it
-bazel build //measure:oracle_tier               # the output alone, stored nowhere
+bazel build --gpu_work //measure:store_oracle_tier   # run the oracle tier on the platform its needs route it to, record it
+bazel build --gpu_work //measure:oracle_tier         # the output alone, stored nowhere
 ```
 
 <a id="the-store-step"></a>**THE STORE STEP** (`bazel/private/build/store.bzl`, `fsla_devtools/results/store_step.py`) is

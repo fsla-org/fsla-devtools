@@ -28,7 +28,7 @@ card's default level or the one `clock_mhz` states), and is stored at its own la
 by the [store step](instruments.md#the-store-step):
 
 ```bash
-bazel build //measure:session_entmax    # measure on the platform the needs route it to (cached for its inputs), then
+bazel build --gpu_work //measure:session_entmax    # measure on the platform the needs route it to (cached for its inputs), then
                                         # store its sample at @fsla//measure:session_entmax, once
 ```
 
@@ -112,10 +112,10 @@ build's entry binds its rows in `prepare` and writes its records in `collect`. w
 instruments, so an inspected rep is a timed rep's.
 
 THE ITERATIVE RUN AND ITS STORE (`device_session(split_store = True)`, a timing session of one action; Blake, 2026-12-05: "2
-ok, and the gate runs on the store"): `bazel build :<name>` measures the session as a device action and the build PRINTS its
+ok, and the gate runs on the store"): `bazel build --gpu_work :<name>` measures the session as a device action and the build PRINTS its
 times (`fsla_devtools/timing/show.py`: each member's median over its calls, its rounds' spread, the clock and the box), kept as
 `<name>.txt` and stored nowhere, so a tree with uncommitted changes is measured -- a kernel's loop of change and measure; `bazel
-build :<name>.store` stores that same action's sample at the session's label through the store step, which refuses
+build --gpu_work :<name>.store` stores that same action's sample at the session's label through the store step, which refuses
 uncommitted changes as every store does, and a project's gate reads the stored sample.
 
 A MEMBER'S RECORD (`device_session(members = {"<key>": "<entry label>", ...})`, in place of `entries`; the keys unique, in the session's

@@ -1,7 +1,7 @@
 """THE TIMING SESSION PROGRAM: one interleaved session over timing entries, measured as a DEVICE ACTION and stored by
 its store step (`device_session`, bazel/private/build/session.bzl: no session runs by hand, Blake 2026-11-29).
 
-    bazel build //measure:session_entmax     # measured on the platform its needs route it to, stored by the store step
+    bazel build --gpu_work //measure:session_entmax  # measured on the platform its needs route it to, stored by the store step
     python -m fsla_devtools.timing.session --runfiles DIR --manifest PATH --action DIR   # what the action runs
 
 `device_session` builds everything a session needs -- each entry's BUNDLE (its code, its library, its build's facts, its

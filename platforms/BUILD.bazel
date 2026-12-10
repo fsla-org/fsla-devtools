@@ -148,11 +148,12 @@ constraint_value(
     constraint_setting = ":gpu_backend",
 )
 
-#: THE NEED SETS THE MACHINE SERVES: the front door sets `served` to every need set one of its execution platforms
-#: satisfies (fsla_devtools.graph.platforms.served, `--@fsla_devtools//platforms:served=sm_86,sm_86+gpu_exclusive,...`),
-#: and a device test is compatible only while its own is among them (gpu.bzl's `needs_compatibility`): `serves_<set>`
-#: and `no_platform_serves_<set>` for every set a test may declare. Unset (no front door, a build by its own pins), the
-#: machine serves none
+#: THE NEED SETS THE MACHINE SERVES: the front door sets `served`, for a command that asks for GPU work alone (its
+#: `--gpu_work`, or a command naming its device targets: fsla_devtools.graph.front_door.gpu_work), to every need set one
+#: of its execution platforms satisfies (fsla_devtools.graph.platforms.served_flags,
+#: `--@fsla_devtools//platforms:served=sm_86,sm_86+gpu_exclusive,...`), and a device test is compatible only while its own
+#: is among them (gpu.bzl's `needs_compatibility`): `serves_<set>` and `no_platform_serves_<set>` for every set a test may
+#: declare. Unset -- every other command, the gate, a build with no front door -- serves none
 string_list_flag(
     name = "served",
     build_setting_default = [],
