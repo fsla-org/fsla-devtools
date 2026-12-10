@@ -155,6 +155,10 @@ CLIENT_LOOK_SECS = 5.0
 #: A COMMAND'S PLAN whose front door never let it go nor exited (`Placer.schedule`) goes after this many seconds: a day,
 #: longer than any box lives (its `minutes`' cap)
 PLAN_MAX_SECS = 86400
+#: A TEST'S RUN (Bazel's test-setup.sh, the program of every test action): a GPU step whose program is no test's is a
+#: DEVICE ACTION, one action of one target, which a plan settles by the router's own end of it (`Plan.ran`); a test's
+#: runs and shards are many actions of one target, which Bazel's report of the test settles
+TEST_PROGRAM = "tools/test/test-setup.sh"
 #: THE BATCH (the machine scheduler, Blake, 2026-12-09: "we hold gpu work until all possible cpu work is done, bsically
 #: batching as much gpu work as possible"): a planned command's GPU step that would start a box is held before the
 #: placer's lock until the command's CPU work is done -- none of its CPU steps placed and not ended, and none placed or
@@ -286,12 +290,18 @@ class Reserved:
     #: its affinity key (`router.AFFINITY`), "" where it states none, and its group's epoch when it was placed
     affinity: str = ""
     epoch: int = 0
+    #: its step (its command's digest): what a plan counts a device action by (`Plan.ran`)
+    step: str = ""
 
 
 @dataclass
 class Plan:
     """ONE COMMAND'S PLAN (`Placer.schedule`): its front door's process, when it was recorded, and its GPU steps by need
-    set -- each set's planned count, how many Bazel has reported done (`settle`), and the executors that serve it."""
+    set -- each set's planned count, how many Bazel has reported done (`settle`), and the executors that serve it.
+    `actions` is how many of each set's steps are DEVICE ACTIONS (one action a target; the front door's count, none from
+    a front door that predates it), `settled_actions` how many of those Bazel reported, and `ran` the device actions of
+    the set the router saw end (`Placer.done`, by their step's digest): a device action that is no requested target
+    reports no completion of its own, so the router's end is what settles it."""
 
     command: str
     pid: int
@@ -299,6 +309,9 @@ class Plan:
     steps: dict = field(default_factory=dict)
     settled: dict = field(default_factory=dict)
     served: dict = field(default_factory=dict)
+    actions: dict = field(default_factory=dict)
+    settled_actions: dict = field(default_factory=dict)
+    ran: dict = field(default_factory=dict)
     #: THE BATCH: Bazel's job slots of the command (`--jobs`), its GPU steps held now (operations), when its CPU work was
     #: last seen placed or ended, and whether its batch was released (then nothing more of it is held) and why
     jobs: int = BATCH_JOBS
@@ -311,9 +324,17 @@ class Plan:
         """The most GPU steps of the command held at once: half its job slots, so its CPU work keeps the other half."""
         return max(1, self.jobs // 2)
 
+    def done(self, need_set: str) -> int:
+        """A need set's steps done: what Bazel reported, and the device actions the router saw end beyond the ones Bazel
+        reported. The two counts of device actions overlap (a requested device action that ran is reported by both), so
+        the larger stands for both: never more than were done, so a step still to run is never counted done."""
+        bazel = self.settled_actions.get(need_set, 0)
+        router = min(len(self.ran.get(need_set, ())), self.actions.get(need_set, 0))
+        return min(self.steps.get(need_set, 0), self.settled.get(need_set, 0) + max(0, router - bazel))
+
     def remaining(self) -> dict[str, int]:
         """Each need set's steps not yet done, the sets with none left omitted."""
-        left = {s: n - self.settled.get(s, 0) for s, n in self.steps.items()}
+        left = {s: n - self.done(s) for s, n in self.steps.items()}
         return {s: n for s, n in left.items() if n > 0}
 
 
@@ -801,6 +822,14 @@ def needs_of(properties: dict, cpu: bool = False) -> list[str]:
         return []
     asked = [g for g in platforms.GRANTS if properties.get(g) == router.GRANTED]
     return asked or ["gpu"]
+
+
+def offers_of(properties: dict) -> list[str]:
+    """What a platform offers, from its routing properties: its architecture and each grant it declares (the one
+    capability match's offers, `fsla_devtools.needs.unmet`)."""
+    from fsla_devtools.graph import platforms, router
+
+    return [properties.get(router.ARCH_PROPERTY)] + [g for g in platforms.GRANTS if properties.get(g) == router.GRANTED]
 
 
 def _secs(value: Any) -> int | None:
@@ -1691,7 +1720,6 @@ class Placer:
         """The boxes' executors (providers' schedulers) one of whose platforms offers every need of `need_set` (the
         front door's name of it: its needs joined by `+`), by the one capability match (`fsla_devtools.needs.unmet`)."""
         from fsla_devtools import needs
-        from fsla_devtools.graph import platforms, router
 
         asked = [n for n in need_set.split("+") if n]
         out = []
@@ -1699,9 +1727,7 @@ class Placer:
             if entry["kind"] in HERE:
                 continue
             for p in entry.get("platforms") or []:
-                props = p["properties"]
-                offers = [props.get(router.ARCH_PROPERTY)] + [g for g in platforms.GRANTS if props.get(g) == router.GRANTED]
-                if not needs.unmet(asked, [o for o in offers if o]):
+                if not needs.unmet(asked, [o for o in offers_of(p["properties"]) if o]):
                     out.append(scheduler)
                     break
         return out
@@ -1730,25 +1756,55 @@ class Placer:
         if not command:
             return {"refused": "a plan names its command (the front door's id)"}
         steps = {str(s): int(n) for s, n in (request.get("steps") or {}).items() if int(n) > 0}
+        #: how many of each set's steps are device actions (a front door that predates the count sends none: then only
+        #: Bazel's reports settle the plan, as before)
+        actions = {str(s): min(int(n), steps[str(s)]) for s, n in (request.get("actions") or {}).items()
+                   if str(s) in steps and int(n) > 0}
         plan = Plan(command, _pid(request.get("pid")), self.now(), steps,
                     served={s: self.boxes_serving(s) for s in steps}, jobs=_jobs(request.get("jobs")),
-                    cpu_at=self.now())
+                    cpu_at=self.now(), actions=actions)
         self.plans[command] = plan
         self._log("schedule", {"command": command, "pid": plan.pid, "jobs": plan.jobs, "batch_bound": plan.batch_bound(),
-                               "gpu": {s: {"count": n, "served_by": plan.served[s]} for s, n in steps.items()}})
+                               "gpu": {s: {"count": n, "served_by": plan.served[s],
+                                           **({"actions": actions[s]} if s in actions else {})}
+                                       for s, n in steps.items()}})
         return {"planned": sum(steps.values()), "served": plan.served}
 
     def settle(self, request: dict) -> dict:
         """`settle`: Bazel reported some of a command's planned steps done (the front door reads its Build Event
-        Protocol: a test's summary, cached runs among them; a target's completion), counted by need set."""
+        Protocol: a test's summary, cached runs among them; a target's completion), counted by need set; `actions`,
+        how many of those were device actions (`Plan.done`)."""
         plan = self.plans.get(str(request.get("command") or ""))
         if plan is None:
             return {}
         for s, n in (request.get("settled") or {}).items():
             if s in plan.steps:
                 plan.settled[s] = min(plan.steps[s], plan.settled.get(s, 0) + int(n))
+        for s, n in (request.get("actions") or {}).items():
+            if s in plan.actions:
+                plan.settled_actions[s] = min(plan.actions[s], plan.settled_actions.get(s, 0) + int(n))
         self._log("settle", {"command": plan.command, "settled": request.get("settled"), "remaining": plan.remaining()})
         return {"remaining": plan.remaining()}
+
+    def _ran(self, held: Reserved, request: dict) -> None:
+        """A PLANNED DEVICE ACTION ENDED as the router sees it (`done`, whatever its outcome but an attempt placed again):
+        it settles its command's plan now, a device action that is no requested target among them, which Bazel reports
+        no completion of. Counted once a step (by its digest, so a retry or a rerun of it is the same step), in the one
+        need set of the plan's device actions its platform serves -- where its platform serves several, Bazel's reports
+        and the command's end settle it, as before."""
+        from fsla_devtools import needs
+
+        plan = self.plans.get(held.command)
+        if plan is None or not plan.actions or not held.step or held.program.endswith(TEST_PROGRAM) \
+                or request.get("retried"):
+            return
+        offers = [o for o in offers_of(held.properties) if o]
+        sets = [s for s in plan.actions if not needs.unmet([n for n in s.split("+") if n], offers)]
+        if len(sets) != 1 or held.step in plan.ran.get(sets[0], ()):
+            return
+        plan.ran.setdefault(sets[0], set()).add(held.step)
+        self._log("settle", {"command": plan.command, "ran": {sets[0]: 1}, "operation": held.operation,
+                             "remaining": plan.remaining()})
 
     def unschedule(self, request: dict) -> dict:
         """`unschedule`: the command ended; its plan goes."""
@@ -1915,7 +1971,7 @@ class Placer:
                                             program=s.program, pid=_pid(s.pid), command=s.command,
                                             memory=self.memory_units(self.entries[chosen.scheduler], s),
                                             card=chosen.card, quiet=s.quiet, affinity=key,
-                                            epoch=group.epoch if group is not None else 0)
+                                            epoch=group.epoch if group is not None else 0, step=s.digest)
         if int(request.get("attempt") or 0) > 0 and kind not in HERE:
             self._book(self.entries[chosen.scheduler]).note("retries", {
                 "operation": operation, "step": s.digest, "attempt": int(request["attempt"]),
@@ -1965,6 +2021,8 @@ class Placer:
             if cpu and held.command in self.plans:
                 self.plans[held.command].cpu_at = self.now()
                 self.plans[held.command].cpu_ops.discard(operation)
+            elif not cpu and held.command in self.plans:
+                self._ran(held, request)
             cut = self._cut(held, request)
             del self.reserved[operation]
             group = self.groups.get(held.affinity)
@@ -2257,7 +2315,7 @@ __all__ = ["BUILDBUDDY", "COMMAND_HEADER", "CPU_CLASS", "GPU_CLASS", "DEFAULT_ST
            "ROUTER_COMMAND",
            "SOCKET", "Step", "DRAIN_SECS", "PLACE_ANSWER_SECS", "ask",
            "TIME_VALUE_HEADER", "IMAGE_REBUILD_SECS", "cold_medians", "start_medians", "command_flags", "idle_hold_flags",
-           "needs_of",
+           "needs_of", "offers_of", "TEST_PROGRAM",
            "overdue_ends", "pid_alive", "program_class", "queue_wait", "reconcile", "serve", "socket_path", "spawn",
            "step_timeout", "time_value", "urgency_flags"]
 
