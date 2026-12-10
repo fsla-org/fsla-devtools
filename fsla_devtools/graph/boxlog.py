@@ -13,9 +13,13 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
   and `pid` (its front door's process, `placement.PID_HEADER`), `timeout_s`; `done` ends it (`outcome`, `duration_s`);
   and `idle_hold_s`: the idle hold its command asked (`--gpu_idle_hold_min`, logged in seconds; null where it asked none);
 - `start`: a box started on demand for a step (the placer's; the command's output announces it);
+- `schedule`, `settle`, `plan_end`: a command's plan (the machine scheduler's, `placement.Placer.schedule`): its
+  `command`, `pid` and `gpu`, each need set's `count` and the executors serving it (`served_by`); Bazel's report of some
+  done (`settled`, and the `remaining` by need set); the plan let go (`released`: `ended`, `client_gone`, `expired`);
 - `box`: a box's lifecycle, each its `event` with `provider`, `box` (its id) and `name`:
   `start` (`command`, `pid`, `minutes`; `resumed` for a stopped box resumed), `ready` (its worker registered), `idle`
-  (`since`, `hold`: no action in flight since then, stopped at the hold) and `busy`, `stop` (its disk kept: `dollars`
+  (`since`, `hold`: no action in flight since then, stopped at the hold) and `busy`, `held` (`commands`: kept past its
+  hold for their planned GPU steps still to come, `HoldWatch.pending`), `stop` (its disk kept: `dollars`
   to date), and `end` (its session booked: `minutes`, `running_minutes`, `dollars`, `gone` once the provider's two
   reads agree it is; `by` `poll` where the router's poll (`fsla_devtools.graph.boxpoll`) found the provider no longer
   listing a box the log had up, and `estimated` where its dollars are the provider's rate over its minutes, not a
@@ -33,6 +37,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 NAME = "placements.jsonl"
@@ -107,6 +112,11 @@ class HoldWatch:
         self.where, self.at, self.asks = where, 0, []
         #: each operation's latest place (its time and executor) until its `done` on that executor (`placed`)
         self.open: dict[str, tuple[float, str]] = {}
+        #: THE COMMANDS' PLANS (the placer's `schedule`, `settle` and `plan_end` lines), by command: its front door's
+        #: process, its GPU steps left by need set and the executors serving each; and the executors each command's GPU
+        #: steps were placed on (`pending`)
+        self.plans: dict[str, dict] = {}
+        self.used: dict[str, set[str]] = {}
 
     def poll(self) -> None:
         try:
@@ -136,6 +146,10 @@ class HoldWatch:
                 except ValueError:
                     continue
                 self.open[str(r.get("operation"))] = (float(r["t"]), str(r.get("chosen")))
+                if r.get("command") and not r.get("cpu"):
+                    self.used.setdefault(str(r["command"]), set()).add(str(r.get("chosen")))
+            elif b'"op": "schedule"' in line or b'"op": "settle"' in line or b'"op": "plan_end"' in line:
+                self._plan(line)
             if b'"op": "place"' in line and b'"idle_hold_s": null' not in line and b'"idle_hold_s"' in line:
                 try:
                     r = json.loads(line)
@@ -143,6 +157,42 @@ class HoldWatch:
                     continue
                 if r.get("idle_hold_s") is not None:
                     self.asks.append((r["t"], r.get("box"), int(r["idle_hold_s"])))
+
+    def _plan(self, line: bytes) -> None:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            return
+        command = str(r.get("command") or "")
+        if r.get("op") == "schedule":
+            gpu = r.get("gpu") or {}
+            self.plans[command] = {"pid": int(r.get("pid") or 0), "remaining": {s: int(v["count"]) for s, v in gpu.items()},
+                                   "served": {s: list(v.get("served_by") or []) for s, v in gpu.items()}}
+        elif r.get("op") == "settle" and command in self.plans:
+            self.plans[command]["remaining"] = {s: int(n) for s, n in (r.get("remaining") or {}).items()}
+        elif r.get("op") == "plan_end":
+            self.plans.pop(command, None)
+            self.used.pop(command, None)
+
+    def pending(self, scheduler: str, alive: Callable[[int], bool] | None = None) -> list[str]:
+        """THE COMMANDS THAT STILL HAVE GPU STEPS TO COME FOR THIS BOX (the machine scheduler's plans): each living
+        command (its front door's process exists, its plan not let go) that has placed a GPU step on `scheduler` (an
+        executor: `NEBIUS_0`) and has planned steps not yet done of a need set that executor serves. Its minder does not
+        end the box at its idle hold while one does (`gpu.mind`)."""
+        from fsla_devtools.graph import placement
+
+        self.poll()
+        alive = alive or placement.pid_alive
+        out = []
+        for command, plan in list(self.plans.items()):
+            if scheduler not in self.used.get(command, ()):
+                continue
+            if not any(n > 0 and scheduler in plan["served"].get(s, []) for s, n in plan["remaining"].items()):
+                continue
+            if plan["pid"] and not alive(plan["pid"]):
+                continue
+            out.append(command)
+        return sorted(out)
 
     def placed(self, scheduler: str, now: float | None = None) -> int:
         """The steps placed on `scheduler` (an executor: `NEBIUS_0`) within `PLACED_SECS` whose `done` has not come: work
@@ -185,8 +235,12 @@ def current(records: list[dict], now: float | None = None) -> list[dict]:
                 b["state"], b["idle_since"], b["hold"] = "idle", r.get("since"), r.get("hold")
             elif what == "busy":
                 b["state"], b["idle_since"] = "busy", None
+                b.pop("held_for", None)
+            elif what == "held":
+                b["held_for"] = list(r.get("commands") or [])
             elif what == "stop":
                 b["state"], b["idle_since"], b["dollars"] = "stopped", None, r.get("dollars")
+                b.pop("held_for", None)
                 b["stopped_at"] = r["t"]
             elif what == "end" and r.get("gone", True):
                 del boxes[key]
@@ -213,6 +267,8 @@ def report(as_json: bool = False, now: float | None = None) -> int:
         print(f"gpu: {b['provider']} box {b['box']} ({b['name']}): {b['state']}{idle}"
               + (f"; stopped {(time.time() - b['stopped_at']) / 3600:.1f} h ago" if b["state"] == "stopped"
                  and b.get("stopped_at") else "")
+              + (f"; kept past its hold for the GPU steps still to come of command {', '.join(b['held_for'])}"
+                 if b.get("held_for") else "")
               + ("; FOUND BY THE POLL, started by no command of the router's" if b.get("found") else "") + "; started "
               f"{time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime(b['started']))} by command {b.get('command')} (pid "
               f"{b.get('pid')})" + (f"; ${b['dollars']:.2f} so far" if b.get("dollars") is not None else ""))

@@ -151,6 +151,9 @@ RESERVE_GRACE_SECS = 600
 #: cancelled step can be lost (its connection to the placer refused, EAGAIN, when a burst filled the socket's backlog:
 #: 482 reports lost on 2026-12-02, 28 holds never ended) -- the processes looked at again at most this often, seconds
 CLIENT_LOOK_SECS = 5.0
+#: A COMMAND'S PLAN whose front door never let it go nor exited (`Placer.schedule`) goes after this many seconds: a day,
+#: longer than any box lives (its `minutes`' cap)
+PLAN_MAX_SECS = 86400
 #: the placer's socket accepts this many waiting connections (the stream server's own is 5, which a burst of placements
 #: overflows: the fork's connect then fails at once and its `done` is lost)
 BACKLOG = 1024
@@ -269,6 +272,24 @@ class Reserved:
     #: its affinity key (`router.AFFINITY`), "" where it states none, and its group's epoch when it was placed
     affinity: str = ""
     epoch: int = 0
+
+
+@dataclass
+class Plan:
+    """ONE COMMAND'S PLAN (`Placer.schedule`): its front door's process, when it was recorded, and its GPU steps by need
+    set -- each set's planned count, how many Bazel has reported done (`settle`), and the executors that serve it."""
+
+    command: str
+    pid: int
+    at: float
+    steps: dict = field(default_factory=dict)
+    settled: dict = field(default_factory=dict)
+    served: dict = field(default_factory=dict)
+
+    def remaining(self) -> dict[str, int]:
+        """Each need set's steps not yet done, the sets with none left omitted."""
+        left = {s: n - self.settled.get(s, 0) for s, n in self.steps.items()}
+        return {s: n for s, n in left.items() if n > 0}
 
 
 @dataclass
@@ -923,6 +944,8 @@ class Placer:
         #: when each group was first placed (a start that failed since is its box never come)
         self.group_at: dict[str, float] = {}
         self.faults: dict[str, tuple[float, str]] = {}
+        #: THE PLANS of the commands that scheduled their GPU steps, by command id (`schedule`)
+        self.plans: dict[str, Plan] = {}
         #: each step's attempts that ended without a result, by its command's digest: (when, the fault), the latest
         #: `MAX_RETRIES` + 1 kept, cleared by a result
         self.step_faults: dict[str, list[tuple[float, str]]] = {}
@@ -1480,7 +1503,8 @@ class Placer:
     def handle(self, request: dict) -> dict:
         op = request.get("op")
         handler = {"place": self.place, "check": self.check, "done": self.done, "drain": self.drain,
-                   "reap": self.reap}.get(op)
+                   "reap": self.reap, "schedule": self.schedule, "settle": self.settle,
+                   "unschedule": self.unschedule}.get(op)
         if handler is None:
             return {"refused": f"the placer has no op {op!r}"}
         if op == "place" and not int(request.get("attempt") or 0):
@@ -1541,6 +1565,13 @@ class Placer:
                                "outcome": "released", "box": held.kind, "released": why,
                                "worst_usd": round(held.worst, 4), "pid": held.pid})
         self.reserved.next_until = min((r.until for r in self.reserved.values()), default=float("inf"))
+        if looked:
+            #: A PLAN GOES AS A HOLD GOES: its command's front door gone, or past `PLAN_MAX_SECS`
+            for command, plan in list(self.plans.items()):
+                if plan.pid and gone.setdefault(plan.pid, not self.alive(plan.pid)):
+                    self._end_plan(command, "client_gone")
+                elif now - plan.at > PLAN_MAX_SECS:
+                    self._end_plan(command, "expired")
         return let_go
 
     def reap(self, request: dict) -> dict:
@@ -1551,6 +1582,80 @@ class Placer:
         for held in self.reserved.values():
             holding[held.scheduler] = round(holding.get(held.scheduler, 0.0) + held.worst, 2)
         return {"released": len(let_go), "operations": let_go[:50], "in_flight": len(self.reserved), "holding": holding}
+
+    # -- the machine scheduler: a command's plan ------------------------------------------------------------------
+
+    def boxes_serving(self, need_set: str) -> list[str]:
+        """The boxes' executors (providers' schedulers) one of whose platforms offers every need of `need_set` (the
+        front door's name of it: its needs joined by `+`), by the one capability match (`fsla_devtools.needs.unmet`)."""
+        from fsla_devtools import needs
+        from fsla_devtools.graph import platforms, router
+
+        asked = [n for n in need_set.split("+") if n]
+        out = []
+        for scheduler, entry in self.entries.items():
+            if entry["kind"] in HERE:
+                continue
+            for p in entry.get("platforms") or []:
+                props = p["properties"]
+                offers = [props.get(router.ARCH_PROPERTY)] + [g for g in platforms.GRANTS if props.get(g) == router.GRANTED]
+                if not needs.unmet(asked, [o for o in offers if o]):
+                    out.append(scheduler)
+                    break
+        return out
+
+    def schedule(self, request: dict) -> dict:
+        """THE MACHINE SCHEDULER'S `schedule` (Blake, 2026-11-29): the front door's plan of one command, sent before it
+        hands the command to Bazel. `{"probe": true}` answers whether any executor is a box (where none is, a plan
+        changes nothing and the front door asks no query). A run's (`"destination": "terminal"`, its `steps` each a
+        `label` and its `needs`) is validated alone: its program starts on the terminal, which offers no capability
+        (`fsla_devtools.needs.TERMINAL`), so a need refuses it. A build's or test's (`steps`: each need set's count of
+        GPU steps) is recorded, each set with the boxes that serve it, until the command lets it go (`unschedule`), its
+        front door is gone or `PLAN_MAX_SECS` pass (`_expire`)."""
+        from fsla_devtools import needs
+
+        if request.get("probe"):
+            return {"boxes": any(e["kind"] not in HERE for e in self.entries.values())}
+        if request.get("destination") == "terminal":
+            for step in request.get("steps") or []:
+                lacking = needs.unmet(step.get("needs") or [], needs.TERMINAL)
+                if lacking:
+                    return {"refused": f"`bazel run` starts {step.get('label')} on the terminal, which offers no "
+                                       f"capability, and it needs {', '.join(lacking)}: what needs a device is an "
+                                       "action (a test, a device action), never a program `bazel run` starts"}
+            return {"planned": 0}
+        command = str(request.get("command") or "")
+        if not command:
+            return {"refused": "a plan names its command (the front door's id)"}
+        steps = {str(s): int(n) for s, n in (request.get("steps") or {}).items() if int(n) > 0}
+        plan = Plan(command, _pid(request.get("pid")), self.now(), steps,
+                    served={s: self.boxes_serving(s) for s in steps})
+        self.plans[command] = plan
+        self._log("schedule", {"command": command, "pid": plan.pid,
+                               "gpu": {s: {"count": n, "served_by": plan.served[s]} for s, n in steps.items()}})
+        return {"planned": sum(steps.values()), "served": plan.served}
+
+    def settle(self, request: dict) -> dict:
+        """`settle`: Bazel reported some of a command's planned steps done (the front door reads its Build Event
+        Protocol: a test's summary, cached runs among them; a target's completion), counted by need set."""
+        plan = self.plans.get(str(request.get("command") or ""))
+        if plan is None:
+            return {}
+        for s, n in (request.get("settled") or {}).items():
+            if s in plan.steps:
+                plan.settled[s] = min(plan.steps[s], plan.settled.get(s, 0) + int(n))
+        self._log("settle", {"command": plan.command, "settled": request.get("settled"), "remaining": plan.remaining()})
+        return {"remaining": plan.remaining()}
+
+    def unschedule(self, request: dict) -> dict:
+        """`unschedule`: the command ended; its plan goes."""
+        self._end_plan(str(request.get("command") or ""), "ended")
+        return {}
+
+    def _end_plan(self, command: str, why: str) -> None:
+        plan = self.plans.pop(command, None)
+        if plan is not None:
+            self._log("plan_end", {"command": command, "pid": plan.pid, "released": why, "remaining": plan.remaining()})
 
     def step(self, request: dict) -> Step:
         """The step a place request asks about (`Step`): CPU work where it carries no GPU architecture or is a test's
@@ -2034,7 +2139,8 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
 
 
 __all__ = ["BUILDBUDDY", "COMMAND_HEADER", "CPU_CLASS", "GPU_CLASS", "DEFAULT_STEP_SECS", "DESK", "HEADERS", "History",
-           "IDLE_HOLD_HEADER", "MAX_RETRIES", "Option", "PID_HEADER", "Placer", "Prices", "QUIET", "ROUTER_COMMAND",
+           "IDLE_HOLD_HEADER", "MAX_RETRIES", "Option", "PID_HEADER", "PLAN_MAX_SECS", "Placer", "Plan", "Prices", "QUIET",
+           "ROUTER_COMMAND",
            "SOCKET", "Step", "DRAIN_SECS", "PLACE_ANSWER_SECS", "ask",
            "TIME_VALUE_HEADER", "IMAGE_REBUILD_SECS", "cold_medians", "start_medians", "command_flags", "idle_hold_flags",
            "needs_of",

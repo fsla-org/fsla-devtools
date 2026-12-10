@@ -1120,6 +1120,9 @@ def mind(kind: str | None = None) -> int:
     if not first:
         return 0
     box, since, said = first["box"]["id"], time.time(), None
+    #: THE LEASE THE BOX'S OWN GUARD HOLDS while a command's planned GPU steps keep it (`boxlog.HoldWatch.pending`): the
+    #: hold last written to the box for it, and the commands it was kept for
+    lease, kept_for = None, []
     #: the idle holds commands asked, from the router's log (`--gpu_idle_hold_min`)
     watch = boxlog.HoldWatch()
     shown, shown_busy = "unset", None
@@ -1176,16 +1179,36 @@ def mind(kind: str | None = None) -> int:
                     state["cold"], state["cold_starts"] = sample["secs"], [*state.get("cold_starts", []), sample]
                     write_state(state, name)
                 print(f"gpu: the {name} box's cold start {sample}", flush=True)
+        idle = time.time() - max(since, marks["last"] or 0.0)
+        #: A COMMAND'S GPU STEPS STILL TO COME (the machine scheduler's plans): a living command that has used this box
+        #: and has planned steps not yet done that it serves keeps it past its idle hold -- while what is left of its
+        #: life and money covers one more hold (`bound`) -- and the box's own guard one hold ahead of its idle time, a
+        #: lease this minder renews (a sandbox that ends itself reads the same file): a desk gone stops the renewal,
+        #: and the guard ends the box a hold after
+        #: (a busy box is no idle one: its lease, where it holds one, stands until it is idle again)
+        pending = [] if marks["busy"] else watch.pending(entry.get("scheduler", ""))
+        kept = bool(pending) and bound > hold
+        if kept:
+            if lease is None or lease - idle < hold / 2:
+                lease = int(idle + hold)
+                write_hold(settings, state["box"]["address"], lease)
+            if pending != kept_for:
+                boxlog.event("held", kind, box, state["box"].get("name", ""), commands=pending, idle=round(idle),
+                             hold=hold)
+                kept_for = pending
+        elif lease is not None and not marks["busy"]:
+            #: the last planned step came (or the command ended): the box's own guard holds its hold again
+            write_hold(settings, state["box"]["address"], hold)
+            lease, kept_for = None, []
         if getattr(provider, "ends_idle", False):
             #: it ends itself; the minder watches for its end (`settle_gone`), so its state never outlives it
             continue
-        idle = time.time() - max(since, marks["last"] or 0.0)
         #: a command's hold of none waits for an action that began after the ask (the box's first step is still to come)
         waiting = bool(asked and asked[0] == 0 and (marks["last"] or 0.0) < asked[1])
         #: A STEP PLACED ON THE BOX, NOT YET BEGUN THERE (T404, `boxlog.PLACED_SECS`): in flight, though the box shows no
         #: action yet -- stopping the box under it sends it to another box and a cold start
         placed = watch.placed(entry.get("scheduler", ""))
-        if not marks["busy"] and idle >= hold and not waiting and not placed:
+        if not marks["busy"] and idle >= hold and not waiting and not placed and not kept:
             print(f"gpu: the {name} box {box} idle {idle:.0f} s, its hold {hold} s: "
                   f"{'stopping' if provider.stops else 'destroying'} it", flush=True)
             with host.file_lock(_lock(name), label="gpu mind"):

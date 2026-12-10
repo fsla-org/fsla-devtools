@@ -51,6 +51,11 @@ serves every lock): started on demand where none answers, as the user where no s
 connection to it held for the command's whole run (the Bazel it execs inherits it), so it idles out only between
 commands; `bazel --agent status|start|stop|rule` reads, starts or retires it, or prints its sudoers rule and install.
 
+It sends THE COMMAND'S PLAN to the router's machine scheduler (`fsla_devtools.graph.plan`): before a build or a test,
+its GPU steps by need set, from Bazel's own query, settled as Bazel's Build Event Protocol reports them done and let go
+at the command's end, so a box the command uses is not ended while it has GPU steps to come; before a run, its target's
+needs, which the terminal never meets (the run is refused).
+
 It runs HEAVY WORK THAT IS NO BAZEL ACTION (`heavy`): `bazel --heavy [-C DIR] -- <command...>` runs a command
 -- a cargo build of the NativeLink fork, which builds outside Bazel -- as an action runs: the quiet lock shared,
 niced, and under "machine" inside the build's slice, so its memory is the builds' budget's.
@@ -102,7 +107,7 @@ from pathlib import Path
 
 from fsla_devtools import agent, config, pinned
 from fsla_devtools.disk import contents, downloads, floor, stale, worktrees
-from fsla_devtools.graph import build_limit, bundle, devices, epochs, placement, platforms, router, warmup
+from fsla_devtools.graph import build_limit, bundle, devices, epochs, placement, plan, platforms, router, warmup
 
 #: the commands whose whole run is a build, and those whose build comes before a phase that holds no lock
 BUILDS = ("build",)
@@ -345,11 +350,18 @@ def announcement(record: dict) -> str:
             f"it needs {', '.join(record.get('needs') or [])}; named {record.get('box')}\n")
 
 
+def held(record: dict) -> str:
+    """The line a box kept past its idle hold for this command's planned GPU steps is announced by (a "held" box event)."""
+    return (f"gpu: the {record.get('provider')} box {record.get('name') or record.get('box')} stays up past its idle hold "
+            f"({record.get('hold')} s): this command has GPU steps still to come\n")
+
+
 class Announcer(threading.Thread):
     """Prints, on the command's own output, each box the router starts on demand for a step of this command: the
     placer's log (`placements.jsonl`) read from where it was at the command's start, the "start" records naming
     `command` (the id the front door sent in `placement.COMMAND_HEADER`), and, where the command asked an idle hold,
-    the hold in force the box's minder logs for a provider its steps were placed on (`placement.hold_in_force`)."""
+    the hold in force the box's minder logs for a provider its steps were placed on (`placement.hold_in_force`); and a
+    box its minder keeps past its idle hold for this command's planned GPU steps still to come (`held`)."""
 
     def __init__(self, command: str, out, log: Path | None = None):
         super().__init__(daemon=True)
@@ -360,7 +372,7 @@ class Announcer(threading.Thread):
         #: the idle hold this command asked of each provider its steps were placed on (a "place" record's `idle_hold_s`),
         #: and the holds in force already printed
         self.asked: dict[str, int] = {}
-        self.said: set[tuple[str, int]] = set()
+        self.said: set[tuple[str, object]] = set()
 
     def poll(self) -> None:
         try:
@@ -383,6 +395,11 @@ class Announcer(threading.Thread):
                 elif record.get("op") == "place" and record.get("command") == self.command:
                     if record.get("idle_hold_s") is not None and record.get("box"):
                         self.asked[router.kind_of_name(str(record["box"]))] = int(record["idle_hold_s"])
+                elif record.get("op") == "box" and record.get("event") == "held" \
+                        and self.command in (record.get("commands") or []) and ("held", record.get("box")) not in self.said:
+                    self.said.add(("held", record.get("box")))
+                    self.out.write(held(record).encode())
+                    self.out.flush()
                 elif record.get("op") == "box" and record.get("event") == "hold" and record.get("provider") in self.asked:
                     key = (record["provider"], int(record["hold"]))
                     if key not in self.said:
@@ -655,6 +672,13 @@ def main(argv: list[str], workspace: Path) -> int:
     head = [real, *startup, *build_limit.startup(workspace), f"--bazelrc={machine_rc()}", f"--bazelrc={GATE_RC}",
             *([f"--bazelrc={own}"] if own else [])]
     build_limit.hold(workspace, head, command)
+    if command in RUNS:
+        #: THE MACHINE SCHEDULER'S CHECK OF A RUN (`plan.check_run`): its program starts on the terminal, which offers
+        #: no capability, so a run target that declares a need is refused before Bazel builds it
+        refused = plan.check_run(head, rest, workspace)
+        if refused:
+            print(f"front door: {refused}", file=sys.stderr, flush=True)
+            return 2
     if command in BUILDS or command in TESTS:
         def restart(keys: list[str]) -> list[str]:
             """The head again, the workspace's rc rewritten with the keys' epochs one on."""
@@ -662,5 +686,10 @@ def main(argv: list[str], workspace: Path) -> int:
             workspace_rc(workspace)  #: the same file, rewritten: the client reads it again
             return head
 
-        return building(head, command, rest, announce, restart if own else None)
+        #: THE COMMAND'S PLAN (`plan.begin`): its GPU steps by need set, sent to the router's scheduler before Bazel
+        #: runs it, settled as Bazel reports them done and let go at its end
+        planned = plan.begin(head, command, rest, announce, os.getpid(), workspace) if announce else None
+        with planned or contextlib.nullcontext():
+            return building(head, command, [*rest, *(planned.flags if planned else [])], announce,
+                            restart if own else None)
     os.execv(real, [*head, *([command] if command else []), *rest])
