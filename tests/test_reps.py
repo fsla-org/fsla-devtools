@@ -1,9 +1,18 @@
 """AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools.timing.reps`): warmed outside the profiler's region, each rep its reset
 (after the first call), its prepare and, where asked, an L2 flush before its launch, each call alone inside the region, then
-the entry's collect; an entry without a launch is refused. `torch` is a stand-in that logs, so no test needs a GPU."""
+the entry's collect; an entry without a launch is refused; one warm-up call traced, the conditions naming the kernel it launched
+(one: `kernel`; several or none: `kernels`) and written to the file `WARPLINE_CONDITIONS` names. `torch` is a stand-in that logs and
+the tracer a fake, so no test needs a GPU."""
+import contextlib
+import io
+import json
+import os
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from fsla_devtools.timing import Timed
 
@@ -44,18 +53,77 @@ class Reps(unittest.TestCase):
         got = run_reps(self.timed(ready=lambda n: self.log.append(f"ready {n}"),
                                   prepare=lambda i: self.log.append(f"prepare {i}"),
                                   collect=lambda out: self.log.append(f"collect {out}")),
-                       reps=2, warmup=1, flush=True, out="dir")
-        self.assertEqual(got, {"reps": 2, "warmup": 1, "flush": "l2"})
-        self.assertEqual(self.log, ["launch", "ready 2", "reset", "prepare 0", "flush", "region", "launch", "end",
+                       reps=2, warmup=1, flush=True, out="dir", trace=self.tracer(["k"]))
+        self.assertEqual(got, {"reps": 2, "warmup": 1, "flush": "l2", "kernel": "k"})
+        self.assertEqual(self.log, ["trace", "launch", "ready 2", "reset", "prepare 0", "flush", "region", "launch", "end",
                                     "reset", "prepare 1", "flush", "region", "launch", "end", "collect dir"])
 
     def test_a_profiled_run_is_asked_for_no_flush_and_an_entry_without_a_launch_is_refused(self):
         from fsla_devtools.timing.reps import run_reps
 
-        run_reps(self.timed(), reps=1, warmup=0)
-        self.assertEqual(self.log, ["region", "launch", "end"])
+        run_reps(self.timed(), reps=1, warmup=1, trace=self.tracer([]))
+        self.assertEqual(self.log, ["trace", "launch", "reset", "region", "launch", "end"])
         with self.assertRaisesRegex(ValueError, "no launch"):
             run_reps(Timed(call=lambda: None, built={}, instrument="x"), reps=1)
+
+    def test_the_traced_warm_up_is_the_first_call_and_no_rep(self):
+        from fsla_devtools.timing.reps import run_reps
+
+        run_reps(self.timed(), reps=1, warmup=3, trace=self.tracer(["k"]))
+        self.assertEqual(self.log, ["trace", "launch", "reset", "launch", "reset", "launch", "reset", "region", "launch", "end"])
+        self.log.clear()
+        run_reps(self.timed(), reps=1, warmup=0, trace=self.tracer(["k"]))
+        self.assertEqual(self.log[:2], ["trace", "launch"])
+        self.assertEqual(self.log.count("region"), 1)
+
+    def test_one_launched_kernel_is_named_several_are_listed_and_none_is_an_empty_list(self):
+        from fsla_devtools.timing.reps import run_reps
+
+        got = lambda names: run_reps(self.timed(), reps=1, warmup=1, trace=self.tracer(names))
+        self.assertEqual(got(["void a::k<2>(A)"])["kernel"], "void a::k<2>(A)")
+        two = got(["a", "b"])
+        self.assertNotIn("kernel", two)
+        self.assertEqual(two["kernels"], ["a", "b"])
+        none = got([])
+        self.assertNotIn("kernel", none)
+        self.assertEqual(none["kernels"], [])
+
+    def tracer(self, names):
+        def trace(call):
+            self.log.append("trace")
+            call()
+            return names
+
+        return trace
+
+    def run_main(self, env):
+        from fsla_devtools.timing import reps
+
+        conditions = {"reps": 1, "warmup": 1, "flush": None, "kernel": "k"}
+        pool = mock.Mock()
+        worker = mock.Mock(ask=mock.Mock(return_value={"conditions": conditions}))
+        entry = {"cells": ["c"], "executor": "e", "params": {}, "binds": [], "owner": "o"}
+        cell = {"name": "n", "data": {}, "params": {}}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env(tmp), clear=False), \
+                mock.patch("fsla_devtools.timing.pool.Pool", return_value=pool), \
+                mock.patch("fsla_devtools.timing.session._worker", return_value=worker), \
+                mock.patch("fsla_devtools.timing.session._read", side_effect=lambda r, p: entry if p == "e.json" else cell), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            if "WARPLINE_CONDITIONS" not in env(tmp):
+                os.environ.pop("WARPLINE_CONDITIONS", None)
+            code = reps.main(["--runfiles", tmp, "--entry", "e.json", "--reps", "1", "--out", f"{tmp}/out"])
+            written = Path(tmp, "conditions.json")
+            return code, json.loads(printed.getvalue()), json.loads(written.read_text()) if written.exists() else None
+
+    def test_main_writes_the_conditions_to_the_file_the_environment_names(self):
+        code, printed, written = self.run_main(lambda tmp: {"WARPLINE_CONDITIONS": f"{tmp}/conditions.json"})
+        self.assertEqual((code, written), (0, printed))
+        self.assertEqual(written["kernel"], "k")
+
+    def test_main_writes_no_file_where_the_environment_names_none(self):
+        code, printed, written = self.run_main(lambda tmp: {})
+        self.assertEqual((code, written), (0, None))
+        self.assertEqual(printed["kernel"], "k")
 
 
 if __name__ == "__main__":

@@ -107,7 +107,15 @@ build's rows allocated before any region), before each rep its reset, its `prepa
 flush (a profiler that flushes its own caches is asked for none), then THE CALL ALONE inside the profiler's region
 (`cudaProfilerStart` / `Stop`, a range a rep: a reset's fills and a flush's kernel are no part of what an instrument
 profiles, so a kernel's session profiles that kernel's launch and no other), then its
-`collect(dir)` -- and prints the run's conditions. An entry run so exposes its call untimed (`Timed.launch`); a stamped
+`collect(dir)` -- and prints the run's conditions. THE KERNEL IT LAUNCHED: the first warm-up call (one is traced even where none
+is asked for) runs under the stopwatch's own activity tracing (`stopwatch.launched_names`: the tracer, its warm launch and the
+filter of `Traced`), outside the profiler's region and no rep, and the conditions name what it launched: `"kernel": NAME` where
+exactly one kernel ran, else `"kernels": [NAMES]` (several, or none) and no `kernel`. The name is torch's tracing's, the
+demangled form CUPTI gives (`void ns::k<fsla::arch::Build{900}, 2>(ns::Args, unsigned char const*)`: a `void ` before a
+template's instance, `Build{900}` without a cast, `unsigned char const*`), which is warpline's `ncu.static_place` form already
+(`static_place` leaves it as it is, and `same_kernel` takes it as given), so it is written as torch gives it. Where the
+environment's `WARPLINE_CONDITIONS` names a file, the conditions are also written to it as JSON (never a path not given), so
+warpline takes a stamped-only run's place from `kernel`. An entry run so exposes its call untimed (`Timed.launch`); a stamped
 build's entry binds its rows in `prepare` and writes its records in `collect`. warpline's session runs it under its
 instruments, so an inspected rep is a timed rep's.
 
