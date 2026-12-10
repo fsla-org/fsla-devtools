@@ -29,7 +29,6 @@ from fake_reach import declared
 
 from fsla_devtools import config, pinned
 from fsla_devtools.graph import box_nebius, box_sandbox, boxes, boxlog, gpu, platforms, router
-from fsla_devtools.graph import worker as worker_module
 
 IDENT = "NVIDIA H100 80GB HBM3 / 580"
 SHARED = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [],
@@ -402,12 +401,9 @@ class Configs(_Box):
     def test_the_box_s_worker_reads_the_router_through_the_tunnel_and_offers_each_platform(self):
         entry = gpu.provider_entry(router.settings())
         out = gpu.worker_config(entry)
-        #: T157: the box's directory cache, beside its work directory on the same disk, half the CAS's bound
+        #: no directory cache: each input hard-linked from the box's store (docs/specs/router/worker.md#the-input-staging)
         local = out["workers"][0]["local"]
-        self.assertEqual(local["directory_cache"], {
-            "max_entries": 20000, "max_size_bytes": int(
-                gpu.BOX_CAS_GB // 2 * 1024**3 / worker_module.DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
-            "cache_root": f"{gpu.BOX_ROOT}/directory_cache", "experimental_subtree_caching": True})
+        self.assertNotIn("directory_cache", local)
         port = entry["worker_port"]
         #: the router serves exactly that port: the worker API and its own CAS and AC
         served = {s["listener"]["http"]["socket_address"]: s["services"]
@@ -1572,6 +1568,64 @@ class Lifecycle(_Box):
         #: stopped only at the third look, once nothing was placed on it
         self.assertIn(("stop", "vm-1"), self.fake.calls)
         self.assertEqual(next(polls, "spent"), "spent")
+
+    def test_the_minder_keeps_a_box_up_while_a_command_that_used_it_has_planned_gpu_steps_to_come(self):
+        #: the measured device run (2026-12-09): the box its steps ran on was ended by its 5-minute hold in a gap between
+        #: bursts, with over 150 of the command's GPU steps still to come, and two more boxes were started for them
+        self.assertEqual(gpu.start(30), 0)
+        now = int(time.time())
+        self.ssh.return_value = mock.Mock(returncode=0, stdout=f"\n{now - 5000}\n\n{now}\n", stderr="")
+        looks = iter([["4e2fac59558a"], ["4e2fac59558a"], []])
+        clock = iter(range(now, now + 10**6, 400))
+        with mock.patch.object(boxlog.HoldWatch, "pending", lambda self, scheduler, alive=None: next(looks)), \
+                mock.patch.object(boxlog.HoldWatch, "placed", lambda self, scheduler, now=None: 0), \
+                mock.patch.object(gpu, "hold_bound", lambda *a, **k: 10**6), \
+                mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
+                mock.patch.object(gpu, "close_tunnel"):
+            self.assertEqual(gpu.mind(), 0)
+        #: stopped only at the third look, once no planned step was to come
+        self.assertIn(("stop", "vm-1"), self.fake.calls)
+        self.assertEqual(next(looks, "spent"), "spent")
+        #: the box's own guard held a lease one hold past its idle time while it was kept, then its hold again
+        holds = [int(c.args[2].split("echo ")[1].split(" >")[0]) for c in self.ssh.call_args_list
+                 if boxes.HOLD_FILE in c.args[2]]
+        self.assertGreater(max(holds), holds[-1] + 1000)
+        held = [r for r in boxlog.read() if r["event"] == "held"]
+        self.assertEqual([r["commands"] for r in held], [["4e2fac59558a"]])
+        #: `bazel --gpu boxes` says why the box is up while it is kept, and no more once it stopped
+        records = boxlog.read()
+        upto = next(i for i, r in enumerate(records) if r["event"] == "held") + 1
+        self.assertEqual(boxlog.current(records[:upto], time.time())[0]["held_for"], ["4e2fac59558a"])
+        self.assertNotIn("held_for", boxlog.current(records, time.time())[0])
+
+    def test_a_command_that_never_used_the_box_or_whose_plan_is_done_keeps_nothing(self):
+        log = Path(self.tmp.name) / "plans.jsonl"
+        rows = [{"t": 1, "op": "schedule", "command": "c1", "pid": 11,
+                 "gpu": {"sm_90a": {"count": 3, "served_by": ["NEBIUS_0", "MODAL_1"]},
+                         "sm_86": {"count": 2, "served_by": []}}},
+                {"t": 2, "op": "place", "operation": "o1", "chosen": "NEBIUS_0", "command": "c1", "cpu": False},
+                {"t": 2, "op": "place", "operation": "o2", "chosen": "BUILDBUDDY", "command": "c1", "cpu": True},
+                {"t": 3, "op": "schedule", "command": "c2", "pid": 12,
+                 "gpu": {"sm_90a": {"count": 1, "served_by": ["NEBIUS_0"]}}}]
+        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        watch = boxlog.HoldWatch(log)
+        alive = {11: True, 12: True}
+        #: c2 never placed a GPU step on the box; c1's CPU step went elsewhere
+        self.assertEqual(watch.pending("NEBIUS_0", alive.get), ["c1"])
+        self.assertEqual(watch.pending("MODAL_1", alive.get), [])
+        with open(log, "a") as f:
+            f.write(json.dumps({"t": 4, "op": "settle", "command": "c1", "remaining": {"sm_86": 2}}) + "\n")
+        #: what is left needs no box this executor serves
+        self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
+        with open(log, "a") as f:
+            f.write(json.dumps({"t": 5, "op": "settle", "command": "c1", "remaining": {"sm_90a": 1}}) + "\n")
+        self.assertEqual(watch.pending("NEBIUS_0", alive.get), ["c1"])
+        alive[11] = False
+        self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
+        alive[11] = True
+        with open(log, "a") as f:
+            f.write(json.dumps({"t": 6, "op": "plan_end", "command": "c1", "released": "ended"}) + "\n")
+        self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
 
     def test_a_start_past_the_ceiling_rents_nothing(self):
         self.book.write_text(json.dumps({"ceiling": 1.0, "sessions": []}))

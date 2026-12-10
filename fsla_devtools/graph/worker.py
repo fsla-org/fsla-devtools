@@ -81,30 +81,6 @@ NEEDS_ENV = {"FSLA_GPU_ARCH": {"property": "gpu_arch"}, "FSLA_GPU_EXCLUSIVE": {"
 OWN_PORT = 50082
 HEALTH_PORT = 50081
 
-#: THE WORKER'S DIRECTORY CACHE (T157; NativeLink's `directory_cache`, every worker's one config): each input directory -- the
-#: venv, a tree artifact -- is laid out once per REAPI `Directory` digest under `<state>/directory_cache` (the work
-#: directory's sibling, so one filesystem) and hardlinked into each action's directory, not walked and linked file by
-#: file again; `experimental_subtree_caching` keys every subdirectory by its own digest, so a changed input leaves the
-#: venv's subtrees reused. Bounded by size, least recently used evicted first, entries counted at `DIRECTORY_CACHE_ENTRIES`;
-#: a cached file is a hardlink of the worker's CAS file, so the bound is the most the cache pins beyond the CAS's own
-#: bound, on the disk (`DIRECTORY_CACHE_DISK_PER_FILE_BYTE`). Not `experimental_readonly_input_mounts` (it needs NativeLink's
-#: own namespaces; ours are linux-sandbox's).
-DIRECTORY_CACHE_ENTRIES = 20000
-#: THE BOUND IS IN FILE BYTES, THE DISK IS NOT (2026-12-08): NativeLink's `max_size_bytes` counts each entry's files' sizes
-#: (their digests') and nothing else -- no directory inode, no rounding of a file up to a 4 KiB block -- so a cache at its
-#: bound held 7.93 GiB by its own records and 12.73 GiB by `du` (the venvs' tens of thousands of small files and
-#: directories), 1.6 times, and the desk's 8 GiB bound did not keep it under 8 GiB. The bound handed to NativeLink is the
-#: disk's, divided by this (1.6 and a margin: `directory_cache`), which keeps what the cache holds on the disk under the bound
-DIRECTORY_CACHE_DISK_PER_FILE_BYTE = 1.7
-
-
-def directory_cache(root: str, gb: int) -> dict:
-    """The `directory_cache` of a worker whose state folder is `root`, holding at most `gb` GiB (at least 1) on the disk."""
-    disk = max(1, int(gb)) * 1024**3
-    return {"max_entries": DIRECTORY_CACHE_ENTRIES, "max_size_bytes": int(disk / DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
-            "cache_root": f"{root}/directory_cache", "experimental_subtree_caching": True}
-
-
 GROUP = r"""#!/bin/bash
 # THE ACTION'S PROCESS GROUP (fsla_devtools.graph.worker.GROUP): CMD in a session and process group of its own, every
 # process of it killed at its end -- whatever ended it, a signal to this one included; CMD's exit code

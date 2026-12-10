@@ -160,10 +160,12 @@ sm_90a tiers read 6,563 MB from the router with an empty store and 115 MB after 
 from their origins, 6,685 MB stored): the interpreter ~83 MB, fsla's own files ~28 MB.
 
 **No page-cache read**: the cold first action's staging is the box's disk, not its page
-cache -- every input of a Bazel action is executable, so the worker writes each its own 0555 copy, and the copies and
-its directory cache are wiped at each worker start; on the 100 GiB network SSD (~60 MB/s read and write combined,
-measured on a resume) the 5.7 GB environment's read and write are
-~190 s, and a read of the whole CAS beside it (16.7 GB) only shared that ceiling, for minutes after the resume.
+cache -- every input of a Bazel action is executable, so the worker links each to its blob's one executable copy
+(`<cas>.exec/<digest>`, made once), one hard link a file and no directory cache ([the input
+staging](worker.md#the-input-staging)), and those copies are kept across a worker's start where the blob is still in the
+store at its size; where the store lacks the copies, on the 100 GiB network SSD (~60 MB/s read and write
+combined, measured on a resume) the 5.7 GB environment's read and write are ~190 s, and a read of the whole CAS beside
+it (16.7 GB) only shared that ceiling, for minutes after the resume.
 
 **Modal** (`fsla_devtools.graph.box_modal`; `samples/dev-config/modal/readers/router.json`; measured 2026-11-29). Its calls go through Modal's own client, run by that
 client's interpreter (`box_modal_sdk`), which reads its token from its own config. A box is a Modal Sandbox:
@@ -256,6 +258,10 @@ second: `gpu.hold_bound`). The minder stops a box that does not end itself -- it
 flight and none began for the hold -- a step the router placed on the box and that has not begun there yet (its inputs'
 survey, its scheduler's queue) is in flight, for `boxlog.PLACED_SECS` after its place (a box stopped 25 s after a
 step was placed on it sent the step to a second, new box and a cold staging); a Modal sandbox is given its hold at its start and ends itself at it.
+NO BOX IS ENDED BY ITS HOLD WHILE A LIVING COMMAND THAT USED IT HAS PLANNED GPU STEPS STILL TO COME that it serves ([the
+machine scheduler](scheduler.md#the-machine-scheduler), `boxlog.HoldWatch.pending`): its minder keeps it while what is
+left of its life and money covers one more hold, the box's own guard -- a sandbox's too -- a lease one hold past its
+idle time, renewed by the minder, and the hold after the command's last planned step is the one asked, as above.
 **What the placer prices a start at** (a new VM placed at 261 s on a mixed median took 535 s to start,
 245 s of it re-preparing the image a pin had changed). Each start is priced from the samples of its own kind alone
 (`placement.start_medians`): a resume of a stopped box (`resume_stopped`), a create from the image (`from_image`), and a
@@ -320,9 +326,11 @@ placer's own log extended rather than a SQLite beside it: each process that rent
 appends one whole line with one `O_APPEND` write, which needs no lock, and the front door already tails it. It holds each
 action placed (`place`: step digest, `program` its mnemonic, `needs`, the `box` provider and `chosen` executor, the
 `command` and `pid` that asked, the time, the idle hold it asked; `done` ends it) and each box's lifecycle (`box` lines:
-`start`, `ready`, `idle` since and its hold, `busy`, `hold`, `stop`, `end` with the session's minutes and dollars).
+`start`, `ready`, `idle` since and its hold, `busy`, `hold`, `held` with the commands its planned GPU steps keep it for,
+`stop`, `end` with the session's minutes and dollars), and each command's plan (`schedule`, `settle`, `plan_end`: [the
+machine scheduler](scheduler.md#the-machine-scheduler)).
 `bazel --gpu boxes [--json]` prints the boxes the log says are up now, each with its state (`starting`, `busy`, `idle`,
-`stopped`) and idle time, and flags one idle past its hold (its minder gone: its hold, the guard's 120 s margin, the guard's
+`stopped`), idle time and the commands it is kept for, and flags one idle past its hold (its minder gone: its hold, the guard's 120 s margin, the guard's
 30 s poll and the minder's 15 s, `boxlog.SLACK_SECS`); the machine's box watch reads it.
 <a id="the-router-polls"></a>THE ROUTER POLLS ITS PROVIDERS (Blake, 2026-12-01; `graph/boxpoll.py`): its supervisor reads each provider's listing every
 60 s (one API call, no money; the minute a box can run unlogged is under the 195 s at which a box is called abandoned) and

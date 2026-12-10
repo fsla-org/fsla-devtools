@@ -80,7 +80,7 @@ entrypoint holds the quiet lock (`fsla-host-agent hold`, `boxes.QUIET_HOLD`), ex
 **The settings follow the machine config**: the placer looks at the router's file (`readers/router.json`) at most every half second and, where it
 changed, reads it again (`Placer.reload`: whole first, a config it refuses leaving the one in use) -- a provider's
 prices, caps and book, BuildBuddy's plan, the desk's slots, the time value -- with no restart of the router; an
-executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`).
+executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`), and `schedule`, `settle` and `unschedule`, a command's plan of its GPU steps ([the machine scheduler](scheduler.md#the-machine-scheduler)).
 
 **A test's XML spawn** (Bazel's `generate-xml.sh`, run on the test's own platform with no timeout) is CPU
 work: its program, which the fork names in the place request, places it on the desk's worker as CPU work (every GPU
@@ -145,7 +145,10 @@ place inside the client's 10 s; a credits read, a price read and a history write
 **The runaway guards** (Blake asked how spend is bounded): the budget filter above; at most two retries of one step
 across providers (`placement.MAX_RETRIES`), only for an attempt that ended without a result -- a lost worker, no
 worker for 30 minutes, a store fault, a box whose start failed while the step waited -- each booked in its provider's
-book (`retries`); a non-zero exit is a result and a command's timeout is the step's own, never retried; every start's
+book (`retries`); a retry prefers an executor it has not tried only where the one it tried is gone (a box with no worker
+up and no start under way) or faulted (its filter refuses it), and otherwise takes the cheapest by the cost above, the
+tried one included (Blake, 2026-12-09, after three steps that faulted on a warm box costing $0.30 a step were placed on a
+cold start costing $1.76); a non-zero exit is a result and a command's timeout is the step's own, never retried; every start's
 own guards ([GPU boxes](gpu-boxes.md#gpu-boxes): the book's refusal, the watchdog, the box's own idle guard and its `shutdown -h`
 at its cap); and each provider's book **reconciled daily** against its billed total where its API gives one
 (`placement.reconcile`, `bazel --gpu reconcile`): Modal's hourly cost report of its app (`billing.report`), a Nebius

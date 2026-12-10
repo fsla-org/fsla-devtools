@@ -8,6 +8,7 @@ host's, `--test_tag_filters=gpu` the device's; `bazel test //tests:test_agent` r
 load("@devtools_env//:flags.bzl", "VENV")
 load("//bazel:defs.bzl", "package_hermetic_test")
 load("//bazel:workspace.bzl", "tree_part", "unit_test")
+load("//tests/rules:measured_paths.bzl", "measured_paths")
 
 package(default_visibility = ["//:__pkg__"])
 
@@ -549,6 +550,22 @@ unit_test(
 )
 
 unit_test(
+    name = "test_plan",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_plan.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/agent:files",
+        "//fsla_devtools/disk:files",
+        "//fsla_devtools/graph:files",
+        "//fsla_devtools/locks:files",
+        "//tests:test_plan.py",
+        "//pins:files",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_placement",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_placement.py"],
@@ -663,6 +680,31 @@ unit_test(
         "//tests:test_results_index.py",
         "//fsla_devtools/results/views:files",
         "//fsla_devtools/cells:files",
+    ],
+    git = True,
+)
+
+#: A CALLER'S READ OF A SESSION'S MEASURED SAMPLES, as a floor test reads the iterative run's: the split session's
+#: `.measured` and a session over actions' `.action<i>`, from another package, analysed with no device run (it lists their paths
+#: and builds none of them; a target that read one would be a device action)
+measured_paths(
+    name = "session_measured",
+    srcs = [
+        "//tests/rules:session_iterative.measured",
+        "//tests/rules:session_split.action0",
+        "//tests/rules:session_split.action1",
+    ],
+)
+
+unit_test(
+    name = "test_session_measured",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_session_measured.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/graph:files",
+        "//tests:session_measured",
+        "//tests:test_session_measured.py",
     ],
     git = True,
 )

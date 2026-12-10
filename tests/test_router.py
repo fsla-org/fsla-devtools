@@ -28,7 +28,7 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config, pinned
-from fsla_devtools.graph import cache_reach, front_door, gpu, placement, platforms, router, worker
+from fsla_devtools.graph import cache_reach, front_door, gpu, placement, platforms, router
 
 KEY = "dummy-router-key-0123456789"
 #: a provider's platform (every grant, its pool and a resource) and a BuildBuddy pool's
@@ -194,30 +194,15 @@ class Schema(Machine):
 class Disk(Machine):
     """The router's disk: what it holds on the disk stays within the bounds it is configured with."""
 
-    def test_the_directory_cache_s_bound_is_the_disk_s_not_the_file_bytes(self):
-        """T485: NativeLink counts file sizes only, and a cache at its bound held 1.6 times that on the disk (7.93 GiB by its
-        records, 12.73 GiB by `du`, against a bound of 8): what it is handed, taken at the measured ratio, fits the bound."""
-        gib = 1024**3
-        for bound in (1, 8, 20):
-            handed = worker.directory_cache("/r", bound)["max_size_bytes"]
-            self.assertLessEqual(handed * 12.73 / 7.93, bound * gib)
-        self.assertEqual(worker.directory_cache("/r", 0)["max_size_bytes"], worker.directory_cache("/r", 1)["max_size_bytes"])
-
-    def test_a_tree_of_small_files_takes_more_of_the_disk_than_its_file_sizes_and_the_bound_allows_for_it(self):
-        """The measured fact itself, on a throwaway tree shaped like a venv (many small files in many directories): its disk
-        bytes are at least the file bytes by the ratio the bound allows for, at 4 KiB blocks."""
-        with tempfile.TemporaryDirectory() as tmp:
-            file_bytes = 0
-            for d in range(40):
-                folder = Path(tmp) / f"d{d}"
-                folder.mkdir()
-                for f in range(20):
-                    data = b"x" * (700 + f * 13)
-                    (folder / f"f{f}").write_bytes(data)
-                    file_bytes += len(data)
-            disk = int(__import__("subprocess").run(["du", "-s", "--block-size=1", tmp], capture_output=True, text=True,
-                                                    check=True).stdout.split()[0])
-        self.assertGreaterEqual(disk / file_bytes, worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE)
+    def test_no_worker_caches_its_input_directories_so_a_blob_s_links_are_the_in_flight_trees_alone(self):
+        """No worker config carries NativeLink's `directory_cache` (docs/specs/router/worker.md#the-input-staging): measured on
+        the desk, the cache's setup of a venv-shaped tree took 25 to 37 s an action against 1.1 to 1.9 s without it, and its
+        entries kept a blob's hard links past ext4's 65,000. Without it a blob's links are its copies in the trees of the
+        actions in flight, at most the slots times 59 for fsla's environment."""
+        [w] = router.desk_workers(router.settings())
+        local = router.desk_worker_config(router.settings(), w)["workers"][0]["local"]
+        self.assertNotIn("directory_cache", local)
+        self.assertLess(local["max_inflight_tasks"] * 59 + 1, 65000)
 
     def test_the_logs_bound_is_a_setting_with_a_default_and_a_wrong_one_is_refused(self):
         self.assertEqual(router.settings()["log_mb"], router.LOG_MB)
@@ -876,13 +861,8 @@ class Executors(Machine):
         self.assertEqual((local["cas_fast_slow_store"], local["max_inflight_tasks"]), ("WORKER_CAS", 3))
         self.assertEqual(local["entrypoint"], "/opt/fsla-worker/bin/fsla-action")
         self.assertEqual(local["upload_action_result"], {"ac_store": "ROUTER_AC"})
-        #: T157: the directory cache, subtree-keyed, beside the work directory, bounded at half the store's work_gb
-        gib = 1024**3
-        self.assertEqual(local["directory_cache"], {
-            "max_entries": 20000, "max_size_bytes": int(
-                router.settings()["desk"]["work_gb"] // 2 * gib / worker.DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
-            "cache_root": f"{router.WORKER_STATE}/directory_cache", "experimental_subtree_caching": True})
-        self.assertEqual(os.path.dirname(local["directory_cache"]["cache_root"]), os.path.dirname(local["work_directory"]))
+        #: no directory cache: each input hard-linked from the worker's store (docs/specs/router/worker.md#the-input-staging)
+        self.assertNotIn("directory_cache", local)
         #: its server: the worker API, the desk's CAS and the router's AC, which the worker dials through its relay
         servers = {x["name"]: x["services"] for x in cfg["servers"]}
         self.assertEqual(servers["worker_api_desk"]["cas"], [{"instance_name": "", "cas_store": "CAS"}])
