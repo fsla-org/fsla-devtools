@@ -78,7 +78,7 @@ names of it. Under the cache (2026-12-09) each action left nine kept entries of 
 box's worker failed every action with `Too many links (os error 31)` after its 96th GPU step, at 64,954 names.
 
 A worker started with no cache configured never opens `<state>/directory_cache` (the fork builds the cache only from a
-configured `directory_cache`), so a cache an earlier worker left there stays on its disk, root's files, until removed.
+configured `directory_cache`), so a cache an earlier worker left there would stay on its disk, its hard links keeping evicted blobs' bytes. A worker whose config names no `directory_cache` therefore deletes that folder when it starts (`worker_program.clear_work`, in the container, as the user that owns the files), on the desk (`<state>/directory_cache`) and on a box (`/var/lib/fsla-box/directory_cache`) alike.
 The ruling of 2026-11-29 that turned the cache on had an input made of directories laid out once per digest and MOUNTED
 read-only into each action; the fork's cache never mounts one: it hard-links each cached file into the action's folder
 (`hardlink_directory_tree`), and its read-only mounts are a separate option (`experimental_readonly_input_mounts`) that

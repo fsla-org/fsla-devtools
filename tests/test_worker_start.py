@@ -26,6 +26,32 @@ class WorkerStart(unittest.TestCase):
             self.assertEqual(list(work.iterdir()), [])
             self.assertEqual(worker_program.clear_work(str(Path(tmp) / "absent.json".replace("absent", "worker"))), [])
 
+    def test_a_worker_with_no_directory_cache_deletes_the_folder_an_earlier_worker_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            (state / "work").mkdir(parents=True)
+            old = state / "directory_cache" / "ab" / "tree"
+            old.mkdir(parents=True)
+            (old / "f").write_text("x")
+            os.chmod(old, 0o500)
+            config_file = Path(tmp) / "worker.json"
+            config_file.write_text(json.dumps({"workers": [{"local": {"work_directory": str(state / "work")}}]}))
+            gone = worker_program.clear_work(str(config_file))
+            self.assertEqual(gone, [str(state / "directory_cache")])
+            self.assertFalse((state / "directory_cache").exists())
+            self.assertTrue((state / "work").is_dir())
+
+    def test_a_worker_that_names_a_directory_cache_keeps_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            (state / "work").mkdir(parents=True)
+            (state / "directory_cache").mkdir()
+            local = {"work_directory": str(state / "work"), "directory_cache": {"max_entries": 1}}
+            config_file = Path(tmp) / "worker.json"
+            config_file.write_text(json.dumps({"workers": [{"local": local}]}))
+            self.assertEqual(worker_program.clear_work(str(config_file)), [])
+            self.assertTrue((state / "directory_cache").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()
