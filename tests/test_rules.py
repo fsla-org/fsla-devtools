@@ -147,8 +147,8 @@ class Check(unittest.TestCase):
         for bad in ("first", "1.5", ""):
             with self.assertRaisesRegex(FormError, "order"):
                 parse(SPEC.replace("applies-to:", f"order: {bad}\napplies-to:"), "x.md")
-        self.assertIn("is not an integer",
-                      "\n".join(self.refusals({"docs/specs/carry/launch.md": SPEC.replace("applies-to:", "order: one\napplies-to:")})))
+        unordered = SPEC.replace("applies-to:", "order: one\napplies-to:")
+        self.assertIn("is not an integer", "\n".join(self.refusals({"docs/specs/carry/launch.md": unordered})))
 
     def test_a_bad_id(self):
         self.assert_refused({"docs/rules/a.md": RULE.replace("id: kernels/uniform-switch", "id: Uniform Switch")},
@@ -595,7 +595,7 @@ class InSliceOrder(unittest.TestCase):
         chosen = selectors.DefaultSelector()
         for part, proc in enumerate(procs):
             chosen.register(proc.stdout, selectors.EVENT_READ, part)
-        said = {part: b"" for part in range(self.parts)}
+        said = dict.fromkeys(range(self.parts), b"")
         ends = []
         while len(ends) < self.parts:
             ready = chosen.select(timeout=30)
