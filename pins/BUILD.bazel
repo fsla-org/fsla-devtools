@@ -3,7 +3,9 @@
 NativeLink (the router), and the Bazel
 release they are tested with (`bazel_version`). This package
 loads nothing of this repository's own graph, so a workspace's targets can depend on its files (a test reading a pin, the
-Bazel release check)."""
+Bazel release check).
+
+Exports: every pin file (`exports_files`)."""
 
 exports_files([
     "bazel_version",
@@ -24,7 +26,7 @@ exports_files([
 filegroup(
     name = "tracked",
     srcs = glob(["*"], exclude = ["BUILD.bazel"]) + ["BUILD.bazel"],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__pkg__"],
 )
 
 #: every pin, which a test that reads the pins (the router's, the warmup's, the boxes') takes

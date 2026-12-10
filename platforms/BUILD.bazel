@@ -2,10 +2,13 @@
 (`bazel/private/build/gpu.bzl`'s `NEEDS`) and a machine's execution platforms carry, and the backend toolchains. The
 platforms a step runs on are the machine's, written by the front door from the dev config into `@host_platforms`
 (`fsla_devtools.graph.platforms`); the only platforms here are the analysis-only ones (`analysis_<arch>`, below), on
-which nothing runs. No repository names a GPU provider. Docs: docs/specs/router/gpu-routing.md#gpu-routing."""
+which nothing runs. No repository names a GPU provider. Docs: docs/specs/router/gpu-routing.md#gpu-routing.
+
+Exports: every target of this package, the vocabulary other repositories' macros and rules name."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_flag")
-load("//bazel/private/build:gpu.bzl", "ANALYSIS_ARCHS", "gpu_backend", "need_set_targets")
+load("//bazel/private/build:gpu.bzl", "ANALYSIS_ARCHS", "gpu_backend")
+load("//bazel/private/macro:gpu.bzl", "need_set_targets")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -155,7 +158,7 @@ string_list_flag(
     build_setting_default = [],
 )
 
-need_set_targets()
+need_set_targets(name = "need_set", served = ":served", visibility = ["//visibility:public"])
 
 #: THE RESULTS MOUNT (bazel/private/build/store.bzl): this machine's platform carries `results_mounted` while its local
 #: sandbox mounts the store's records (fsla_devtools.graph.platforms.results_mount), and no other platform ever does, so
@@ -192,7 +195,7 @@ config_setting(
     flag_values = {":results_served": "True"},
 )
 
-#: THE STORE'S IDENTITY, an input of every store step: the front door sets this flag to `@host_platforms//:results/store.json`
+#: THE STORE'S IDENTITY, an input of every store step: the front door sets this flag to `@host_platforms//:checks.results/store.json`
 #: (the records mounted and their checkout's HEAD), so a step runs again where the machine points at another store or the
 #: store moved; unset, no store and no identity
 label_flag(

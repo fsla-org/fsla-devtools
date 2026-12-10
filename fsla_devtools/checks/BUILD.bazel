@@ -1,5 +1,7 @@
 """fsla_devtools/checks/: the scripts a workspace's rules run (`committed_file`'s test, `host_toolchain_test`'s check and its probe).
-This package loads nothing of this repository's own graph, so a workspace's targets can name its files."""
+This package loads nothing of this repository's own graph, so a workspace's targets can name its files.
+
+Exports: every file (`exports_files`) and `:files`."""
 
 exports_files(
     glob(
@@ -22,5 +24,5 @@ filegroup(
 filegroup(
     name = "tracked",
     srcs = glob(["*"]),
-    visibility = ["//visibility:public"],
+    visibility = ["//:__pkg__"],
 )

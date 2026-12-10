@@ -1,4 +1,4 @@
-"""The standard checks `repo_checks` declares (`bazel/private/build/checks.bzl`): the hook checks follow what the repository
+"""The standard checks `repo_checks` declares (`bazel/private/macro/checks.bzl`): the hook checks follow what the repository
 passes, so the hermetic check never names a target the macro did not make."""
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import ast
 import unittest
 from pathlib import Path
 
-CHECKS_BZL = Path(__file__).resolve().parents[1] / "bazel" / "private" / "build" / "checks.bzl"
+CHECKS_BZL = Path(__file__).resolve().parents[1] / "bazel" / "private" / "macro" / "checks.bzl"
 HOOKS = ["hook_pre_commit", "hook_pre_push", "hook_rules"]
 
 
@@ -18,13 +18,13 @@ def declared(**given):
     for node in tree.body:
         if isinstance(node, ast.Assign) and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["CHECKS"]:
             constants["CHECKS"] = ast.literal_eval(node.value)
-        if isinstance(node, ast.FunctionDef) and node.name == "repo_checks":
-            names = node.args.args[-len(node.args.defaults):]
-            parameters = {a.arg: ast.literal_eval(d) for a, d in zip(names, node.args.defaults, strict=True)}
+        if isinstance(node, ast.FunctionDef) and node.name == "_repo_checks_impl":
+            #: the attributes a call states nothing of: the macro's own defaults (an empty list, string or none)
+            parameters = {"skip": [], "ruff": [], "with_aggregates": False, "hooks": "", "rules_hook": None}
             for statement in node.body:
                 if isinstance(statement, ast.Assign) and statement.targets[0].id == "declared":
                     expression = statement.value
-    assert expression is not None, "repo_checks no longer assigns `declared`"
+    assert expression is not None, "the repo_checks macro no longer assigns `declared`"
     scope = {**constants, **parameters, **given}
     return eval(compile(ast.Expression(expression), str(CHECKS_BZL), "eval"), scope)
 

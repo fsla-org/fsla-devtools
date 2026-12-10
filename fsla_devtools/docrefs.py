@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """THE DOC REFERENCES: every place a repository's docs cite its tree is pinned to the content it was last read against.
 
-    bazel test //:docrefs                       # the gate: every reference pinned and read, none pending or broken
-    bazel run //:docrefs -- pending            # the references whose target changed or vanished, with the change
-    bazel run //:docrefs -- accept DOC...      # pin DOC's new and changed references, read against their targets
-    bazel run //:docrefs -- accept --whole DOC  # the whole of DOC was read: every reference in it is read
-    bazel run //:docrefs -- prune              # drop the pins of references no doc makes any more
-    bazel run //:docrefs -- init               # pin today's references, unread; refused when a lock exists
-    bazel run //:docrefs -- move OLD NEW       # a path moved: its citations and pins follow, the content proven the same
+    bazel test //:checks.docrefs                       # the gate: every reference pinned and read, none pending or broken
+    bazel run //:checks.docrefs -- pending            # the references whose target changed or vanished, with the change
+    bazel run //:checks.docrefs -- accept DOC...      # pin DOC's new and changed references, read against their targets
+    bazel run //:checks.docrefs -- accept --whole DOC  # the whole of DOC was read: every reference in it is read
+    bazel run //:checks.docrefs -- prune              # drop the pins of references no doc makes any more
+    bazel run //:checks.docrefs -- init               # pin today's references, unread; refused when a lock exists
+    bazel run //:checks.docrefs -- move OLD NEW       # a path moved: citations and pins follow, the content proven the same
 
 A repository runs it through its `docrefs_test` target (`bazel/defs.bzl`), whose attributes are the repository's
 configuration, handed here as flags: the package roots a dotted name resolves under (`--package
@@ -81,7 +81,7 @@ class Repo:
     #: docs never read: a ledger whose rows describe the tree AT THEIR COMMIT, never re-pinned to a later tree
     exclude: tuple[str, ...] = ()
     data: Path | None = None  #: the pinned data's root directory
-    label: str = "//:docrefs"  #: the target the messages name
+    label: str = "//:checks.docrefs"  #: the target the messages name
 
 
 #: the repository this run reads (`main` sets it from its flags; a test sets its own)
@@ -709,7 +709,7 @@ def configure(argv: list[str]) -> argparse.Namespace:
                                                                     "names only live identifiers")
     ap.add_argument("--exclude", action="append", default=[], help="a doc never read (a ledger of past trees)")
     ap.add_argument("--data", type=Path, help="the pinned data's root file: `data:` citations resolve in its directory")
-    ap.add_argument("--label", default="//:docrefs", help="the target the messages name")
+    ap.add_argument("--label", default="//:checks.docrefs", help="the target the messages name")
     a = ap.parse_intermixed_args(argv)
     root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     if root.returncode:

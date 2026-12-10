@@ -87,8 +87,8 @@ workspace's build read from the bundle cache, and each is made per checkout.
 every tool an action runs is pinned, and the machine gives only what an allowlist names with its reason. A workspace's
 gate holds one over its gate's targets, `hermetic_test(name = "hermetic", targets = [...], venv = VENV)` (`allowlist`, a
 file of its own that extends this module's default, `bazel/hermetic.json`; `cc = True` for a workspace that compiles C++). A
-package of tests holds its own, `package_hermetic_test()` as the last call of its BUILD file: the same check over every test the
-package has made (`native.existing_rules()`), so a new test is read with no list to keep. A workspace with no environment of this module's -- a public module
+package of tests holds its own, `package_hermetic_test(name = "hermetic", ...)`, a finalizer macro that runs after its BUILD file: the same check over every test the
+file made (it reads them with `native.existing_rules()`), so a new test is read with no list to keep. A workspace with no environment of this module's -- a public module
 that takes this one only as a dev dependency -- runs it on its own standard-library interpreter instead, `python =
 "@rules_python//python/bin:python", check = "@<hermetic>//:check"` (the `hermetic` tag's repository).
 THE CHECK NEVER INHERITS ITS TARGETS' DEVICE NEEDS (Blake, 2026-11-30): it only reads their definitions, so its
@@ -131,7 +131,8 @@ host toolchain's RPMs, every environment). This module's Starlark is laid out so
 | `bazel/extensions.bzl` | the environment extension and its tags, loading each tag's repository rule |
 | `bazel/repos.bzl` | the `pinned` repository rule re-exported for `use_repo_rule`, which a non-root module declares a release with; defines nothing |
 | `bazel/private/repo/<rule>.bzl` | one repository rule a file (`python_env`, `pinned`, `host_gpu`, `cuda_toolkit`, `tree`, `data`, `cells`, `docrefs`, `hermetic_code`, `host_toolchain`, `bundle`), each loading only `common.bzl` beside it (a BUILD file's text, a tag's name, the interpreter attribute) |
-| `bazel/private/build/<family>.bzl` | one build-rule family a file: `common.bzl` (the environment by label, the store's naming), `tree`, `checkout`, `tool`, `tier`, `bazel_version`, `hermetic`, `layout`, `cell`, `timing`, `session`, `instrument`, `diff`, `comparison`, `results`, `store` (the store step), `device` (a device action), `gpu` (the routing vocabulary), `stub` |
+| `bazel/private/build/<family>.bzl` | one build-rule family a file: `common.bzl` (the environment by label, the store's naming), `tree`, `checkout`, `tool`, `tier`, `bazel_version`, `hermetic`, `layout`, `cell`, `timing`, `session`, `instrument`, `diff`, `results`, `store` (the store step), `device` (a device action), `gpu` (the routing vocabulary), `stub`, `committed`; each rule a macro declares is also exported under a name ending `_rule`, for the macro to inherit its attributes |
+| `bazel/private/macro/<family>.bzl` | the symbolic macros of a family (the same names as its rules' files, and `checks`, `lints`, `host`, `comparison`): typed attributes, the rule's own attributes inherited, every target named under the macro's own name (`docs/rules/build/symbolic-macros.md`) |
 | `bazel/private/python/interpreter.bzl` | the interpreter an action runs and `python_inputs` |
 
 Every workspace's gate holds the layout lint over its tree, `starlark_layout_test(name = "starlark_layout", venv = VENV)`
@@ -165,8 +166,8 @@ run target (`tool_run`, on the graph's environment, handed the checkout, the env
 the Bazel release check (`bazel_version_test`), the front door stub check (`stub_test`) and the check of any other file a repository keeps a copy of (`copy_test`). A repository declares its standard checks
 (the Bazel release, the stub, the git hooks and the rules hook's script (`hook_pre_commit`, `hook_pre_push`, `hook_rules`: `bazel/pre-commit`, `bazel/pre-push` and `bazel/rules_hook.py`, byte for byte), ruff, the declarations, the rules, the doc references, the Starlark layout, the stray files, the
 aggregates (`aggregates`, its allowlist: no target groups tests) and the hermetic check over them and its own targets), each
-tagged by the vocabulary of [the tags](../../guides/gate.md#the-tags), and its store command line `//:results` by one `repo_checks` call, from its few
-parameters (`bazel/private/build/checks.bzl`); its tree is the `TRACKED` of its `tree` repository, a package each. Each takes the workspace's environment as an
+tagged by the vocabulary of [the tags](../../guides/gate.md#the-tags), and its store command line `//:checks.results` by one `repo_checks` call, from its few
+parameters (`bazel/private/macro/checks.bzl`); its tree is the `TRACKED` of its `tree` repository, a package each. Each takes the workspace's environment as an
 argument; a workspace wraps them once with its own. A check over the tree or a tier that reads another repository's
 files names it in `repos` (a label of it -> a variable): its files join the runfiles and its root is exported as that
 variable (`{"@fsla_data//:records": "FSLA_DATA"}`, the pinned data). **The results store's rules**: the records'

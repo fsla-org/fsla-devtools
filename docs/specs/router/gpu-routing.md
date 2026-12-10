@@ -90,7 +90,7 @@ reads `@host_gpu`'s identity file. Bazel's host platform carries none of them, s
 one of the registered GPU platforms satisfies (each non-empty subset of a platform's architecture and grants, named by
 its needs in `NEEDS`' order joined by `+`: `sm_86+gpu_exclusive`), and every device test is `target_compatible_with`
 its own: a pattern skips a test none serves (`SKIPPED`), and a run that names it is refused by
-Bazel: `Target //tests/unit:test_planner_device is incompatible ... didn't satisfy constraint @@fsla_devtools+//platforms:no_platform_serves_sm_90a`.
+Bazel: `Target //tests/unit:test_planner_device is incompatible ... didn't satisfy constraint @@fsla_devtools+//platforms:need_set.no_platform_serves_sm_90a`.
 The front door adds to that refusal (it reads the build's stderr, passing it through) what to do: this machine's platforms, the
 `router.gpu_platforms` and router executors keys that add one (`fsla_devtools.graph.platforms.unserved_hint`).
 The table below says which key adds a platform; a provider's is registered whatever box is up, since the router places

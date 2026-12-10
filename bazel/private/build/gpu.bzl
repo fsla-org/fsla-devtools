@@ -81,19 +81,9 @@ def needs_compatibility(needs):
     asked for by name prints, and a suite skips the test."""
     key = need_set(needs)
     return select({
-        Label("//platforms:serves_" + key): [],
-        "//conditions:default": [Label("//platforms:no_platform_serves_" + key)],
+        Label("//platforms:need_set.serves_" + key): [],
+        "//conditions:default": [Label("//platforms:need_set.no_platform_serves_" + key)],
     })
-
-def need_set_targets():
-    """`//platforms`' targets for every need set: the flag the front door sets (`served`), each set's config setting
-    (`serves_<set>`) and its constraint value no platform has (`no_platform_serves_<set>`, of `need_set_served`, whose
-    default every platform carries)."""
-    native.constraint_setting(name = "need_set_served", default_constraint_value = ":every_need_set")
-    native.constraint_value(name = "every_need_set", constraint_setting = ":need_set_served")
-    for key in need_sets():
-        native.config_setting(name = "serves_" + key, flag_values = {":served": key})
-        native.constraint_value(name = "no_platform_serves_" + key, constraint_setting = ":need_set_served")
 
 def backend(ctx):
     """The device test's backend, its resolved platform's: its execution requirements, the environment its test runs with

@@ -38,7 +38,3 @@ copy_test = rule(
     },
     doc = "A workspace's file is byte-identical to the pinned fsla-devtools' one. Each repository keeps its own copy.",
 )
-
-def stub_test(name, stub, canonical = Label("//bazel:bazel"), **kwargs):
-    """A workspace's front door stub is byte-identical to the pinned fsla-devtools' `bazel/bazel`. Each repository keeps its own copy."""
-    copy_test(name = name, copy = stub, canonical = canonical, **kwargs)

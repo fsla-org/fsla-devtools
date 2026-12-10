@@ -90,16 +90,6 @@ _diff_verdict_device = rule(
     doc = _DOC,
 )
 
-def diff_verdict(name, params = {}, needs = [], timeout_s = 1800, **kwargs):
-    """A diff verdict; `params` a dict, written as JSON. A verdict over a side on the device declares its `needs`
-    (gpu.bzl's `NEEDS`) and states its `timeout_s`, and is routed as a device test is (device.bzl); a machine none of
-    whose platforms serves them refuses it by name."""
-    if needs:
-        _diff_verdict_device(name = name, params = json.encode(params), needs = needs,
-                             **(device_routing(name, needs, timeout_s) | kwargs))
-    else:
-        _diff_verdict(name = name, params = json.encode(params), **kwargs)
-
 _DIFF_TEST = """\
 #!/bin/bash
 # a diff's gate (fsla_devtools' diff_test): its verdict read
@@ -135,3 +125,7 @@ diff_test = rule(
     doc = "A diff's gate: passes where the verdict's claim held (`on_difference = \"record\"`: always, the verdict " +
           "printed).",
 )
+
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+diff_verdict_rule = _diff_verdict
+diff_verdict_device_rule = _diff_verdict_device

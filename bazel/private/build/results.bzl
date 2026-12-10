@@ -149,12 +149,6 @@ _results_store = rule(
           "store already holds it.",
 )
 
-def results_store(name, **kwargs):
-    """A BUILD OUTPUT'S RECORD: `bazel build` stores each file of `src` at this target's label through the store step
-    (store.bzl), unless the store holds that outcome; routed to this machine's sandbox, whose results mount it alone
-    writes, and `manual`, so only a build that names it stores."""
-    _results_store(name = name, **store_routing(kwargs))
-
 def _results_index_impl(ctx):
     db = ctx.actions.declare_file(ctx.label.name + ".sqlite")
     records = [f for f in ctx.files.records if f.short_path.startswith(ctx.attr.directory + "/")]
@@ -182,3 +176,6 @@ results_index = rule(
     },
     doc = "The records' SQLite index (`fsla_devtools.results index`): the tables and the views, a build output.",
 )
+
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+results_store_rule = _results_store

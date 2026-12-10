@@ -2,6 +2,12 @@
 
 load("//bazel:workspace.bzl", "tree_part")
 
+#: every file of the package, which its part of the tree (`tree_part`) names: the repository's checks read them
+exports_files(
+    glob(["**"]),
+    visibility = ["//:__subpackages__"],
+)
+
 #: the sample configurations (`dev-config/<name>/readers/router.json`), which the tests read and the router's spec cites
 filegroup(
     name = "dev_config",
@@ -10,4 +16,4 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(name = "tracked")

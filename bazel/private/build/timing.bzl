@@ -204,15 +204,6 @@ _timing_entry = rule(
     doc = "One callable on cells in a bundle: a timed entry, the clock reader, or a diff side; its description.",
 )
 
-def timing_entry(name, params = {}, **kwargs):
-    """A timing entry (`kind = "clock"`: the clock reader); `params` a dict, written as JSON."""
-    _timing_entry(name = name, params = json.encode(params), **kwargs)
-
-def diff_side(name, params = {}, **kwargs):
-    """A DIFF SIDE: an executor over cells in a bundle, returning `{name: tensor}` a cell; `device` for a side on the
-    device. A `diff_verdict` compares two."""
-    _timing_entry(name = name, params = json.encode(params), kind = "side", **kwargs)
-
 def _exported_entry_impl(ctx):
     here = ctx.label.workspace_name + "/"
     env = environment(ctx)
@@ -258,3 +249,6 @@ exported_entry = rule(
           "extension's `bundle` tag generates these): its description, its paths in this repository's runfiles, on the " +
           "environment composed here from the bundle's lock.",
 )
+
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+timing_entry_rule = _timing_entry

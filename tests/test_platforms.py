@@ -467,7 +467,7 @@ class Platforms(_Config):
         self.assertLessEqual({f"backend_{b}" for b in (*platforms.BACKENDS, "local")}, values)
         self.assertIn('toolchain_type(name = "backend")', text)
         self.assertIn('name = "served"', text)
-        self.assertIn("need_set_targets()", text)
+        self.assertIn("need_set_targets(", text)
 
 
 class FrontDoorPlatforms(_Config):

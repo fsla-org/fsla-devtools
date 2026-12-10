@@ -1,68 +1,57 @@
-"""fsla-devtools' own graph (when it is the root workspace): the module's generic rules handed this workspace's
-environment and tree. Never loaded by a workspace depending on the module, which wraps the rules with its own."""
+"""fsla-devtools' own graph (when it is the root workspace): the module's generic macros handed this workspace's
+environment and tree. Never loaded by a workspace depending on the module, which wraps the macros with its own."""
 
 load("@devtools_env//:flags.bzl", "VENV")
 load("@devtools_tree//:tree.bzl", "TRACKED")
-load(
-    ":defs.bzl",
-    _docrefs_test = "docrefs_test",
-    _hermetic_test = "hermetic_test",
-    _package_hermetic_test = "package_hermetic_test",
-    _repo_checks = "repo_checks",
-    _rules_test = "rules_test",
-    _starlark_layout_test = "starlark_layout_test",
-    _stray_files_test = "stray_files_test",
-    _tool_run = "tool_run",
-    _tree_part = "tree_part",
-    _tree_test = "tree_test",
+load(":defs.bzl", _repo_checks = "repo_checks", _rules_test = "rules_test", _tree_part = "tree_part", _tree_test = "tree_test")
+load("//bazel/private/macro:common.bzl", "tagged")
+
+def _tree_part_impl(name, visibility, parts, **kwargs):
+    _tree_part(name = name, visibility = visibility, files = TRACKED[native.package_name()], parts = parts)
+
+tree_part = macro(
+    doc = "This package's part of the tree, from the tree repository's `TRACKED`: `<name>`, `<name>.python` and each of `parts`.",
+    implementation = _tree_part_impl,
+    inherit_attrs = _tree_part,
+    attrs = {"files": None},
 )
 
-def tree_test(**kwargs):
-    """A check over the tree's tracked files, the environment's tools on PATH."""
-    _tree_test(venv = VENV, **kwargs)
+def _unit_test_impl(name, visibility, tags, **kwargs):
+    _tree_test(name = name, visibility = visibility, tags = tagged(tags, ["unit"]), **kwargs)
 
-def stray_files_test(**kwargs):
-    """The stray-file check: every tracked file belongs to a target or to an exemption with its reason."""
-    _stray_files_test(venv = VENV, **kwargs)
+unit_test = macro(
+    doc = "A unit test of `//tests`: a check over the tree (`tree_test`) on this workspace's environment, tagged `unit` (docs/guides/gate.md#the-tags).",
+    implementation = _unit_test_impl,
+    inherit_attrs = _tree_test,
+    attrs = {"venv": attr.label(default = Label(VENV))},
+)
 
-def tool_run(**kwargs):
-    """A tree tool as a run target, on the environment's interpreter."""
-    _tool_run(venv = VENV, **kwargs)
+def _rules_test_impl(name, visibility, **kwargs):
+    _rules_test(name = name, visibility = visibility, **kwargs)
 
-def hermetic_test(**kwargs):
-    """The hermetic rule's gate test over this workspace's actions, on the environment's interpreter."""
-    _hermetic_test(venv = VENV, **kwargs)
+rules_test = macro(
+    doc = "The rules and specifications' check, in this checkout, on the environment's interpreter and the `rules` repository's code.",
+    implementation = _rules_test_impl,
+    inherit_attrs = _rules_test,
+    attrs = {
+        "python": attr.label(default = Label("@devtools_env//:python"), allow_files = True),
+        "code": attr.label(default = Label("@devtools_rules//:check")),
+        "init": attr.label(default = Label("@devtools_rules//:fsla_devtools/__init__.py"), allow_single_file = True),
+        "anchor": attr.label(default = Label("//:MODULE.bazel"), allow_single_file = True),
+    },
+)
 
-def package_hermetic_test(**kwargs):
-    """The hermetic check of a package's tests (every test it has made), on the environment's interpreter, against this
-    workspace's allowlist."""
-    _package_hermetic_test(venv = VENV, allowlist = Label("//:hermetic.json"), sandbox = True, **kwargs)
+def _repo_checks_impl(name, visibility, **kwargs):
+    _repo_checks(name = name, visibility = visibility, **kwargs)
 
-def unit_test(tags = [], **kwargs):
-    """A unit test of `//tests`: a check over the tree (`tree_test`), tagged `unit` (docs/guides/gate.md#the-tags)."""
-    _tree_test(venv = VENV, tags = tags + ["unit"], **kwargs)
-
-def starlark_layout_test(**kwargs):
-    """The Starlark layout lint over this workspace's tree and this module's own Starlark, on the environment's
-    interpreter."""
-    _starlark_layout_test(venv = VENV, **kwargs)
-
-def docrefs_test(**kwargs):
-    """The doc references, on the environment's interpreter, in this checkout."""
-    _docrefs_test(python = Label("@devtools_env//:python"), tool = Label("//fsla_devtools:docrefs.py"),
-                  anchor = Label("//:MODULE.bazel"), **kwargs)
-
-def rules_test(**kwargs):
-    """The rules and specifications' check, in this checkout, on the environment's interpreter and the `rules` repository's code."""
-    _rules_test(python = Label("@devtools_env//:python"), code = Label("@devtools_rules//:check"),
-                init = Label("@devtools_rules//:fsla_devtools/__init__.py"), anchor = Label("//:MODULE.bazel"), **kwargs)
-
-def tree_part(parts = {}):
-    """This package's part of the tree: `tracked` and `tracked_python`."""
-    _tree_part(TRACKED, parts)
-
-def repo_checks(docrefs, **kwargs):
-    """The standard checks (`bazel/private/build/checks.bzl`) on this workspace's environment, its doc references on the
-    interpreter, tool and anchor of its own."""
-    _repo_checks(venv = VENV, docrefs = {"python": Label("@devtools_env//:python"), "tool": Label("//fsla_devtools:docrefs.py"),
-                                          "anchor": Label("//:MODULE.bazel")} | docrefs, **kwargs)
+repo_checks = macro(
+    doc = "The standard checks (`bazel/private/macro/checks.bzl`) on this workspace's environment, its doc references on the interpreter, tool and anchor of its own.",
+    implementation = _repo_checks_impl,
+    inherit_attrs = _repo_checks,
+    attrs = {
+        "venv": attr.label(default = Label(VENV), allow_files = True),
+        "docrefs_python": attr.label(default = Label("@devtools_env//:python"), allow_files = True),
+        "docrefs_tool": attr.label(default = Label("//fsla_devtools:docrefs.py"), allow_single_file = True),
+        "docrefs_anchor": attr.label(default = Label("//:MODULE.bazel"), allow_single_file = True),
+    },
+)

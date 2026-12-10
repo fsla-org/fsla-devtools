@@ -4,8 +4,9 @@ package's project file and the files its install reads), and this workspace's ow
 load("@devtools_tree//:tree.bzl", "TRACKED")
 load("//bazel:workspace.bzl", "repo_checks", "rules_test", "tree_part")
 
-exports_files([
-    #: the hermetic check's inputs, which `//tests:hermetic` reads too
+#: the files the module's environment extension reads of this checkout (the Python package's project file and the files its install
+#: reads), and the hermetic check's inputs, which `//tests:hermetic` reads too: this package's exports
+_EXPORTED = [
     ".bazelrc",
     "LICENSE",
     "MODULE.bazel.lock",
@@ -13,14 +14,23 @@ exports_files([
     "hermetic.json",
     "pyproject.toml",
     "requirements.lock",
-])
+]
+
+exports_files(_EXPORTED)
+
+#: every other file of the root package, which its part of the tree (`tree_part`) names: the repository's checks read them
+exports_files(
+    glob(["**"], exclude = _EXPORTED),
+    visibility = ["//:__subpackages__"],
+)
 
 #: this package's part of the tree, and the whole tree: every package's tracked files
-tree_part()
+tree_part(name = "tracked")
 
 filegroup(
     name = "tree",
-    visibility = ["//tests:__pkg__"],
+    #: the hermetic check of `//tests`, whose macro reads the tree on that package's behalf
+    visibility = ["//tests:__pkg__", "//bazel/private/macro:__pkg__"],
     srcs = ["//%s:tracked" % package for package in TRACKED],
 )
 
@@ -31,21 +41,20 @@ rules_test(
     size = "small",
 )
 
-#: THE STANDARD CHECKS (bazel/private/build/checks.bzl, `repo_checks`): the Bazel release, the front door stub, ruff (one run, configured
+#: THE STANDARD CHECKS (bazel/private/macro/checks.bzl, `repo_checks`): the Bazel release, the front door stub, ruff (one run, configured
 #: in `pyproject.toml`), the declarations, the rules, the doc references (fsla_devtools.docrefs, this workspace's own), the Starlark
 #: layout (the tree's and the module's), the stray files (docs/rules/structure/ownership.md: every tracked file belongs to a target or
-#: to an exemption below, each with its reason), the aggregates (no target groups tests: none is kept), `//:results` and the hermetic
+#: to an exemption below, each with its reason), the aggregates (no target groups tests: none is kept), `//:checks.results` and the hermetic
 #: check over them and the workspace's own targets (the measurement rules' own targets read whole, the lockfile, the settings and the
 #: repository rules, against the default allowlist; and the hermetic sandbox `.bazelrc` turns on: its flags, its mounts, every
 #: opt-out). The unit tests are read by `//tests:hermetic`, the same check over every test of their package
-exports_files([".githooks/pre-commit", ".githooks/pre-push", ".claude/hooks/rules.py"])
-
 repo_checks(
-    docrefs = {"packages": {"fsla_devtools": "", "tests": ""}},
+    name = "checks",
+    docrefs_packages = {"fsla_devtools": "", "tests": ""},
     hooks = "//:.githooks",
     rules_hook = "//:.claude/hooks/rules.py",
     ruff = ["fsla_devtools", "tests"],
-    starlark = {"srcs": [":tree", "//bazel:starlark"]},
+    starlark_srcs = [":tree", "//bazel:starlark"],
     exempt = {
         ".bazeliskrc": "the root's configuration",
         ".bazelrc": "the root's configuration",
@@ -62,17 +71,17 @@ repo_checks(
         ".githooks/*": "the git hooks the front door wires into each checkout",
         ".github/**": "CI's workflows and actions, read by GitHub",
     },
-    hermetic = {"allowlist": ":hermetic.json", "sandbox": True},
-    aggregates = {},
+    hermetic_allowlist = ":hermetic.json",
+    hermetic_sandbox = True,
+    with_aggregates = True,
     targets = [
         ":rules_checkout",
-        "//tests/rules:memory.program",
-        "//tests/rules:pooled.program",
+        "//tests/rules:memory",
+        "//tests/rules:pooled",
         "//tests/rules:planted_test",
         "//tests/rules:probe",
         "//tests/rules:ruled_flat_test",
-        "//tests/rules:session.program",
-        "//tests/rules:session_split.action0.program",
-        "//tests/rules:session_split.action1.program",
+        "//tests/rules:session",
+        "//tests/rules:session_split"
     ],
 )

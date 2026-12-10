@@ -1,0 +1,16 @@
+"""THE SYMBOLIC MACROS, one family a file (`bazel/private/macro/`), which `bazel/defs.bzl` re-exports: each declares the
+targets of a rule family (`bazel/private/build/`) from typed attributes, and takes the rule's own attributes as its own."""
+
+#: this package's Starlark, part of the module's (`//bazel:starlark`, which the hermetic check and the layout lint read)
+filegroup(
+    name = "starlark",
+    srcs = glob(["*.bzl"]),
+    visibility = ["//bazel:__pkg__"],
+)
+
+#: this package's part of the tree (`tree_part`'s `tracked`, as a glob: that macro needs this repository's own graph)
+filegroup(
+    name = "tracked",
+    srcs = glob(["*"]),
+    visibility = ["//:__pkg__"],
+)

@@ -50,11 +50,6 @@ _checkout_test = rule(
     },
 )
 
-def checkout_test(name, cmd, **kwargs):
-    """A check of the commit rather than of a tree -- what git knows (HEAD, the index, pinned commits): run in the
-    checkout, outside the sandbox, never cached, since its input is the repository's state and not a file set."""
-    _checkout_test(name = name, cmd = cmd, tags = ["external", "local"] + kwargs.pop("tags", []), **kwargs)
-
 _DOCREFS_TEST = """\
 #!/bin/bash
 # the doc references (fsla_devtools' docrefs_test): fsla_devtools.docrefs on the repository's interpreter, in the
@@ -118,12 +113,6 @@ _docrefs_test = rule(
     },
 )
 
-def docrefs_test(name, **kwargs):
-    """THE DOC REFERENCES of a repository (`fsla_devtools.docrefs`): every citation its docs make of its tree pinned to
-    the content it was read against, in each doc's lock beside it (`<doc>.refs`). A check of the checkout -- its tracked files and their
-    history -- so it runs there, outside the sandbox, never cached; `bazel run` of it takes the tool's commands."""
-    _docrefs_test(name = name, tags = _tags(_LINT, kwargs), **kwargs)
-
 _DECLARATIONS_TEST = """\
 #!/bin/bash
 # the declarations (fsla_devtools' declarations_test): fsla_devtools.mirror --check on the repository's interpreter, in
@@ -160,13 +149,6 @@ _declarations_test = rule(
                                                                            "`declarations` repository's `:mirror.py`"),
     },
 )
-
-def declarations_test(name, **kwargs):
-    """THE DECLARATIONS of a repository (`fsla_devtools.mirror --check`): every tracked path under a `ships` entry of its
-    `.github/declarations.json`. A check of the checkout's tracked files -- what git lists -- so it runs there, outside
-    the sandbox, never cached, on the interpreter it names (a workspace with no environment of this module's: rules_python's
-    `@rules_python//python/bin:python`), the tool the environment extension's `declarations` repository's."""
-    _declarations_test(name = name, tags = _tags(_COMMIT, kwargs), **kwargs)
 
 _RULES_TEST = """\
 #!/bin/bash
@@ -211,18 +193,8 @@ _rules_test = rule(
     },
 )
 
-def rules_test(name, **kwargs):
-    """THE RULES AND SPECIFICATIONS of a repository (`fsla_devtools.rules check`): every one in form, in its kind's folder,
-    its id its own, its guide held, and each glob of its own matching a tracked file. A check of the checkout's tracked
-    files -- what git lists -- so it runs there, outside the sandbox, never cached, on the interpreter it names (a workspace
-    with no environment of this module's: rules_python's `@rules_python//python/bin:python`), the code the environment
-    extension's `rules` repository's."""
-    _rules_test(name = name, tags = _tags(_COMMIT, kwargs), **kwargs)
-
-def aggregates_test(name, allow = {}, **kwargs):
-    """THE AGGREGATES CHECK of a workspace with no environment of this module's (`fsla_devtools.aggregates`; a workspace with
-    one declares it through `repo_checks`' `aggregates`): no `test_suite` and no filegroup of tests but those `allow` names,
-    each with why. A check of the checkout's tracked files, so it runs there as `rules_test` does, on the interpreter and
-    the `rules` repository's code it names."""
-    _rules_test(name = name, tags = _tags(_COMMIT, kwargs), module = "fsla_devtools.aggregates",
-                args_ = ["--allow", json.encode(allow)], **kwargs)
+#: the rule, loadable by the macro that declares it (a macro inherits its rule's attributes, which needs the rule exported by a file the macro loads)
+checkout_test_rule = _checkout_test
+docrefs_test_rule = _docrefs_test
+declarations_test_rule = _declarations_test
+rules_test_rule = _rules_test
