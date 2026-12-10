@@ -96,6 +96,16 @@ class Targets(unittest.TestCase):
         (tests / "test_x.py").write_text("from pkg import b\n")
         self.assertEqual(self.run_tool("--check"), 0)
 
+    def test_the_tree_is_the_callers_and_the_check_compares_against_it(self) -> None:
+        self.assertEqual(self.run_tool("--tree", "@fsla_tree//:tree.bzl"), 0)
+        for path in ("pkg/BUILD.bazel", "pkg/sub/BUILD.bazel"):
+            text = (self.root / path).read_text()
+            self.assertIn('load("@fsla_tree//:tree.bzl", "TRACKED")', text)
+            self.assertNotIn("devtools_tree", text)
+        self.assertEqual(self.run_tool("--check", "--tree", "@fsla_tree//:tree.bzl"), 0)
+        with self.assertRaisesRegex(SystemExit, "stale python targets"):
+            self.run_tool("--check")
+
     def test_a_cycle_of_modules_is_one_core_target(self) -> None:
         (self.root / "pkg" / "b.py").write_text("import pkg.a\n")
         self.run_tool()

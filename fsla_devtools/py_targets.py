@@ -8,11 +8,12 @@ srcs the module's file and its direct imports' targets.
 A directory named `tests` under the package is left alone: its files belong to its own hand-written BUILD file.
 
 Run from the repository's root: `bazel run` of the declaration's write target in the checkout, its `py_targets_test` in a tree.
-`--data` is a JSON object, a module's file to the files it reads beside its imports; `--load` the label the BUILD files load
-`tree_part` from; `--doc` the anchor the generated docstring cites; `--exports` a JSON list of the directories (from the root)
-that are the package's declared exports, whose targets are public and whose docstring opens with `Exports:`. Every other
-directory's targets are visible to the repository's own subpackages alone, and its part of the tree is the symbolic
-`tree_part(name = "tracked", files = TRACKED[package_name()], ...)`.
+`--data` is a JSON object, a module's file to the files it reads beside its imports; `--load` the label the BUILD files
+load `tree_part` from; `--doc` the anchor the generated docstring cites; `--tree` the label they load `TRACKED` from (the
+workspace's own tree repository, `@devtools_tree//:tree.bzl` by default); `--exports` a JSON list of the directories (from
+the root) that are the package's declared exports, whose targets are public and whose docstring opens with `Exports:`.
+Every other directory's targets are visible to the repository's own subpackages alone, and its part of the tree is the
+symbolic `tree_part(name = "tracked", files = TRACKED[package_name()], ...)`.
 """
 from __future__ import annotations
 
@@ -111,12 +112,12 @@ def label(group: tuple[str, ...], here: str) -> str:
 #: a package's own tests (`<package>/**/tests/`, the shared rule `build/package-tests`) are that folder's own BUILD file's: no
 #: module of the package's targets, none of its files named, and the folder's BUILD file is never written nor checked
 TESTS = "tests"
-TREE = "@devtools_tree//:tree.bzl"
+TREE = "@devtools_tree//:tree.bzl"  # the default of `--tree`: the one fsla-devtools itself loads `TRACKED` from
 OWN = "//:__subpackages__"
 
 
 def build_files(root: Path, package: str, data: dict[str, list[str]], load: str, doc: str,
-                exports: tuple[str, ...] = ()) -> dict[str, str]:
+                exports: tuple[str, ...] = (), tree: str = TREE) -> dict[str, str]:
     """Each directory's BUILD.bazel text."""
     files = sorted(str(p.relative_to(root)) for p in (root / package).rglob("*.py")
                    if "__pycache__" not in p.parts and TESTS not in p.relative_to(root / package).parts[:-1])
@@ -152,7 +153,7 @@ def build_files(root: Path, package: str, data: dict[str, list[str]], load: str,
             + '"""',
             "",
             f'load("{load}", "tree_part")',
-            f'load("{TREE}", "TRACKED")',
+            f'load("{tree}", "TRACKED")',
             "",
             f'package(default_visibility = ["{visibility}"])',
             "",
@@ -181,11 +182,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--data", default="{}", help="JSON: a module's file -> the files it reads beside its imports")
     ap.add_argument("--load", required=True, help="the label the BUILD files load `tree_part` from")
     ap.add_argument("--doc", required=True, help="the doc anchor the generated docstring cites")
+    ap.add_argument("--tree", default=TREE, help="the label the BUILD files load `TRACKED` from")
     ap.add_argument("--exports", default="[]", help="JSON: the directories whose targets are declared exports (public)")
     ap.add_argument("--check", action="store_true", help="fail when a BUILD file differs, writing nothing")
     a = ap.parse_args(argv)
     root = mirror.root()
-    texts = build_files(root, a.package, json.loads(a.data), a.load, a.doc, tuple(json.loads(a.exports)))
+    texts = build_files(root, a.package, json.loads(a.data), a.load, a.doc, tuple(json.loads(a.exports)), a.tree)
     stale = [path for path, text in texts.items() if not (root / path).exists() or (root / path).read_text() != text]
     if a.check:
         if stale:
