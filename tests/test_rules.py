@@ -546,6 +546,8 @@ PART_HOOK = """import os, sys, time
 sys.path.insert(0, {package!r})
 from pathlib import Path
 from fsla_devtools.rules import hook
+if os.environ.get("FSLA_TEST_ORDER_WAIT"):
+    hook.ORDER_WAIT = float(os.environ["FSLA_TEST_ORDER_WAIT"])
 if os.environ.get("FSLA_TEST_STALL_PART") == os.environ.get("FSLA_HOOK_PART"):
     marked = hook.mark
     def mark(*args):
@@ -554,6 +556,12 @@ if os.environ.get("FSLA_TEST_STALL_PART") == os.environ.get("FSLA_HOOK_PART"):
     hook.mark = mark
 sys.exit(hook.main(Path(__file__).resolve().parents[2]))
 """
+
+
+# The order test holds the parts to slice order on a host whose processes start seconds apart (a CI runner running the
+# gate's tests together starts eleven interpreters well past ORDER_WAIT), so it gives each part a wait that covers a late
+# start, under the dispatcher's 5 s on a hook; the bound itself is held by the stuck-part test, at ORDER_WAIT.
+ORDER_WAIT_LOADED = 4.0
 
 
 class InSliceOrder(unittest.TestCase):
@@ -575,15 +583,19 @@ class InSliceOrder(unittest.TestCase):
         docs, _ = load(self.root)
         self.parts = parts_for(largest_block(docs, tracked(self.root))[0])
 
-    def together(self, session: str, stall: tuple[int, float] | None = None) -> list[tuple[int, float, str]]:
+    def together(self, session: str, stall: tuple[int, float] | None = None,
+                 order_wait: float | None = None) -> list[tuple[int, float, str]]:
         """Every part's dispatcher started at once on one call: (part, seconds from the start to its end, its added
-        context), in the order the parts' outputs ended."""
+        context), in the order the parts' outputs ended. `order_wait` replaces the hook's bound on the wait for the part
+        before (the dispatcher's own 5 s on a hook stays)."""
         call = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Read", "cwd": str(self.root),
                 "tool_input": {"file_path": str(self.root / "src/carry/carry.cuh")}}
         env = {**os.environ, "FSLA_RULES_STATE": self.state}
         procs = []
         for part in range(self.parts):
             extra = {"FSLA_TEST_STALL_PART": str(stall[0]), "FSLA_TEST_STALL_SECONDS": str(stall[1])} if stall else {}
+            if order_wait is not None:
+                extra["FSLA_TEST_ORDER_WAIT"] = str(order_wait)
             procs.append(subprocess.Popen(
                 [sys.executable, str(DISPATCHER), "--roots", str(self.roots), "--part", str(part), "--parts",
                  str(self.parts)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**env, **extra}))
@@ -615,7 +627,7 @@ class InSliceOrder(unittest.TestCase):
     def test_parts_started_together_end_in_slice_order_every_time(self):
         for repetition in range(20):
             with self.subTest(repetition):
-                ends = self.together(f"r{repetition}")
+                ends = self.together(f"r{repetition}", order_wait=ORDER_WAIT_LOADED)
                 printed = [part for part, _, said in ends if said]
                 self.assertGreater(len(printed), 2)
                 self.assertEqual(printed, list(range(len(printed))), [(p, round(t, 3)) for p, t, _ in ends])
