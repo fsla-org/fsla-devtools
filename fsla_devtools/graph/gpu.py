@@ -498,6 +498,7 @@ def prepare_script(grants: set[str]) -> str:
         + worker.layer_shell(LAYER_DIR)
         + f"{runtime.has_image_shell(tag)} || {runtime.build_shell(image, LAYER_DIR, worker.LAYER, tag)}\n"
         f"echo {tag} > {WORKER_IMAGE_FILE}\n"
+        f"({runtime.prune_shell(worker.IMAGE_FAMILY, tag)}) || true\n"
         f"mkdir -p {WORKER_ETC} {SOCK}\n"
         "step profiles\n"
         + heredoc(box_sandbox.BOX_SECCOMP, box_sandbox.seccomp_text())

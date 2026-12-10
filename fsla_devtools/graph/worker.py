@@ -58,6 +58,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
+import sys
 from pathlib import Path
 
 from fsla_devtools import config, pinned
@@ -283,9 +284,30 @@ def layer_digest(files: dict[str, tuple[bytes, int]] | None = None) -> str:
     return h.hexdigest()
 
 
+#: THE WORKER IMAGE'S REPOSITORY, its family: every image of it is `fsla-worker:<16 hex digits>`
+IMAGE_FAMILY = "fsla-worker"
+
+
 def image_tag(digest: str | None = None) -> str:
     """The worker image's local name: the layer's digest names it."""
-    return f"fsla-worker:{(digest or layer_digest())[:16]}"
+    return f"{IMAGE_FAMILY}:{(digest or layer_digest())[:16]}"
+
+
+def prune_images(runtime=None, current: str | None = None, dry: bool = False, say=None) -> list[str]:
+    """THE WORKER IMAGES OF OLDER LAYERS removed (`container.Docker.prune_shell`): of the family `IMAGE_FAMILY` alone, all
+    but `current` (default: this layer's) and the one built before it; an image a container still uses is left and said.
+    `dry` says what would go and removes nothing. A runtime's failure is said and never raised, so no start fails for it.
+    Returns the lines said (each also to `say`, default stderr)."""
+    from fsla_devtools.graph import container
+
+    say = say or (lambda line: print(f"fsla-worker images: {line}", file=sys.stderr))
+    try:
+        lines = (runtime or container.runtime()).prune(IMAGE_FAMILY, current or image_tag(), dry=dry)
+    except (SystemExit, Exception) as why:  # a pruning that fails must never fail a start
+        lines = [f"not pruned: {why}"]
+    for line in lines:
+        say(line)
+    return lines
 
 
 def write_layer(folder: Path, files: dict[str, tuple[bytes, int]] | None = None) -> None:
@@ -378,3 +400,15 @@ def relays(sock: str, dial: list[int], expose: dict[int, int], agent_dir: str | 
     far = {"remote": {str(k): v for k, v in remote.items()}} if remote else {}
     return json.dumps({"sock": sock, "dial": sorted(dial), "expose": {str(k): v for k, v in expose.items()}, **door,
                        **far}, indent=1, sort_keys=True) + "\n"
+
+
+def main(argv: list[str]) -> int:
+    """`python -m fsla_devtools.graph.worker prune [--dry-run]`: the stale worker images of this machine (`prune_images`)."""
+    if argv[:1] == ["prune"] and argv[1:] in ([], ["--dry-run"]):
+        prune_images(dry=bool(argv[1:]))
+        return 0
+    raise SystemExit("usage: python -m fsla_devtools.graph.worker prune [--dry-run]")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

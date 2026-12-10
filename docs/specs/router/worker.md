@@ -53,6 +53,18 @@ under linux-sandbox in a warm worker container starts in 9-19 ms, against 0.45-0
 runs): a folder a killed or crashed action left is never collected otherwise, and piled up. Its store is bounded by
 `router.router.desk.work_gb` and evicts least recently used first ([where the caches live](../machine/disk.md#the-cache-tiers)).
 
+### <a id="the-image-prune"></a>The image prune
+
+**The worker images of older layers are pruned** (`worker.prune_images`, `container.Docker.prune_shell`): each layer is a new image
+(`fsla-worker:<16 hex digits of the layer's digest>`) and none is otherwise removed. Where a worker has started -- the desk's, after
+its container runs the current image (`router.DeskWorkers.start`), so its image is in use -- and in a box's recipe after its image is
+built (`gpu.prepare_script`), the images of THIS family alone (`worker.IMAGE_FAMILY`, the repository `fsla-worker` with a tag of
+exactly 16 hex digits; never a name pattern that reaches another project's images) other than the current one and the one built
+before it (by creation time) are removed with the runtime's own `rmi`, the one shell text on the desk and on a box. Never forced:
+an image a container, running or stopped, still uses is left and said (`kept <tag>: a container still uses it`). A runtime's
+failure is said (`not removed <tag>: why`, `not pruned: why`) and never fails the start. `python -m fsla_devtools.graph.worker
+prune --dry-run` prints what would go and removes nothing; without `--dry-run` it prunes.
+
 ### <a id="the-input-staging"></a>The input staging
 
 **No worker caches its input directories** (Blake, 2026-12-09): no worker config the router writes, the desk's

@@ -1102,6 +1102,22 @@ unit_test(
 )
 
 unit_test(
+    name = "test_image_prune",
+    size = "small",
+    cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_image_prune.py"],
+    data = [
+        "//fsla_devtools:files",
+        "//fsla_devtools/agent:files",
+        "//fsla_devtools/disk:files",
+        "//fsla_devtools/graph:files",
+        "//fsla_devtools/locks:files",
+        "//tests:test_image_prune.py",
+        "//pins:files",
+    ],
+    git = True,
+)
+
+unit_test(
     name = "test_worker",
     size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_worker.py"],
