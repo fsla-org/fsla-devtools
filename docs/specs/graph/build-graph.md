@@ -142,6 +142,16 @@ defining a repository rule that loads anything but `@fsla_devtools//bazel/privat
 `@bazel_tools//tools/build_defs/repo:{http,utils}.bzl`, and a public `defs.bzl` that defines a rule rather than
 re-exporting it; each refusal names the file and the fix.
 
+<a id="what-a-dependent-loads"></a>**What a dependent loads.** `bazel/workspace.bzl` is this repository's own graph (it loads the
+root workspace's repositories, `@devtools_env` and `@devtools_tree`), so no package a rule or a macro of this module names
+by label -- an attribute's default, a `Label(...)`: the comparison's `rerun` setting, the checks' scripts, the pins, the
+platforms -- loads it, nor any repository but the module's own dependencies; such a package keeps its part of the tree as a
+glob filegroup (`tracked`) in place of `tree_part`. `tests/test_dependent_loads.py` holds it in the gate from the Starlark
+(every package so named and every file `bazel/defs.bzl` loads, through what each loads), and `bazel run
+//tests:dependent_workspace` (`tests/dependent_workspace.py`, before a release) has a plain Bazel of the machine load
+`deps(//...)` of a workspace that depends on the checkout and declares a batched comparison -- which no worker can run, holding
+no Bazel and no module registry.
+
 **The shared pins** (`pins/`, each a workspace's `@fsla_devtools//pins:<name>_pin.json`): one pin for each tool every FSLA workspace shares.
 
 | Pin | Names |
