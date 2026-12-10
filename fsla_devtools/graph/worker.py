@@ -81,44 +81,6 @@ NEEDS_ENV = {"FSLA_GPU_ARCH": {"property": "gpu_arch"}, "FSLA_GPU_EXCLUSIVE": {"
 OWN_PORT = 50082
 HEALTH_PORT = 50081
 
-#: THE WORKER'S DIRECTORY CACHE (NativeLink's `directory_cache`, every worker's one config): each input directory -- the
-#: venv, a tree artifact -- is laid out once per REAPI `Directory` digest under `<state>/directory_cache` (the work
-#: directory's sibling, so one filesystem) and hardlinked into each action's directory, not walked and linked file by
-#: file again; `experimental_subtree_caching` keys every subdirectory by its own digest, so a changed input leaves the
-#: venv's subtrees reused. Bounded by size, least recently used evicted first, at most `DIRECTORY_CACHE_ENTRIES` entries;
-#: a cached file is a hardlink of the worker's CAS file, so the bound is the most the cache pins beyond the CAS's own
-#: bound, on the disk (`DIRECTORY_CACHE_DISK_PER_FILE_BYTE`). Not `experimental_readonly_input_mounts` (it needs NativeLink's
-#: own namespaces; ours are linux-sandbox's).
-#:
-#: THE ENTRY BOUND IS THE LINK BOUND (2026-12-09: a box's worker failed every action after its 96th GPU step, "Too many
-#: links (os error 31)"). ext4 gives one file at most `LINK_MAX` names, and every entry holds its own hardlink of each file
-#: of its tree -- a subtree's entry, then each of its ancestors' entries again -- of one inode a blob (the store's file,
-#: or its one executable copy, `<cas>.exec/<digest>`). One blob is in a tree many times: rules_python's `INSTALLER` (53
-#: bytes, `https://github.com/bazel-contrib/rules_python#pipstar`) is in every wheel's `.dist-info`, 59 times in an fsla
-#: device test's tree, and the nine entries from the test's input root down to its runfiles folder, which no other test
-#: shares, each hold all 59: 531 names an action, kept while its entries are. An entry holds at most `TREE_COPIES_MAX`
-#: names of one blob (the most copies of one file in an input tree: 59 measured, twice that allowed, a tree of two
-#: environments), and the entries kept take at most half the limit, the other half the in-flight actions' trees, the
-#: entries pinned past the bound while in use and the evicted trees not yet deleted. Least recently used first keeps the
-#: entries every action hits (the environment's own, `<name>.venv`) and evicts the ancestors no later action reuses.
-LINK_MAX = 65000
-TREE_COPIES_MAX = 120
-DIRECTORY_CACHE_ENTRIES = LINK_MAX // 2 // TREE_COPIES_MAX
-#: THE BOUND IS IN FILE BYTES, THE DISK IS NOT (2026-12-08): NativeLink's `max_size_bytes` counts each entry's files' sizes
-#: (their digests') and nothing else -- no directory inode, no rounding of a file up to a 4 KiB block -- so a cache at its
-#: bound held 7.93 GiB by its own records and 12.73 GiB by `du` (the venvs' tens of thousands of small files and
-#: directories), 1.6 times, and the desk's 8 GiB bound did not keep it under 8 GiB. The bound handed to NativeLink is the
-#: disk's, divided by this (1.6 and a margin: `directory_cache`), which keeps what the cache holds on the disk under the bound
-DIRECTORY_CACHE_DISK_PER_FILE_BYTE = 1.7
-
-
-def directory_cache(root: str, gb: int) -> dict:
-    """The `directory_cache` of a worker whose state folder is `root`, holding at most `gb` GiB (at least 1) on the disk."""
-    disk = max(1, int(gb)) * 1024**3
-    return {"max_entries": DIRECTORY_CACHE_ENTRIES, "max_size_bytes": int(disk / DIRECTORY_CACHE_DISK_PER_FILE_BYTE),
-            "cache_root": f"{root}/directory_cache", "experimental_subtree_caching": True}
-
-
 GROUP = r"""#!/bin/bash
 # THE ACTION'S PROCESS GROUP (fsla_devtools.graph.worker.GROUP): CMD in a session and process group of its own, every
 # process of it killed at its end -- whatever ended it, a signal to this one included; CMD's exit code

@@ -161,9 +161,9 @@ from their origins, 6,685 MB stored): the interpreter ~83 MB, fsla's own files ~
 
 **No page-cache read**: the cold first action's staging is the box's disk, not its page
 cache -- every input of a Bazel action is executable, so the worker links each to its blob's one executable copy
-(`<cas>.exec/<digest>`, made once), and those copies and its directory cache are kept across a worker's start where the
-blob is still in the store at its size, the directory cache trimmed to its entry bound at that start ([the link
-bound](worker.md#the-link-bound)); where the store lacks the copies, on the 100 GiB network SSD (~60 MB/s read and write
+(`<cas>.exec/<digest>`, made once), one hard link a file and no directory cache ([the input
+staging](worker.md#the-input-staging)), and those copies are kept across a worker's start where the blob is still in the
+store at its size; where the store lacks the copies, on the 100 GiB network SSD (~60 MB/s read and write
 combined, measured on a resume) the 5.7 GB environment's read and write are ~190 s, and a read of the whole CAS beside
 it (16.7 GB) only shared that ceiling, for minutes after the resume.
 
