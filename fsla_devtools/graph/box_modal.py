@@ -44,10 +44,8 @@ last read them; the settings' `gpu_dph`, `cpu_dph` a core, `mem_dph` a GiB where
 spend book's ceiling, a start's own cap `run_usd` and the calendar month's
 `month_usd`. ITS PRICE (`price`) is Modal's own rates (`Workspace.billing.rates()`: a sandbox's GPU-hour, core-hour and
 GiB-hour, each by its key, `rate_keys`), a key its rates lack the settings' rate, and the settings' estimate where its
-rates do not answer. ITS CREDITS (`credits_usd`, the plan's monthly credits) price a step at
-0 while what is left of them this month covers the step's worst case, and at the list price after (Blake, 2026-11-29),
-under the caps; the month's use is Modal's metered cost of the cycle (`billing.summary()`) where it answers, else the
-book's. ITS BILLED TOTAL (`billed`) is Modal's hourly cost report of the app (`billing.report`), from the book's first
+rates do not answer; Modal's monthly credits are spend like any other (Blake, 2026-12-10), so a step is priced at
+that price. ITS BILLED TOTAL (`billed`) is Modal's hourly cost report of the app (`billing.report`), from the book's first
 day to the start of today.
 """
 from __future__ import annotations
@@ -97,8 +95,6 @@ SETTINGS = {
     "run_usd": Setting("float", 2.0, "a start's worst case is refused above this"),
     "month_usd": Setting("float", 30.0, "the calendar month's booked sessions plus a start's worst case are refused "
                          "above this (the account's monthly credits)"),
-    "credits_usd": Setting("float", 30.0, "the plan's monthly credits: a step is priced at 0 while what is left of them "
-                           "covers its worst case, at the list price after"),
     "python": Setting("path", "~/.local/share/uv/tools/modal/bin/python", "the interpreter of Modal's own client"),
 }
 
@@ -453,13 +449,6 @@ class Modal:
         self.rate = dph
         self.price_read = Price(round(dph, 4), source, time.time())
         return self.price_read
-
-    def credits(self, month_used: float) -> float:
-        """The month's credits left: `credits_usd` less the cycle's metered cost (Modal's summary, where it answers),
-        else less `month_used` (the book's month)."""
-        code, reply, _ = self.call("summary", {}, timeout=120)
-        used = float(reply["metered"]) if code == 0 and reply.get("metered") is not None else month_used
-        return max(0.0, round(self.s["credits_usd"] - used, 4))
 
     def billed(self, since: str | None) -> Billed:
         """The app's billed total from `since` (the book's first day) to the start of today, by Modal's hourly report."""
