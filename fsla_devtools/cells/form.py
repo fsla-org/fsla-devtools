@@ -28,7 +28,8 @@ level (`read`, one tuple a read head, or one tuple every head reads by). An entr
     tied                 a read entry: the level's read IS the write side's (one draw, or one solve)
 
 so a layer, a carry and a decode cell state their routing the same way. A layer's or a decode cell's read heads may
-differ: then `read` is one tuple a read head of its ``group``. A CORNER carry draw -- a named region a per-level draw
+differ: then a layer's `read` is one tuple a read head of its ``group``, and a decode cell's a cycle of tuples its heads
+read by in turn (`fsla_devtools.cells.decode`). A CORNER carry draw -- a named region a per-level draw
 does not reach (`carry.CORNERS`) -- and the two DEGENERATE draws state their topology alone and are their `draw` word.
 
 THE NAME is `name(cell)`:
@@ -46,7 +47,7 @@ at the odd), `read` or `write` (that side sparse at level zero alone), `tied` --
 the wiring's own word (`alt-k4`, `dense-softmax`, `alt-entmax1.5`, `tied-k4`); a cohort draw is `cohort-k<n>-c<run>`, a
 corner its word. A layer's or a decode cell's routing no wiring word spells -- its levels' operators differ, a side
 sparse at an inner level alone, read heads that differ -- is SPELLED PER LEVEL, the write side then each read side, each
-level-side's entry in level order: `w.k3.k5-r.k7.k2` (a read head a `-r.` part where they differ); a carry routing no
+level-side's entry in level order: `w.k3.k5-r.k7.k2` (a stated read tuple a `-r.` part where they differ); a carry routing no
 wiring spells is refused. `widths` is the topology, `256x256`. A field at its kind's STANDARD (`STANDARD`) is not
 named; a field the grammar does not spell (`UNNAMED`: the batch, the tier, a layer's hidden width, the note) is
 not named either, and two cells whose names agree are refused when the registry loads. THE SEED is a named field,

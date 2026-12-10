@@ -5,8 +5,9 @@ A decode cell (`fsla_devtools.cells.form.Cell`, kind `decode`) is ``B`` sequence
 ``group`` read heads (``G``), over a routing of ``D`` levels at the value width ``dv``, taking ONE step (``tokens`` 1) or
 a CHAIN of ``tokens`` steps, a token each, the state carried from one to the next. Its ROUTING states each level-side's
 live digits as a count -- `dense` (every digit), `k<n>` (exactly n nonzero digits) or `zero` (none: the side neither
-writes nor reads the level) -- one write entry a level and one read tuple every read head reads by, or one a read head of
-the group where they differ, each read head its own draw. Its `order`, where stated, is the state's DECLARED LEVEL
+writes nor reads the level) -- one write entry a level and one read tuple every read head reads by, or, where they
+differ, a CYCLE of read tuples the group's heads read by in turn (read head ``g`` by tuple ``g mod n``, ``n`` dividing
+``G``), each read head its own draw. Its `order`, where stated, is the state's DECLARED LEVEL
 ORDER, the levels outermost first; a cell that states none takes the order its densities give. Its STATE is what the
 step steps from: `fresh` (the empty state) or `carried` (a drawn state, every leaf populated). It holds the input and
 never how a kernel runs it: a grid, a ring depth or an arm are the kernel's, so two kernels timed on one cell read the
@@ -33,15 +34,15 @@ STATES = ("fresh", "carried")
 
 def check(cell) -> None:
     """A decode cell's own rules (`form.cell` calls it): one or more steps, one write entry a level and one read tuple
-    every read head reads by (or one a read head of its group), no entry drawing more digits than its level holds, a
-    declared order that is a permutation of its levels, and a state it steps from."""
+    every read head reads by (or a cycle of them, its count dividing the group), no entry drawing more digits than its
+    level holds, a declared order that is a permutation of its levels, and a state it steps from."""
     from .form import entry
 
     r = cell.routing
-    if r is None or not r.topology or len(r.write) != r.D or len(r.read) not in (1, cell.group) \
+    if r is None or not r.topology or len(r.write) != r.D or not r.read or cell.group % len(r.read) \
             or any(len(head) != r.D for head in r.read):
-        raise ValueError(f"a decode cell states one write entry a level and one read tuple every read head reads by (or "
-                         f"one a read head of its group of {cell.group}), of one entry a level; got {r}")
+        raise ValueError(f"a decode cell states one write entry a level and one read tuple every read head reads by (or a "
+                         f"cycle of them its group of {cell.group} reads by in turn), of one entry a level; got {r}")
     if cell.tokens < 1:
         raise ValueError(f"a decode cell is one step or a chain of them; got {cell.tokens} tokens")
     if cell.state not in STATES:
@@ -74,8 +75,8 @@ class RealizedDecode:
 def realize(cell, device: str = "cuda") -> RealizedDecode:
     """Draw ``cell``: each read level, then each write level, in level order -- `dense` a dense simplex row, `k<n>`
     exactly n nonzero digits, `zero` zeros (drawing nothing) -- a read level at its ``H G`` read heads at once where every
-    head reads by one tuple, else each read head of the group in turn; then the values, then a carried cell's entry
-    state."""
+    head reads by one tuple, else each read head of the group in turn, head ``g`` by the cycle's tuple ``g mod n``; then
+    the values, then a carried cell's entry state."""
     import torch
 
     from .carry import simplex
@@ -94,8 +95,9 @@ def realize(cell, device: str = "cuda") -> RealizedDecode:
     def read_level(level, width):
         if len(cell.routing.read) == 1:
             return draw(width, cell.routing.read[0][level], H * G)
-        #: each read head its own entry: head g of every write head, stacked so a write head's G read heads are consecutive
-        heads = [draw(width, cell.routing.read[g][level], H) for g in range(G)]
+        #: each read head its cycle's entry: head g of every write head, stacked so a write head's G read heads are consecutive
+        cycle = cell.routing.read
+        heads = [draw(width, cycle[g % len(cycle)][level], H) for g in range(G)]
         return torch.stack(heads, dim=3).reshape(B, T, H * G, width)
 
     read = tuple(read_level(level, w) for level, w in enumerate(widths))
