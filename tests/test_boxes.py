@@ -219,8 +219,6 @@ class Hold(_Box):
                       boxes.invalid_settings(schema, self.settings(start_secs={"sandbox": 100})))
         self.assertIn("start_secs is an object", boxes.invalid_settings(schema, self.settings(start_secs={"create": 0})))
         self.assertIn("start_secs is an object", boxes.invalid_settings(schema, self.settings(start_secs=120)))
-        from fsla_devtools.graph import box_modal
-
         self.assertIn("start_secs is an object", boxes.invalid_settings(
             boxes.schemas()["modal"], {"key_file": "k", "log": "l", "ssh_key": "s", "start_secs": {"resume": 60}}))
         #: nothing is measured: the clamp of a measured hold is no setting
