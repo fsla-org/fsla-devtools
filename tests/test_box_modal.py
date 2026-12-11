@@ -1,8 +1,9 @@
 """The Modal box provider (fsla_devtools.graph.box_modal, box_modal_sdk) and what it asks of the box lifetime
 (fsla_devtools.graph.gpu, boxes, platforms): the router takes a Modal entry by its schema; its sandbox is the thin
 image, its outbound network cut and its ssh open; a sandbox counts as running or gone only when its record and the
-app's listing agree, and a terminate is repeated until they do; a start is refused past the book's ceiling, a start's
-own cap and the month's; the box's worker reads a three-tier CAS (its disk, the Volume, the router); the session's end
+app's listing agree, and a terminate is repeated until they do; a start is refused past its spend cap, and its report
+of its spend ever is the workspace's, before credits, a year back; the box's worker reads a three-tier CAS (its disk,
+the Volume, the router); the session's end
 records the Volume's last use and evicts the least recently used to the cap, never a blob the session used; each
 provider entry has a box of its own, the old single state read as its kind's; Modal's platforms register before a
 rented box's. No test reaches Modal: its client is a fake script, and the SDK's `modal` a fake module."""
@@ -26,7 +27,7 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_modal, box_modal_sdk, boxctl, boxes, gpu, platforms, router
+from fsla_devtools.graph import box_modal, box_modal_sdk, boxctl, boxes, boxlog, gpu, platforms, router, spend
 
 IDENT = "NVIDIA H100 80GB HBM3 / 620"
 SHARED = {"name": "modal_h100", "arch": "sm_90a", "backend": "executor", "grants": [],
@@ -91,8 +92,13 @@ class _Modal(unittest.TestCase):
         (self.root / "modal.toml").chmod(0o600)
         (self.root / "key").write_text("")
         (self.root / "key.pub").write_text("ssh-ed25519 AAAA test\n")
-        self.book = self.root / "book.json"
-        self.book.write_text(json.dumps({"ceiling": 10.0, "sessions": []}))
+        #: the session log of the test's own, and the providers' reports: nothing spent of their $10 caps
+        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
+        logged.start()
+        self.addCleanup(logged.stop)
+        for kind in ("modal", "nebius"):
+            spend.REPORTS[kind] = spend.Report(0.0, time.time(), "a fake report", read_at=time.time())
+        self.addCleanup(spend.REPORTS.clear)
         self.sdk = self.root / "sdk"
         self.sdk.mkdir()
         (self.sdk / "python").write_text(FAKE_SDK)
@@ -106,14 +112,14 @@ class _Modal(unittest.TestCase):
         self.host()
 
     def settings(self, **more) -> dict:
-        return {"key_file": str(self.root / "modal.toml"), "book": str(self.book), "log": str(self.root / "api.log"),
+        return {"key_file": str(self.root / "modal.toml"), "spend_cap_usd": 10.0, "log": str(self.root / "api.log"),
                 "ssh_key": str(self.root / "key"), "python": str(self.sdk / "python"), **more}
 
     def nebius(self) -> dict:
         (self.root / "nebius.json").write_text("{}")
         (self.root / "nebius.json").chmod(0o600)
         return {"key_file": str(self.root / "nebius.json"), "image": "fsla-box", "policy": "policy-1",
-                "profile": "bench", "project": "project-1", "subnet": "subnet-1", "book": str(self.book),
+                "profile": "bench", "project": "project-1", "subnet": "subnet-1", "spend_cap_usd": 10.0,
                 "log": str(self.root / "nebius.log"), "ssh_key": str(self.root / "key")}
 
     def host(self, executors: list | None = None, gpu_platforms: list | None = None):
@@ -127,7 +133,7 @@ class _Modal(unittest.TestCase):
         config.reload()
 
     def provider(self, **more) -> box_modal.Modal:
-        return box_modal.Modal(boxes.filled(box_modal.SETTINGS, self.settings(**more)))
+        return box_modal.Modal(boxes.filled(boxes.schemas()["modal"], self.settings(**more)))
 
     def calls(self) -> list:
         path = self.sdk / "calls.txt"
@@ -146,42 +152,11 @@ class Settings(_Modal):
         self.assertIn("cache_max_gb", router.invalid(bad))
 
     def test_defaults_fill_the_sandbox_s_shape_and_prices(self):
-        s = boxes.filled(box_modal.SETTINGS, self.settings())
+        s = boxes.filled(boxes.schemas()["modal"], self.settings())
         self.assertEqual((s["gpu"], s["cpu"], s["memory_gib"], s["cache_max_gb"], s["volume"]),
                          ("H100!", 4, 32, 200, "fsla-box-cas"))
         #: every running minute at the GPU's, the cores' and the memory's rates
         self.assertAlmostEqual(self.provider().cost(60, 60), 3.95 + 4 * 0.1419 + 32 * 0.024, places=4)
-
-
-class Book(_Modal):
-    def test_a_start_past_its_own_cap_or_the_month_s_rents_nothing(self):
-        book = boxes.Book(self.book)
-        book.refuse(1.5, run=2.0, month=30.0)
-        with self.assertRaisesRegex(SystemExit, "a start's cap"):
-            book.refuse(2.5, run=2.0, month=30.0)
-        last_month = (dt.datetime.now(dt.timezone.utc).replace(day=1) - dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%MZ")
-        this_month = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-        self.book.write_text(json.dumps({"ceiling": 100.0, "sessions": [
-            {"date": last_month, "dollars": 20.0}, {"date": this_month, "dollars": 1.5}]}))
-        self.assertEqual(book.month(), 1.5)
-        book.refuse(1.0, month=3.0)
-        with self.assertRaisesRegex(SystemExit, "the month's cap"):
-            book.refuse(2.0, month=3.0)
-
-    def test_the_month_counts_the_reconciled_total_where_the_book_holds_one(self):
-        now = dt.datetime.now(dt.timezone.utc)
-        stamp = lambda d: d.strftime("%Y-%m-%dT%H:%MZ")  # noqa: E731
-        early, late = now.replace(day=1, hour=0, minute=5), now.replace(day=1, hour=0, minute=30)
-        sessions = [{"date": stamp(early), "dollars": 0.9}, {"date": stamp(late), "dollars": 0.1}]
-        #: billed 0.6 as of between the two sessions: the month is 0.6 and the session after it, not the 0.9 booked
-        self.book.write_text(json.dumps({"ceiling": 100.0, "billed": {"dollars": 0.6, "as_of": stamp(early.replace(
-            minute=10))}, "sessions": sessions}))
-        self.assertEqual(boxes.Book(self.book).month(), 0.7)
-        #: a reconciliation of another month leaves this month's sessions as booked
-        last = now.replace(day=1) - dt.timedelta(days=3)
-        self.book.write_text(json.dumps({"ceiling": 100.0, "billed": {"dollars": 5.0, "as_of": stamp(last)},
-                                         "sessions": sessions}))
-        self.assertEqual(boxes.Book(self.book).month(), 1.0)
 
 
 class Calls(_Modal):
@@ -534,7 +509,7 @@ class Lifecycle(_Modal):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_start_sets_the_sandbox_up_and_destroy_ends_its_session_and_books_it(self):
+    def test_start_sets_the_sandbox_up_and_destroy_ends_its_session_and_closes_it(self):
         self.assertEqual(gpu.start(15), 0)
         self.assertIsNotNone(gpu.read_state("modal"))
         self.assertFalse((self.root / "cache" / "router" / "gpu" / "modal.json").exists())
@@ -554,8 +529,9 @@ class Lifecycle(_Modal):
             self.assertEqual(gpu.destroy(), 0)
         self.assertIn(box_modal.WORKER["end"], [c for c, _ in self.commands])
         self.assertIsNone(gpu.read_state("modal"))
-        session = json.loads(self.book.read_text())["sessions"][-1]
-        self.assertEqual((session["vm"], session["gone"], session["end"]), ("sb-1", True, {"touched": 3, "evicted": 1}))
+        session = spend.LOG.closed[-1]
+        self.assertEqual((session["box"], session["kind"]), ("sb-1", "running"))
+        self.assertEqual(spend.LOG.open, {})
 
     def test_the_sandbox_warms_the_volume_itself_over_ssh_before_its_worker_and_no_other_sandbox_is_made(self):
         from fsla_devtools.graph import warmup
@@ -583,10 +559,7 @@ class Lifecycle(_Modal):
         self.assertIn(f"warm_store.py {box_modal.MOUNT}/cas {self.provider().warm_store[1]}", program)
         self.assertEqual(worker_before, [])
 
-    def test_a_sandbox_s_worst_case_is_its_cap_and_a_minute_and_it_is_booked_no_longer(self):
-        p = self.provider()
-        self.host([{"modal": self.settings(run_usd=round(p.cost(6, 6), 4)),
-                    "platforms": ["modal_h100", "modal_h100_exclusive"]}])
+    def test_a_sandbox_s_worst_case_is_its_cap_and_a_minute_and_its_end_counts_no_longer(self):
         self.assertEqual(gpu.start(5), 0)
         state = gpu.read_state("modal")
         state["box"]["created"] -= 3600
@@ -594,12 +567,12 @@ class Lifecycle(_Modal):
         gpu.write_state(state, "modal")
         with mock.patch.object(gpu, "close_tunnel"):
             gpu.destroy()
-        session = json.loads(self.book.read_text())["sessions"][-1]
-        self.assertEqual((session["minutes"], session["running_minutes"]), (6, 6))
+        [end] = [r for r in boxlog.read() if r.get("event") == "end"]
+        self.assertEqual((end["minutes"], end["running_minutes"]), (6, 6))
 
-    def test_a_start_past_the_run_cap_creates_nothing(self):
-        self.host([{"modal": self.settings(run_usd=0.5), "platforms": ["modal_h100", "modal_h100_exclusive"]}])
-        with self.assertRaisesRegex(SystemExit, "a start's cap"):
+    def test_a_start_past_the_spend_cap_creates_nothing(self):
+        spend.REPORTS["modal"] = spend.Report(9.9, time.time(), "a fake report", read_at=time.time())
+        with self.assertRaisesRegex(SystemExit, "raised by hand"):
             gpu.start(15)
         self.assertEqual([v for v, _ in self.calls() if v not in ("rates", "listing")], [])
 
@@ -700,32 +673,31 @@ class Boot(unittest.TestCase):
             self.assertTrue((Path(tmp) / "box" / "sshd.pid").read_text().strip().isdigit())
 
 
-class BillingReport(unittest.TestCase):
-    """The app's hourly report, asked a week at a time: Modal refuses one spanning more than 7 days (2026-11-29)."""
+class SpendReport(unittest.TestCase):
+    """The workspace's spend ever, before credits (`box_modal_sdk.spend`): Modal reports a day at most 31 days at a time
+    and a year back, an hour at most 7 days at a time (2026-12-11, live)."""
 
-    def test_a_month_is_asked_in_weeks_and_only_the_app_s_rows_kept(self):
+    def test_a_year_is_asked_in_months_of_days_then_today_s_hours_and_every_object_counts(self):
         from fsla_devtools.graph import box_modal_sdk
 
         spans = []
 
         class Billing:
             def report(self, start, end, resolution):
-                self.assertion(start, end, resolution)
-                return [types.SimpleNamespace(object_id="ap-1", description="fsla-box", interval_start=start, cost=1),
-                        types.SimpleNamespace(object_id="ap-2", description="other", interval_start=start, cost=5)]
-
-            def assertion(self, start, end, resolution):
-                spans.append((start, end))
-                if end - start > dt.timedelta(days=7) or resolution != "h":
+                spans.append((start, end, resolution))
+                limit = {"d": dt.timedelta(days=31), "h": dt.timedelta(days=7)}[resolution]
+                if end - start > limit or start < dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=366):
                     raise AssertionError("Billing report range limit exceeded")
+                return [types.SimpleNamespace(object_id="ap-1", description="fsla-box", interval_start=start, cost=1),
+                        types.SimpleNamespace(object_id="ap-2", description="other", interval_start=start, cost=0.5)]
 
         fake = types.SimpleNamespace(
-            App=types.SimpleNamespace(lookup=lambda name, create_if_missing: types.SimpleNamespace(app_id="ap-1")),
             Workspace=types.SimpleNamespace(from_context=lambda: types.SimpleNamespace(billing=Billing())))
-        start = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=20)).strftime("%Y-%m-%d")
         with mock.patch.dict(sys.modules, {"modal": fake}):
-            reply = box_modal_sdk.billing({"app": "fsla-box", "start": start})
-        self.assertGreaterEqual(len(spans), 3)
-        self.assertEqual([s for s, _ in spans[1:]], [e for _, e in spans[:-1]])
-        self.assertEqual(len(reply["items"]), len(spans))
-        self.assertTrue(all(i["object_id"] == "ap-1" for i in reply["items"]))
+            reply = box_modal_sdk.spend({})
+        days = [s for s in spans if s[2] == "d"]
+        self.assertEqual(len(days), 12)
+        self.assertEqual([s for s, _, _ in spans[1:]], [e for _, e, _ in spans[:-1]])
+        #: every object's rows, each 1.5 a span
+        self.assertEqual(float(reply["dollars"]), 1.5 * len(spans))
+        self.assertEqual(reply["end"], spans[-1][1].isoformat() if spans[-1][2] == "h" else reply["end"])

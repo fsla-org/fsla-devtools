@@ -14,7 +14,7 @@
        "reads": ["buildbuddy"], "writes": ["buildbuddy"]},
       {"nebius": {"key_file": "~/.config/nebius/credentials.json", "image": "fsla-box", "policy": "<pricing policy id>",
                   "profile": "<CLI profile>", "project": "<project id>", "subnet": "<subnet id>",
-                  "book": "~/.config/fsla/nebius_spend.json", "log": "~/.cache/fsla/nebius_api.log",
+                  "spend_cap_usd": 100.0, "billing_contract": "<billing contract id>", "log": "~/.cache/fsla/nebius_api.log",
                   "ssh_key": "~/.ssh/fsla_box"},
        "platforms": ["host", "h100"],
        "reads": ["disk", "ssd", "e", "buildbuddy"], "writes": ["disk", "ssd", "e"]}

@@ -34,11 +34,17 @@ unlogged is under the 195 s at which a box is called abandoned, `boxlog.SLACK_SE
 (one that did not is skipped, never read as empty):
 - the provider's own resources kept to what it needs (its `reconcile`: Modal's older apps stopped);
 - the box log reconciled with the listing (`reconcile`): a box the log has up that the listing lacks, and that the
-  provider's own status read confirms gone, is recorded `end` (`by` `poll`) -- booked in the spend book where this
-  router's memory names it (`gpu.settle_gone`), else at the provider's rate over its minutes (`estimated`); a box the
-  listing has that the log never knew, seen in two polls running, is recorded as a `start` with `found`;
+  provider's own status read confirms gone, is recorded `end` (`by` `poll`) -- its session closed and its memory
+  cleared where this router's memory names it (`gpu.settle_gone`), else at the provider's rate over its minutes
+  (`estimated`); a box the listing has that the log never knew, seen in two polls running, is recorded as a `start`
+  with `found`;
+- the session log held to the listing (fsla_devtools.graph.spend: `SessionLog.hold`), each fix said;
 - the spare rule's destroys (`expired`, each by `gpu.destroy` with its reason: under the box's lock, only while two reads
-  still say STOPPED)."""
+  still say STOPPED).
+
+THE SPEND (fsla_devtools.graph.spend): the controller reads each provider's report of its spend ever in a thread of its
+own (`Controller.report`, every entry's `report_secs`: a Nebius export can take minutes, so it never holds the poll),
+and at its boot compacts the session log."""
 
 from __future__ import annotations
 
@@ -52,9 +58,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fsla_devtools.graph import boxes, boxlog
+from fsla_devtools.graph import boxes, boxlog, spend
 
 POLL_SECS = 60
+#: how often the report thread looks whether a provider's report is due (its entry's `report_secs`)
+REPORT_LOOK_SECS = 30
 #: the polls an unknown box is seen in before it is recorded
 UNKNOWN_POLLS = 2
 #: a provider's states of a box that is up (in use now, for the spare rule)
@@ -68,7 +76,7 @@ def reconcile(records: list[dict], listed: dict[str, list[dict] | None], now: fl
     """The events (each `{"event", "provider", "box", "name", ...}`) the log lacks, from its `records`, each provider's
     `listed` boxes (None where it did not answer), and the provider's reads: `confirm_gone(provider, box, name)` its own
     status read of a box the listing lacks, `booked_by(provider, box)` the instance whose state of this machine names
-    `box` (its session is booked from it), `settle(provider, box, instance)` that booking (it writes the `end` itself),
+    `box` (its session is closed from it), `settle(provider, box, instance)` that close (it writes the `end` itself),
     `estimate(provider, box, now)` the `end`'s minutes and dollars. `strikes` carries the unknown boxes' polls between
     calls."""
     out: list[dict] = []
@@ -81,8 +89,8 @@ def reconcile(records: list[dict], listed: dict[str, list[dict] | None], now: fl
             continue
         instance = booked_by(b["provider"], b["box"])
         if instance:
-            #: booked in the spend book and its state cleared, which writes the `end` itself (a box not yet settled is
-            #: read again at the next poll)
+            #: its session closed and its state cleared, which writes the `end` itself (a box not yet settled is read
+            #: again at the next poll)
             settle(b["provider"], b["box"], instance)
             continue
         out.append({"event": "end", "provider": b["provider"], "box": b["box"], "name": b.get("name", ""), "gone": True,
@@ -121,6 +129,8 @@ class Controller:
         self.stopped_seen: dict[tuple[str, str], float] = {}
         #: the destroy of a box the spare rule ends (`gpu.destroy`); a seam for tests
         self.destroyer: Callable[..., int] | None = None
+        #: when each provider's report of its spend was last read (`report`)
+        self.reported_at: dict[str, float] = {}
         self.lock = threading.Lock()
 
     # -- the providers -----------------------------------------------------------------------------------------------
@@ -277,13 +287,21 @@ class Controller:
             boxlog.event(what, kind, box, name, **e)
             print(f"router: the poll recorded the {'FOUND start' if e.get('found') else what} of {kind} box {box} "
                   f"({name})", flush=True)
+        for kind, found in listed.items():
+            if found is None:
+                continue
+            provider = self.provider(kind)[1]
+            for line in spend.LOG.hold(kind, self.ours(kind), confirm_gone=lambda box, name, k=kind: confirm(k, box, name),
+                                       rate=lambda p=provider: spend.rates(p),
+                                       instance_of=lambda i, k=kind: self.labelled(i).get(boxes.INSTANCE_LABEL) or k):
+                print(f"router: the session log {line}", flush=True)
         stopped_at = {(b["provider"], b["box"]): b["stopped_at"] for b in boxlog.current(records, now)
                       if b["state"] == "stopped" and b.get("stopped_at")}
         self.destroy_expired(now, stopped_at)
         return events
 
     def booked_by(self, kind: str, box: str) -> str | None:
-        """The instance whose memory (`MEMORY`) names `box`: its session is booked from it."""
+        """The instance whose memory (`MEMORY`) names `box`: its session is closed from it."""
         for name in self.names(kind):
             state = MEMORY.get(name)
             if state and (state.get("box") or {}).get("id") == box:
@@ -298,6 +316,10 @@ class Controller:
         from fsla_devtools.graph import gpu, router
 
         folder = folder or router.state_dir()
+        dropped = spend.LOG.compact(self.now())
+        if dropped:
+            print(f"router: the session log compacted ({dropped} sessions ended past {spend.KEEP_SECS} s dropped)",
+                  flush=True)
         for old in sorted((folder / "gpu").glob("*.json")):
             old.unlink(missing_ok=True)
             print(f"router: removed {old}: a box's life is read from its provider's listing, never a file", flush=True)
@@ -319,8 +341,8 @@ class Controller:
         return adopted
 
     def destroy_expired(self, now: float, stopped_at: dict[tuple[str, str], float]) -> list[str]:
-        """The spare rule's destroys (`expired`), each by `gpu.destroy` of the box's instance with its reason (it books
-        the box, writes its `end`, `by` `stopped_expiry`, and leaves its image alone); a destroy that fails is tried
+        """The spare rule's destroys (`expired`), each by `gpu.destroy` of the box's instance with its reason (it closes
+        the box's session, writes its `end`, `by` `stopped_expiry`, and leaves its image alone); a destroy that fails is tried
         again at the next poll. Returns the box ids destroyed."""
         from fsla_devtools.graph import gpu
 
@@ -335,6 +357,32 @@ class Controller:
             except (SystemExit, Exception) as error:  # noqa: BLE001 -- never fails the poll; tried again at the next
                 print(f"router: the destroy of the {kind} box {item['id']} failed: {error}", file=sys.stderr, flush=True)
         return done
+
+    def report(self, now: float | None = None) -> list[str]:
+        """Each served provider's report of its spend ever read where its entry's `report_secs` passed since the last
+        (`spend.read`); a line a read."""
+        now = self.now() if now is None else now
+        said = []
+        for kind in dict.fromkeys(self.served()):
+            settings, provider = self.provider(kind)
+            last = self.reported_at.get(kind)
+            if last is not None and now - last < float(settings["report_secs"]):
+                continue
+            self.reported_at[kind] = now
+            got = spend.read(kind, provider, now)
+            said.append(f"{kind}'s spend ever ${got.dollars:.2f} ({got.source})" if got.dollars is not None else
+                        f"{kind}'s spend was not read ({got.source}: {got.why})")
+        return said
+
+    def report_loop(self, stop: threading.Event) -> None:
+        while True:
+            try:
+                for line in self.report():
+                    print(f"router: {line}", flush=True)
+            except Exception as error:  # noqa: BLE001 -- a read that fails is tried again at the next
+                print(f"router: the spend read failed: {error!r}", file=sys.stderr, flush=True)
+            if stop.wait(REPORT_LOOK_SECS):
+                return
 
     def run(self, stop: threading.Event) -> None:
         try:
@@ -354,6 +402,7 @@ class Controller:
         CONTROLLER = self
         stop = threading.Event()
         threading.Thread(target=self.run, args=(stop,), daemon=True, name="box-control").start()
+        threading.Thread(target=self.report_loop, args=(stop,), daemon=True, name="spend-report").start()
         return stop
 
 
@@ -527,5 +576,5 @@ def minding(name: str, token: object | None) -> bool:
     return token is None or MINDERS.get(name) is token
 
 
-__all__ = ["CONTROLLER", "MEMORY", "POLL_SECS", "UNKNOWN_POLLS", "UP_STATES", "Controller", "Memory", "Op", "arm_minder",
-           "minding", "reconcile", "route_output", "run_op"]
+__all__ = ["CONTROLLER", "MEMORY", "POLL_SECS", "REPORT_LOOK_SECS", "UNKNOWN_POLLS", "UP_STATES", "Controller", "Memory",
+           "Op", "arm_minder", "minding", "reconcile", "route_output", "run_op"]

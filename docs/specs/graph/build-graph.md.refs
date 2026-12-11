@@ -14,7 +14,7 @@
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}
 {"pinned_at": "7d341e1edc07", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "01525c527d2349fd", "target": "docs/specs/measurement/bundles.md#bundles"}
-{"pinned_at": "0489fdb1f585", "reviewed": true, "sha256": "0c68593496d77609", "target": "docs/specs/measurement/comparison.md#the-comparison"}
+{"pinned_at": "41cfef3dde48", "reviewed": true, "sha256": "f9cf2a255b9fb87f", "target": "docs/specs/measurement/comparison.md#the-comparison"}
 {"pinned_at": "d33e9bddf024", "reviewed": true, "sha256": "79fb6decba3afc89", "target": "docs/specs/measurement/diff.md#the-diff"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "de10c2f492e8ed79", "target": "docs/specs/measurement/instruments.md#instruments"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "201e7305fba8ee0b", "target": "docs/specs/measurement/instruments.md#the-store-step"}

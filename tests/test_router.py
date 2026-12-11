@@ -44,10 +44,10 @@ CARD = {"name": "NVIDIA GeForce RTX 3080 Ti", "uuid": "GPU-2c48d680-1492-9fcd-41
 #: a Modal platform (its sandboxes grant no clock lock)
 MODAL_H100 = {"name": "h100_modal", "arch": "sm_90a", "backend": "executor", "grants": [],
               "exec_properties": {"Pool": "modal", "gpu_slots": "1"}}
-MODAL = {"book": "/modal-book.json", "log": "/modal.log", "ssh_key": "/key"}
+MODAL = {"spend_cap_usd": 10.0, "log": "/modal.log", "ssh_key": "/key"}
 #: a Nebius box's settings beside its key file (fsla_devtools.graph.box_nebius.SETTINGS' required ones)
 NEBIUS = {"image": "fsla-box", "policy": "spot", "profile": "bench", "project": "project-1", "subnet": "subnet-1",
-          "book": "/book.json", "log": "/api.log", "ssh_key": "/key"}
+          "spend_cap_usd": 10.0, "log": "/api.log", "ssh_key": "/key"}
 
 #: a NativeLink of the pin's name: `--version` says the pin's text; run on a config it records it, prints a line that
 #: carries its key header, and answers /status on the config's port

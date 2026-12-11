@@ -116,7 +116,7 @@ from its fork to its exit 0.31 s -- against 0.2 ms an arm for a context shared b
 0.3 s an arm and loses isolation: an illegal address poisons the context for every later arm, memory an arm corrupts
 without one is read by the next, and a hang needs a new process anyway. The batch states its timeout to the router as
 `BATCH_SETUP_S` (300 s: a just-resumed box's cold disk made its first process's start 82 to 90 s) and its arms'
-timeouts summed -- 780 s for 16 arms at 30 s -- which the router holds against the spend book as the step's worst case. A batch is `manual` -- a wildcard build never runs device work -- and
+timeouts summed -- 780 s for 16 arms at 30 s -- which the router holds against its provider's spend cap as the step's worst case. A batch is `manual` -- a wildcard build never runs device work -- and
 an arm's test builds it.
 
 **`<name>.results`** is one target for all of a comparison's batches (a filegroup of their output group `results`, `manual` as the batches are, taking the comparison's `visibility`): every arm's result file, `<name>.<arm>.result.json`, however many batches the arms make, so a reader of the whole comparison (a margins report) names this target and not each `<name>.batch<i>`, and a batch a new arm adds is in it. No arm is named `results`.

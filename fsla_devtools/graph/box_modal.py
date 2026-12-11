@@ -36,21 +36,21 @@ saving was nil, T430-progress.md C2.)
 
 THE IDLE END: with no action in flight and none started for the idle hold it is given at start
 (fsla_devtools.graph.gpu.start: its entry's `idle_secs`, bounded by its lifetime and the money), the sandbox ends its
-session itself and stops; its tunnel closes, so its platforms stop registering, and `bazel --gpu destroy` books it.
+session itself and stops; its tunnel closes, so its platforms stop registering, and the router closes its session.
 
 ITS CONSTANTS (`boxes.hold_settings`), each tuned in its entry: the idle hold `IDLE_SECS` and its one start, a create
 (`START_SECS`), measured under the worker of 2026-12-10 (NativeLink's release of digest 9baf1eaabe3e): a sandbox on the
 warm Volume 130 s from the ask to its first step, the median of its last five; the idle hold the same, the start it
 avoids. A sandbox is never stopped, so it has no resume, and it saves no image, so no rebuild.
 
-THE MONEY: the book counts ACTUAL DOLLARS (Blake, 2026-12-02): every running minute at Modal's own rates (as `price`
-last read them; the settings' `gpu_dph`, `cpu_dph` a core, `mem_dph` a GiB where its rates do not answer), against the
-spend book's ceiling, a start's own cap `run_usd` and the calendar month's
-`month_usd`. ITS PRICE (`price`) is Modal's own rates (`Workspace.billing.rates()`: a sandbox's GPU-hour, core-hour and
-GiB-hour, each by its key, `rate_keys`), a key its rates lack the settings' rate, and the settings' estimate where its
-rates do not answer; Modal's monthly credits are spend like any other (Blake, 2026-12-10), so a step is priced at
-that price. ITS BILLED TOTAL (`billed`) is Modal's hourly cost report of the app (`billing.report`), from the book's first
-day to the start of today.
+THE MONEY: `cost` counts ACTUAL DOLLARS (Blake, 2026-12-02): every running minute at Modal's own rates (as `price` last
+read them; the settings' `gpu_dph`, `cpu_dph` a core, `mem_dph` a GiB where its rates do not answer). ITS PRICE (`price`)
+is Modal's own rates (`Workspace.billing.rates()`: a sandbox's GPU-hour, core-hour and GiB-hour, each by its key,
+`rate_keys`), a key its rates lack the settings' rate, and the settings' estimate where its rates do not answer; Modal's
+monthly credits are spend like any other (Blake, 2026-12-10), so a step is priced at that price. ITS REPORT OF ITS SPEND
+EVER (`reported`) is the workspace's cost report (`billing.report`, every object's rows), BEFORE ITS CREDITS (Blake,
+2026-12-10: "Ok"): daily from a year back -- the farthest Modal reports, so spend older than a year falls out of it --
+to today, then hourly to the last whole hour, its end; its data lands within minutes, the entry's `report_lag_secs`.
 """
 from __future__ import annotations
 
@@ -67,9 +67,9 @@ from fsla_devtools.graph.boxes import (
     DEADLINE_BIN,
     END_LABEL,
     HOLD_FILE,
-    Billed,
     Box,
     Price,
+    Reported,
     Setting,
     Status,
     arm_watchdog,
@@ -77,17 +77,20 @@ from fsla_devtools.graph.boxes import (
     deadline_script,
     hold_settings,
     idle_guard,
+    report_settings,
 )
 
 #: ITS CONSTANTS' DEFAULTS (the module's docstring): its idle hold and its one start's seconds
 IDLE_SECS = 130
 START_SECS = {"create": 130}
+#: its report's: read every 15 minutes (thirteen calls of its client in one process), and its data lands within minutes
+#: of the hour it holds (Modal's documentation), so the session log counts its last 15 minutes again
+REPORT_SECS = 900
+REPORT_LAG_SECS = 900
 
 SETTINGS = {
     "key_file": Setting("path", None, "Modal's own token file (its client's config: checked by existence and mode, "
                         "never read here)"),
-    "book": Setting("path?", None, "the spend book (fsla_devtools.graph.boxes.Book): its ceiling and sessions; by "
-                    "default books/<kind>.json in the dev config's directory, made with `ceiling`"),
     "log": Setting("path", None, "the API log: every call to Modal, its arguments, exit code and reply"),
     "ssh_key": Setting("path", None, "the ssh key root in the sandbox takes (its `.pub` beside it)"),
     "app": Setting("str", "fsla-box", "the Modal app the sandboxes belong to"),
@@ -98,16 +101,14 @@ SETTINGS = {
                    "sandbox of cores alone, which fills the Volume at a fraction of a GPU's price (`gpu_dph` 0)"),
     "cpu": Setting("int", 4, "the sandbox's cores"),
     "memory_gib": Setting("int", 32, "the sandbox's memory, GiB"),
-    "gpu_dph": Setting("float", 3.95, "dollars a GPU-hour (Modal's rate), at which every running minute is booked"),
+    "gpu_dph": Setting("float", 3.95, "dollars a GPU-hour (Modal's rate), counted where Modal's rates do not answer"),
     "cpu_dph": Setting("float", 0.1419, "dollars a core-hour (Modal's sandbox rate)"),
     "mem_dph": Setting("float", 0.024, "dollars a GiB-hour (Modal's sandbox rate)"),
     "minutes": Setting("int", 15, "a start's maximum lifetime: Modal ends the sandbox at it, whatever runs (an "
                        "H100 minute is about $0.09 with its cores and memory)"),
-    "run_usd": Setting("float", 2.0, "a start's worst case is refused above this"),
-    "month_usd": Setting("float", 30.0, "the calendar month's booked sessions plus a start's worst case are refused "
-                         "above this (the account's monthly credits)"),
     "python": Setting("path", "~/.local/share/uv/tools/modal/bin/python", "the interpreter of Modal's own client"),
     **hold_settings(IDLE_SECS, START_SECS),
+    **report_settings(REPORT_SECS, REPORT_LAG_SECS),
 }
 
 #: MODAL'S SANDBOX MAXIMUM: a sandbox lives at most 24 hours (Modal's limit on a Sandbox's `timeout`); a start's
@@ -416,10 +417,6 @@ class Modal:
         """The settings' own rates for the sandbox's shape, a running hour."""
         return self.s["gpu_dph"] + self.s["cpu"] * self.s["cpu_dph"] + self.s["memory_gib"] * self.s["mem_dph"]
 
-    def capped(self, running_minutes: float, minutes: float) -> float:
-        """The same minutes at the settings' rates: the figure the book once booked every session at."""
-        return round(self.capped_rate() * running_minutes / 60.0, 4)
-
     def rate_keys(self) -> dict[str, str | None]:
         """The keys of Modal's rates this sandbox is priced by (`GPU_RATE`, `CPU_RATE`, `MEM_RATE`): its GPU's (none
         for a sandbox of cores alone) by the settings' `gpu`, lower case, `-` read `_`, its `!` dropped (`A100-80GB` is
@@ -455,27 +452,19 @@ class Modal:
         self.price_read = Price(round(dph, 4), source, time.time())
         return self.price_read
 
-    def billed(self, since: str | None) -> Billed:
-        """The app's billed total from `since` (the book's first day) to the start of today, by Modal's hourly report."""
-        start = (since or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-01"))[:10]
-        code, reply, err = self.call("billing", {"app": self.s["app"], "start": start}, timeout=300)
-        if code != 0 or "items" not in reply:
-            return Billed(None, None, "Modal's billing report", f"it did not answer (exit {code}): {err.strip()[-200:]}")
-        end = dt.datetime.fromisoformat(reply["end"]).strftime("%Y-%m-%dT%H:%MZ")
-        items = tuple({"start": i["interval_start"], "dollars": float(i["cost"]),
-                       "end": (dt.datetime.fromisoformat(i["interval_start"]) + dt.timedelta(hours=1)).isoformat()}
-                      for i in reply["items"])
-        return Billed(round(sum(i["dollars"] for i in items), 4), end,
-                      f"Modal's hourly billing report of app {self.s['app']} from {start}", items=items)
+    def reported(self) -> Reported:
+        """ITS SPEND EVER, BEFORE ITS CREDITS (the module's docstring): the workspace's report, every object's rows, a
+        year back to the last whole hour."""
+        source = "Modal's cost report of the workspace (billing.report), before credits, a year back"
+        code, reply, err = self.call("spend", {}, timeout=300)
+        if code != 0 or "dollars" not in reply:
+            return Reported(None, None, source, f"it did not answer (exit {code}): {err.strip()[-200:]}")
+        return Reported(round(float(reply["dollars"]), 4), dt.datetime.fromisoformat(reply["end"]).timestamp(), source)
 
     @property
     def warm_store(self) -> tuple[str, int]:
         """Where its warm-up stores the archives' blobs (`gpu.warm`): the Volume's CAS, bounded at `cache_max_gb`."""
         return f"{MOUNT}/cas", self.s["cache_max_gb"] * 1024**3
-
-    def limits(self) -> dict:
-        """The start's own cap and the calendar month's (fsla_devtools.graph.boxes.Book.refuse)."""
-        return {"run": self.s["run_usd"], "month": self.s["month_usd"]}
 
     def setup(self, root: str, hold: int | None = None) -> str:
         """The sandbox's scripts, its idle end at the idle hold it is given (fsla_devtools.graph.gpu.start), else its

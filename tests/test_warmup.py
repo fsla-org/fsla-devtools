@@ -27,7 +27,7 @@ from unittest import mock
 import fake_agent
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_modal, boxes, gpu, warmup
+from fsla_devtools.graph import box_modal, gpu, warmup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_rpm_root import _rpm  # noqa: E402
@@ -305,8 +305,6 @@ class _Recorded(_Machine):
         folder = warmup.folder()
         folder.mkdir(parents=True)
         (folder / "ws.json").write_text(json.dumps({"workspace": "/ws", "locks": "x", **self.held}))
-        self.book = boxes.Book(self.root / "book.json")
-        self.book.path.write_text(json.dumps({"ceiling": 10.0, "sessions": []}))
 
 
 class BoxWarm(_Recorded):
@@ -320,7 +318,7 @@ class BoxWarm(_Recorded):
             return subprocess.CompletedProcess([], 0, "log\n" + reply + "\n", "")
 
         with mock.patch.object(gpu, "ssh", ssh):
-            got = gpu.warm("nebius", object(), {}, self.book, "203.0.113.5")
+            got = gpu.warm("nebius", object(), {}, "203.0.113.5")
         self.assertEqual((got["fetched"], got["archives"]), (2, 2))
         self.assertGreaterEqual(got["ended"], got["began"])
         command, program = sent[0]
@@ -328,14 +326,14 @@ class BoxWarm(_Recorded):
         self.assertIn(f"python3 -I {gpu.WARM_AT}/warm_store.py {gpu.BOX_ROOT}/cas {gpu.BOX_CAS_GB * gpu.GIB}", program)
         self.assertIn(D["torch"], program)
         with mock.patch.object(gpu, "ssh", side_effect=subprocess.TimeoutExpired("ssh", 1)):
-            self.assertIn("error", gpu.warm("nebius", object(), {}, self.book, "203.0.113.5"))
+            self.assertIn("error", gpu.warm("nebius", object(), {}, "203.0.113.5"))
         with mock.patch.object(gpu, "ssh", lambda *a, **k: subprocess.CompletedProcess([], 255, "", "refused")):
-            self.assertIn("refused", gpu.warm("nebius", object(), {}, self.book, "203.0.113.5")["error"])
+            self.assertIn("refused", gpu.warm("nebius", object(), {}, "203.0.113.5")["error"])
 
     def test_nothing_recorded_warms_nothing(self):
         (warmup.folder() / "ws.json").unlink()
         with mock.patch.object(gpu, "ssh", side_effect=AssertionError("no ssh")):
-            self.assertIsNone(gpu.warm("nebius", object(), {}, self.book, "203.0.113.5"))
+            self.assertIsNone(gpu.warm("nebius", object(), {}, "203.0.113.5"))
 
 
 class ModalWarm(_Recorded):
