@@ -50,8 +50,14 @@ with open(here / "calls.txt", "a") as f:
 boxes = state.setdefault("boxes", {})
 if verb == "create":
     sid = "sb-%d" % (len(boxes) + 1)
-    boxes[sid] = {"running": True, "listed": True, "ignore_terminates": state.get("ignore_terminates", 0)}
+    boxes[sid] = {"running": True, "listed": True, "ignore_terminates": state.get("ignore_terminates", 0),
+                  "tags": arg.get("tags") or {}}
     out = {"id": sid, "app_id": "ap-1", "host": "203.0.113.9", "port": 40001}
+elif verb == "listing":
+    out = {"boxes": [{"id": k, "tags": b.get("tags", {})} for k, b in boxes.items() if b["listed"]]}
+elif verb == "tag":
+    boxes[arg["id"]]["tags"] = {**boxes[arg["id"]].get("tags", {}), **arg["tags"]}
+    out = {"tags": boxes[arg["id"]]["tags"]}
 elif verb == "status":
     b = boxes[arg["id"]]
     out = {"poll": None if b["running"] else 0, "listed": b["listed"], "host": "203.0.113.9" if b["running"] else None,
@@ -238,6 +244,21 @@ class Calls(_Modal):
     def test_the_current_app_follows_the_setting(self):
         (self.sdk / "state.json").write_text(json.dumps({"apps": ["mine", "mine-1", "fsla-box", "fsla-t5"]}))
         self.assertEqual(self.provider(app="mine").reconcile(), ["mine-1", "fsla-t5"])
+
+    def test_a_sandbox_carries_its_labels_as_tags_its_end_among_them_and_its_listing_returns_them(self):
+        """Blake (2026-12-10): "anything that is related to life state is live queried": whose box a sandbox is, its
+        instance and its end are its own tags, which the listing returns."""
+        p = self.provider()
+        with mock.patch.object(box_modal, "arm_watchdog", return_value=1):
+            box = p.start(None, 15, command="abc", instance="modal", labels=boxes.labels("modal", "abc"))
+        create = [a for v, a in self.calls() if v == "create"][0]
+        self.assertLessEqual(abs(int(create["tags"][boxes.END_LABEL]) - (box.created + 15 * 60)), 1)
+        self.assertEqual((create["tags"][boxes.INSTANCE_LABEL], create["tags"][boxes.COMMAND_LABEL]), ("modal", "abc"))
+        self.assertTrue(p.label(box, {boxes.LAST_USED_LABEL: "1234"}))
+        (listed,) = p.listing()
+        self.assertEqual((listed["id"], listed["labels"][boxes.LAST_USED_LABEL], listed["labels"][boxes.ROUTER_LABEL]),
+                         (box.id, "1234", router.ident()))
+        self.assertIsNone(listed["created"])
 
     def test_a_reconcile_that_does_not_answer_stops_nothing(self):
         p = self.provider(python="/nonexistent/python")

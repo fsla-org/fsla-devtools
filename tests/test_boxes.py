@@ -957,9 +957,9 @@ class FakeProvider:
     def __init__(self):
         self.calls = []
 
-    def start(self, image, minutes, command=None, instance=None, taken=()):
+    def start(self, image, minutes, command=None, instance=None, taken=(), labels=None):
         self.calls.append(("start", image, minutes))
-        self.command, self.instance, self.taken = command, instance, taken
+        self.command, self.instance, self.taken, self.labels = command, instance, taken, labels
         now = time.time()
         return boxes.Box(kind="nebius", id="vm-1", name="fsla-box-x", address="203.0.113.7", created=now - 60,
                          running_since=now - 30, phases={})
@@ -985,6 +985,10 @@ class FakeProvider:
 
     def save_image(self, box, family):
         return "image-1"
+
+    def label(self, box, labels):
+        self.calls.append(("label", box.id, dict(labels)))
+        return True
 
     def cost(self, running, minutes):
         return round((2.5 * running + 0.02 * minutes) / 60, 3)
@@ -1044,7 +1048,7 @@ class Lifecycle(_Box):
         ids = iter(["vm-1", "vm-2"])
         plain = self.fake.start
 
-        def start(image, minutes, command=None, instance=None, taken=()):
+        def start(image, minutes, command=None, instance=None, taken=(), labels=None):
             box = plain(image, minutes, command)
             box.id, box.name = next(ids), f"fsla-box-x-{box.id}"
             return box
@@ -1260,7 +1264,48 @@ class Lifecycle(_Box):
         before = gpu.read_state()["registered_at"]
         self.assertEqual(gpu.start(30), 0)
         self.assertGreaterEqual(gpu.read_state()["registered_at"], before)
-        self.assertEqual([c[0] for c in self.fake.calls], ["start", "stop", "resume"])
+        self.assertEqual([c[0] for c in self.fake.calls if c[0] != "label"], ["start", "stop", "resume"])
+
+    def test_a_box_is_made_with_its_labels_and_each_stop_of_ours_writes_its_last_use(self):
+        """Blake (2026-12-10): "anything that is related to life state is live queried"; a `fsla-last-used` label written
+        at each of our stops: "Ok"."""
+        self.assertEqual(gpu.start(30, command="Abc123"), 0)
+        self.assertEqual(self.fake.labels, boxes.labels("nebius", "Abc123"))
+        self.assertEqual(self.fake.labels[boxes.ROUTER_LABEL], router.ident())
+        state = gpu.read_state()
+        state["last_used"] = 1796947351.6
+        gpu.write_state(state)
+        with mock.patch.object(gpu, "close_tunnel"):
+            self.assertEqual(gpu.stop(), 0)
+        self.assertEqual([c for c in self.fake.calls if c[0] == "label"],
+                         [("label", "vm-1", {boxes.LAST_USED_LABEL: "1796947351"})])
+        #: a provider that refuses a label fails no stop: it is said
+        self.assertEqual(gpu.start(30), 0)
+        with mock.patch.object(self.fake, "label", return_value=False), mock.patch.object(gpu, "close_tunnel"), \
+                redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(gpu.stop(), 0)
+        self.assertIn("labels", said.getvalue())
+
+    def test_the_router_labels_once_each_listed_box_a_state_names_that_carries_no_router_label(self):
+        from fsla_devtools.graph import boxpoll
+
+        self.assertEqual(gpu.start(30, command="Abc123"), 0)
+        with mock.patch.object(gpu, "close_tunnel"):
+            gpu.stop()
+        state = gpu.read_state()
+        poll = boxpoll.BoxPoll(kinds=["nebius"])
+        poll.cache["nebius"] = (boxes.filled(boxes.schemas()["nebius"], self.settings()), self.fake)
+        listed = {"nebius": [{"id": "vm-1", "labels": {}}, {"id": "vm-stray", "labels": {}},
+                             {"id": "vm-other", "labels": {boxes.ROUTER_LABEL: "another"}}]}
+        before = len(self.fake.calls)
+        self.assertEqual(poll.backfill(listed), ["vm-1"])
+        (call,) = self.fake.calls[before:]
+        end = state["box"]["created"] + 30 * 60
+        self.assertEqual(call, ("label", "vm-1", boxes.labels("nebius", "Abc123", end=end, recipe=state.get("recipe"),
+                                                             last_used=gpu.last_used(state))))
+        #: once a router's start: the next poll labels nothing, and a listing that did not answer waits for its first
+        self.assertEqual(poll.backfill(listed), [])
+        self.assertEqual(boxpoll.BoxPoll(kinds=["nebius"]).backfill({"nebius": None}), [])
 
     def test_the_minder_leaves_a_busy_box_running_and_ends_with_it(self):
         self.assertEqual(gpu.start(30), 0)
@@ -1833,10 +1878,16 @@ elif verb == "start":
         (here / "state.json").write_text(json.dumps(state))
         sys.exit(state["start_exit"])
     items[rid()]["status"]["state"] = "RUNNING"
+elif verb == "update":
+    for pair in args[args.index("--labels-add") + 1].split(","):
+        key, _, value = pair.partition("=")
+        items[rid()]["metadata"].setdefault("labels", {})[key] = value
 elif verb == "create":
     name = args[args.index("--name") + 1]
-    items["vm-9"] = {"metadata": {"id": "vm-9", "name": name}, "status": {"state": state.get("created_state", "RUNNING"),
-                     "network_interfaces": [{"public_ip_address": {"address": "198.51.100.4/32"}}]}}
+    labels = dict(p.partition("=")[::2] for p in args[args.index("--labels") + 1].split(",")) if "--labels" in args else {}
+    items["vm-9"] = {"metadata": {"id": "vm-9", "name": name, "labels": labels, "created_at": "2026-12-10T23:30:17.25Z"},
+                     "status": {"state": state.get("created_state", "RUNNING"),
+                                "network_interfaces": [{"public_ip_address": {"address": "198.51.100.4/32"}}]}}
     state.setdefault("disk", {})["disk-9"] = {"metadata": {"id": "disk-9", "name": name + "-boot"}}
     print(json.dumps(items["vm-9"]))
 (here / "state.json").write_text(json.dumps(state))
@@ -1910,6 +1961,25 @@ class NebiusCli(_Box):
                 mock.patch.object(box_nebius.time, "strftime", return_value=stamp), \
                 self.assertRaisesRegex(SystemExit, "the create gave no VM"):
             self.nebius.start("fsla-box", 20, command="c948b38fbf86", instance="nebius-2", taken={"vm-first"})
+
+    def test_a_vm_carries_its_labels_its_end_among_them_and_its_listing_returns_them_with_its_creation(self):
+        """Blake (2026-12-10): "anything that is related to life state is live queried": whose box a VM is, its
+        instance, its command, its end and its recipe are the VM's own labels, which the listing returns."""
+        made = boxes.labels("nebius-2", "c948b38fbf86", recipe="86f181ab13b9749d")
+        with mock.patch.object(box_nebius, "arm_watchdog", return_value=4242), \
+                mock.patch.object(box_nebius.time, "time", return_value=1796945416.0):
+            box = self.nebius.start("fsla-box", 20, command="c948b38fbf86", instance="nebius-2", labels=made)
+        calls = (self.dir / "calls.txt").read_text()
+        self.assertIn(f"--labels {box_nebius.label_arg({**made, boxes.END_LABEL: str(1796945416 + 20 * 60)})} ", calls)
+        self.assertTrue(self.nebius.label(box, {boxes.LAST_USED_LABEL: "1796947351"}))
+        self.assertIn(f"compute instance update --id {box.id} --labels-add fsla-last-used=1796947351",
+                      (self.dir / "calls.txt").read_text())
+        (listed,) = self.nebius.listing()
+        self.assertEqual(listed["labels"], {**made, boxes.END_LABEL: str(1796945416 + 20 * 60),
+                                            boxes.LAST_USED_LABEL: "1796947351"})
+        self.assertEqual(listed["labels"][boxes.ROUTER_LABEL], router.ident())
+        self.assertAlmostEqual(listed["created"], 1796945417.25)
+        self.assertIsNone(box_nebius.created_at("no time"))
 
     def test_a_new_vm_that_never_runs_is_ended_by_the_start_that_made_it(self):
         """2026-12-04: a create left its VM STOPPED, the start failed, and the VM sat for days, named by no state."""

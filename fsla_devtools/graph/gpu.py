@@ -1386,7 +1386,8 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             provider.direct = entry.get("buildbuddy")
             try:
                 box = provider.start(settings.get("image"), minutes, command=command, instance=name,
-                                     taken=other_box_ids(name))
+                                     taken=other_box_ids(name),
+                                     labels=boxes.labels(name, command, recipe=saved_recipe(kind)))
             except boxes.Preempted as gone:
                 if gone.box is not None:
                     #: reclaimed while it booted: its record kept as stopped, so the retry resumes it
@@ -1493,6 +1494,22 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
     return 0
 
 
+def label(provider: object, box: boxes.Box, labels: dict[str, str]) -> bool:
+    """LABELS ADDED TO A BOX on its provider (`boxes.labels`' names: its recipe, its last use), what the router reads of
+    it from the provider's listing; a provider that labels nothing, or a call that fails, is said and fails nothing."""
+    if not hasattr(provider, "label"):
+        return False
+    try:
+        done = bool(provider.label(box, labels))
+    except (OSError, SystemExit, ValueError, subprocess.SubprocessError) as failed:
+        print(f"gpu: the {box.kind} box {box.id}'s labels {labels} were not written: {failed}", file=sys.stderr)
+        return False
+    if not done:
+        print(f"gpu: the {box.kind} box {box.id}'s labels {labels} were not written (its provider refused)",
+              file=sys.stderr)
+    return done
+
+
 def _box(state: dict | None) -> boxes.Box:
     if not state:
         raise SystemExit("bazel --gpu: no box (bazel --gpu start)")
@@ -1515,6 +1532,9 @@ def stop(kind: str | None = None) -> int:
         close_tunnel(state)
         status = provider.stop(box)
         stopped = time.time()
+        #: ITS LAST USE ON THE PROVIDER (Blake, 2026-12-10: a `fsla-last-used` label at each of our stops, "Ok"): the
+        #: minder's record of the box's last action, else now
+        label(provider, box, {boxes.LAST_USED_LABEL: str(int(state.get("last_used") or stopped))})
         minutes = (stopped - box.created) / 60.0
         running = (box.running_secs + (stopped - box.running_since if box.running_since else 0.0)) / 60.0
         boxlog.event("stop", kind, box.id, box.name, minutes=round(minutes, 1), running_minutes=round(running, 1),
@@ -1662,6 +1682,7 @@ def image(family: str, kind: str | None = None) -> int:
         close_tunnel(state)
         made = provider.save_image(box, family, recipe_digest_of(grants_of(names)))
         note_image(kind, recipe_digest_of(grants_of(names)))
+        label(provider, box, {boxes.RECIPE_LABEL: recipe_digest_of(grants_of(names))})
         state["state"], state["box"], state["image"] = "stopped", box.to_json(), made
         state["recipe"] = recipe_digest_of(grants_of(names))
         boxlog.event("stop", kind, box.id, box.name, image=made)
@@ -1698,6 +1719,7 @@ def refreshed(name: str, provider: object, settings: dict, names: list[str], sta
     #: THE START REBUILT THE IMAGE: the placer finds the image and this box at the recipe now
     state["recipe"] = recipe_digest_of(grants)
     note_image(box.kind, recipe_digest_of(grants))
+    label(provider, resumed, {boxes.RECIPE_LABEL: recipe_digest_of(grants)})
     _mark(state, "image saved")
     write_state(state, name)
     print(f"gpu: image {made} saved to family {settings['image']} (recipe {recipe_digest_of(grants)[:12]}); "
@@ -1720,6 +1742,7 @@ def prepare(kind: str | None = None) -> int:
     if done.returncode == 0:
         state["recipe"] = recipe_digest_of(grants)
         write_state(state, name)
+        label(boxes.provider(kind, settings), box, {boxes.RECIPE_LABEL: recipe_digest_of(grants)})
     return done.returncode
 
 

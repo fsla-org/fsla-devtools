@@ -301,7 +301,16 @@ for its provider, its start time, the id of the command that started it and, pas
 number (`fsla-box-<provider>-<time>-<command>[-<n>]`, `boxes.box_name`: two boxes of one command started in one second
 never share a name, a create adopts no VM it did not make, and a VM found by its name is taken only where no other state of
 the router names it; `hand` for a start by hand, `--command ID --pid N` as the placer passes them; `router` where the step carried no
-command id), and the router's log is its record. The
+command id), and the router's log is its record. <a id="box-labels"></a>EACH BOX CARRIES ITS LABELS ON ITS PROVIDER (Blake,
+2026-12-10: "anything that is related to life state is live queried"; `boxes.labels`: a Nebius VM's labels, a Modal
+sandbox's tags), set at its create and added to where they change, so the provider's own listing (`listing`, which
+returns them with the box's creation) says whose box it is: `fsla-router` (the router's id, a digest of its state
+directory: `router.ident`), `fsla-instance` (the executor's instance, `nebius-2`), `fsla-command`, `fsla-end` (its end,
+epoch seconds: its creation plus its start's `minutes`), `fsla-recipe` (the recipe that prepared it, written after a
+`prepare`, an image saved from it or a start that rebuilt its image) and `fsla-last-used` (epoch seconds, written at
+each stop of ours, `gpu.stop`; Blake, 2026-12-10: "Ok"). A label the provider refuses fails nothing and is said
+(`gpu.label`). Once each provider's listing first answers after the router starts, the poll labels each listed box a
+state of this machine names that carries no `fsla-router` label (`boxpoll.BoxPoll.backfill`). The
 front door sends each build, test and run command's id and process to the router (`x-fsla-command`, `x-fsla-pid`
 headers); it prints on the command's own output each box started on demand for its steps (provider, the step, what sent
 it there: `gpu_counters`, `gpu_clock_lock`, ... else a GPU, and the box's name), reading the placer's `start` records by
@@ -359,8 +368,9 @@ for real faults. No preemption rate is priced into the router's cost.
 
 Blake (2026-12-10), after a box's state file outlived its box: "I feel like much cleaner is anything that is related to
 life state is live queried, potentially with in memory cache, and any constants of the provider is part of its
-configuration we need to tune properly"; and "why measure things". The idle hold and a start's seconds are each
-provider's configured constants.
+configuration we need to tune properly"; and "why measure things"; asked whether a `fsla-last-used` label is written at
+each of the router's stops: "Ok". The idle hold and a start's seconds are each provider's configured constants, and a
+box's labels are its provider's record of whose box it is.
 
 Blake (2026-12-10), on three fixes to the router after two boxes of one command shared a name and one VM, Modal's start was priced at its declared 94 s against 127 s measured, and a second box started to save 14.9 s of queue: "Your your fixes seem fine".
 

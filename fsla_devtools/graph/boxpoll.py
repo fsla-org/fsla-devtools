@@ -21,7 +21,12 @@ THE RECONCILIATION (`reconcile`), per provider whose listing answered (one that 
 - a box the listing has that the log has never named (not up, not ended) and this machine's state does not name, seen so
   in two polls running (a start's own record may be a moment behind its box), is recorded as a `start` with `found`, and
   said in the supervisor's log. Where a box was ended and the provider still lists it (a terminated sandbox lingers), it
-  is known and flagged no more."""
+  is known and flagged no more.
+
+THE LABELS' BACKFILL (`BoxPoll.backfill`, once a provider's listing first answers after the router's start): each listed
+box this machine's state names that carries no router label (`boxes.ROUTER_LABEL`: a box started before its provider
+labelled its boxes) is given its labels (`boxes.labels`: the router's id, its instance, its command, its end, its recipe,
+and, stopped, its last use), so the provider's listing says whose box it is."""
 
 from __future__ import annotations
 
@@ -125,6 +130,8 @@ class BoxPoll:
         self.destroyer: Callable[..., int] | None = None
         #: the boxes first seen listed STOPPED, by the poll's clock (`expired`)
         self.stopped_seen: dict[tuple[str, str], float] = {}
+        #: the kinds whose listed boxes the labels' backfill has read (`backfill`)
+        self.backfilled: set[str] = set()
 
     def provider(self, kind: str):
         from fsla_devtools.graph import boxes, gpu
@@ -160,6 +167,7 @@ class BoxPoll:
                 print(f"router: the {kind} listing was not read: {error}", file=sys.stderr, flush=True)
                 listed[kind] = None
 
+        self.backfill(listed)
         #: each provider keeps its own provider-side resources to what it needs (Modal's older apps stopped); the router
         #: knows only boxes, so it asks and reads no names
         for kind in listed:
@@ -206,6 +214,34 @@ class BoxPoll:
                   f"({name})", flush=True)
         self.destroy_expired(listed, now, holder)
         return events
+
+    def backfill(self, listed: dict[str, list[dict] | None]) -> list[str]:
+        """THE LABELS' BACKFILL, once for each kind whose listing answered: each listed box a state of this machine names
+        and that carries no router label (`boxes.ROUTER_LABEL`) labelled (`gpu.label`); the box ids labelled."""
+        from fsla_devtools.graph import boxes, gpu
+
+        done = []
+        for kind, found in listed.items():
+            if found is None or kind in self.backfilled:
+                continue
+            self.backfilled.add(kind)
+            bare = {i["id"] for i in found if boxes.ROUTER_LABEL not in (i.get("labels") or {})}
+            for name in self.names(kind):
+                state = gpu.read_state(name)
+                if not state or not state.get("box") or state["box"].get("id") not in bare:
+                    continue
+                record = state["box"]
+                box = boxes.Box(kind=kind, id=str(record["id"]), name=record.get("name", ""),
+                                created=float(record.get("created") or 0.0))
+                minutes = state.get("minutes") or self.provider(kind)[0].get("minutes")
+                end = box.created + minutes * 60 if box.created and minutes else None
+                stopped = state.get("state") == "stopped"
+                marks = boxes.labels(name, state.get("command"), end=end, recipe=state.get("recipe"),
+                                     last_used=gpu.last_used(state) if stopped else None)
+                if gpu.label(self.provider(kind)[1], box, marks):
+                    done.append(box.id)
+                    print(f"router: labelled the {kind} box {box.id} ({name}) as this router's: {marks}", flush=True)
+        return done
 
     def destroy_expired(self, listed: dict[str, list[dict] | None], now: float,
                         holder: Callable[[str, str], str | None]) -> list[str]:

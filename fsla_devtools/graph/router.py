@@ -1432,6 +1432,12 @@ def state_dir() -> Path:
     return Path(config.machine("machine.build_cache")) / "router"
 
 
+def ident() -> str:
+    """THE ROUTER'S ID on the boxes it starts (`boxes.ROUTER_LABEL`): a digest of its state directory, what makes a
+    router one (`state_dir`), so a session's private router and the machine's never take each other's boxes."""
+    return hashlib.sha256(str(state_dir().resolve()).encode()).hexdigest()[:16]
+
+
 def _alive(pid: int) -> bool:
     """A process that runs: one that exited and waits for its parent's reaping (a zombie: the front door's own child
     once it execs Bazel) does not."""

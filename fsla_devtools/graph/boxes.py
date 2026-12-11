@@ -13,8 +13,12 @@ safeguards of the sessions it replaces (the 2026-11-15 rules, after a VM ran 13 
 Credentials stay in each provider's own config: a provider's program reads them, this module never does.
 
 THE INTERFACE (`Provider`):
-- `start(image, minutes, command) -> Box`: a box booted from the image family, its watchdog armed at `minutes`, its name
-  carrying its provider, start time and the starting command's id (`box_name`) where the provider names boxes;
+- `start(image, minutes, command, instance, taken, labels) -> Box`: a box booted from the image family, its watchdog
+  armed at `minutes`, its name carrying its provider, start time and the starting command's id (`box_name`) where the
+  provider names boxes, and its labels (`labels`, with its end, `END_LABEL`) on the provider;
+- `listing() -> [{"id", "name", "state", "labels", "created"}]`: the boxes the provider lists, each with its labels and
+  when it was made (epoch seconds, None where the provider says not), or None where it did not answer;
+- `label(box, labels) -> bool`: labels added to the box on the provider (a Nebius VM's labels, a Modal sandbox's tags);
 - `status(box) -> Status`: its state and address, `verified` when the two reads agree;
 - `stop(box)` / `resume(box)`: a stopped box keeps its disk (and its warm cache) and is billed for its disk alone, where
   the provider says so (`Provider.stops`); `resume` boots it again;
@@ -147,9 +151,10 @@ class Provider(Protocol):
     stops: bool
 
     def start(self, image: str, minutes: int, command: str | None = None, instance: str | None = None,
-              taken: Collection[str] = ()) -> Box: ...
+              taken: Collection[str] = (), labels: dict[str, str] | None = None) -> Box: ...
     def status(self, box: Box) -> Status: ...
     def listing(self) -> list[dict] | None: ...
+    def label(self, box: Box, labels: dict[str, str]) -> bool: ...
     #: optional: the provider's own provider-side resources kept to what it needs (Modal's apps), the names it removed;
     #: the router calls it each poll and names none of them (docs/specs/router/router.md#provider-resources)
     def reconcile(self) -> list[str]: ...
@@ -233,6 +238,41 @@ def box_name(kind: str, stamp: str, command: str | None = None, instance: str | 
     own = re.sub(r"[^a-z0-9-]", "-", (command or "hand").lower())[:24]
     more = f"-{instance[len(kind) + 1:]}" if instance and instance != kind and instance.startswith(kind + "-") else ""
     return f"fsla-box-{kind}-{stamp}-{own}{more}"
+
+
+#: A BOX'S LABELS ON ITS PROVIDER (Blake, 2026-12-10: "anything that is related to life state is live queried"): what the
+#: router reads of a box from its provider's own listing (`Provider.listing`), set at its create (`labels`) and added to
+#: where it changes (`Provider.label`): the router whose box it is (`router.ident`), the executor's instance it is
+#: (`router.instance_name`), the command that started it, its end (epoch seconds: its creation and its start's
+#: `minutes`), the recipe that prepared it, and when it was last used (epoch seconds, written at each stop of ours;
+#: Blake, 2026-12-10: "Ok")
+ROUTER_LABEL = "fsla-router"
+INSTANCE_LABEL = "fsla-instance"
+COMMAND_LABEL = "fsla-command"
+END_LABEL = "fsla-end"
+RECIPE_LABEL = "fsla-recipe"
+LAST_USED_LABEL = "fsla-last-used"
+
+
+def label_value(text: str) -> str:
+    """A label's value as every provider takes it: lower case letters, digits, `-` and `_`, at most 63."""
+    return re.sub(r"[^a-z0-9_-]", "-", str(text).lower())[:63]
+
+
+def labels(instance: str, command: str | None = None, *, end: float | None = None, recipe: str | None = None,
+           last_used: float | None = None) -> dict[str, str]:
+    """A box's labels (`ROUTER_LABEL` ...): this router's id, its instance, the command that started it (`hand` by
+    hand), and, where they are known, its end, its recipe and its last use."""
+    from fsla_devtools.graph import router
+
+    out = {ROUTER_LABEL: router.ident(), INSTANCE_LABEL: label_value(instance),
+           COMMAND_LABEL: label_value(command or "hand")}
+    for key, value in ((END_LABEL, end), (LAST_USED_LABEL, last_used)):
+        if value:
+            out[key] = str(int(value))
+    if recipe:
+        out[RECIPE_LABEL] = label_value(recipe)
+    return out
 
 
 def invalid_settings(schema: dict[str, Setting], value: Any) -> str | None:
@@ -748,7 +788,9 @@ def arm_watchdog(script: str, seconds: int, log: Path) -> int:
     return proc.pid
 
 
-__all__ = ["BOOK_SETTINGS", "DEADLINE", "DEADLINE_BIN", "END_FILE", "END_MARGIN_SECS", "HOLD_FILE", "IDLE_GUARD",
+__all__ = ["COMMAND_LABEL", "END_LABEL", "INSTANCE_LABEL", "LAST_USED_LABEL", "RECIPE_LABEL", "ROUTER_LABEL",
+           "label_value", "labels",
+           "BOOK_SETTINGS", "DEADLINE", "DEADLINE_BIN", "END_FILE", "END_MARGIN_SECS", "HOLD_FILE", "IDLE_GUARD",
            "IDLE_MARGIN_SECS", "PLACEMENT_SETTINGS", "START_KINDS", "STOPPED_SETTINGS", "STEP_ENV", "STEP_TIMEOUT",
            "WORKER", "Billed", "Book", "Box", "Price", "Provider",
            "Setting", "Status", "arm_watchdog", "attribute", "book", "box_end", "by_month", "deadline_script",
