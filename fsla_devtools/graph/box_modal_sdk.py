@@ -19,9 +19,9 @@ its own config; nothing in devtools does. Each call prints one JSON object on st
 - `stop_app {name}` -> `{stopped}`: the app by its name stopped, its sandboxes with it;
 - `rates {}` -> `{rates}`: the workspace's current rates (`Workspace.billing.rates()`), each a decimal string by its
   key;
-- `billing {app, start}` -> `{app_id, end, items}`: the workspace's hourly cost report (`Workspace.billing.report`)
-  from `start` (an ISO date) to today's start (UTC; a partial day is excluded), its items of the app alone (by its id
-  or its name), each `{object_id, description, interval_start, cost}`;
+- `spend {}` -> `{dollars, end, rows}`: THE WORKSPACE'S SPEND EVER, before its credits (`Workspace.billing.report`, every
+  object's rows): daily from a year back, the farthest Modal reports, to today's start, then hourly to the last whole
+  hour (`end`, ISO; a partial interval is excluded), each a decimal string summed;
 """
 from __future__ import annotations
 
@@ -147,35 +147,35 @@ def rates(a: dict) -> dict:
     return {"rates": {k: str(v) for k, v in found.items()}}
 
 
-#: the longest span of one hourly billing report Modal answers
-REPORT_DAYS = 7
+#: THE SPANS MODAL'S REPORT ANSWERS (2026-12-11, live): a daily report spans at most 31 days and starts at most a year
+#: back (365 days is inside it); an hourly one spans at most 7 days
+DAILY_DAYS, BACK_DAYS = 31, 365
 
 
-def billing(a: dict) -> dict:
+def spend(a: dict) -> dict:
     import datetime as dt
+    from decimal import Decimal
 
     import modal
 
-    end = dt.datetime.now(dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    start = dt.datetime.fromisoformat(a["start"]).replace(tzinfo=dt.timezone.utc)
-    try:
-        app_id = modal.App.lookup(a["app"], create_if_missing=False).app_id
-    except Exception:  # noqa: BLE001 -- an app never deployed has no id; its name still matches its rows
-        app_id = None
-    #: Modal refuses an hourly report spanning more than 7 days (2026-11-29, live): a week a request
-    items, at = [], start
-    while at < end:
-        upto = min(end, at + dt.timedelta(days=REPORT_DAYS))
-        items += modal.Workspace.from_context().billing.report(start=at, end=upto, resolution="h")
+    report = modal.Workspace.from_context().billing.report
+    now = dt.datetime.now(dt.timezone.utc)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    items, at = [], today - dt.timedelta(days=BACK_DAYS)
+    while at < today:
+        upto = min(today, at + dt.timedelta(days=DAILY_DAYS))
+        items += report(start=at, end=upto, resolution="d")
         at = upto
-    mine = [{"object_id": i.object_id, "description": i.description, "interval_start": i.interval_start.isoformat(),
-             "cost": str(i.cost)} for i in items if i.object_id == app_id or i.description == a["app"]]
-    return {"app_id": app_id, "end": end.isoformat(), "items": mine}
+    if hour > today:
+        items += report(start=today, end=hour, resolution="h")
+    return {"dollars": str(sum((Decimal(str(i.cost)) for i in items), Decimal(0))), "end": hour.isoformat(),
+            "rows": len(items)}
 
 
 def main(argv: list[str]) -> int:
     verb, arg = argv[0], json.loads(argv[1])
-    out = {"create": create, "status": status, "terminate": terminate, "rates": rates, "billing": billing,
+    out = {"create": create, "status": status, "terminate": terminate, "rates": rates, "spend": spend,
            "listing": listing, "apps": apps, "stop_app": stop_app, "tag": tag}[verb](arg)
     sys.stdout.write(json.dumps(out) + "\n")
     return 0

@@ -12,12 +12,14 @@ settings' ssh key (its public half, `<ssh_key>.pub`).
 
 ITS PRICE (`price`) is Nebius's spot price of the platform (`billing v1alpha1 spot-price list`, the CLI as the
 profile; the highest of its regions'), capped at the policy's `max_dph` -- a preemptible VM pays the market price under
-its policy's cap -- plus the disk's `disk_dph`; else the cap itself, the estimate. THE BOOK COUNTS ACTUAL DOLLARS (Blake,
-2026-12-02): `cost` is the running minutes at that price (the spot price last read by `price`, else the cap) and every
-minute's disk, `capped` the same at the cap alone (what a session was once booked at).
-ITS BILLED TOTAL (`billed`) is a contract's billing export (`billing v1alpha1 one-time-export`, FOCUS 1.2 CSV: the
-BilledCost of the project's rows), where the settings name the contract (`billing_contract`); none without it. Its
-billing begins when the VM is RUNNING.
+its policy's cap -- plus the disk's `disk_dph`; else the cap itself, the estimate. `cost` counts ACTUAL DOLLARS (Blake,
+2026-12-02): the running minutes at that price (the spot price last read by `price`, else the cap) and every minute's
+disk. ITS REPORT OF ITS SPEND EVER (`reported`) is the contract's billing export (`billing v1alpha1 one-time-export`,
+FOCUS 1.2 CSV) from `BILLING_FROM` to this month: the BilledCost of the project's rows, BEFORE TAX (Blake, 2026-12-10:
+"Before tax"; the monthly tax is no row of the project), as of the latest end among them; an export lacks the last 40 to
+60 minutes or more (2026-12-10), the entry's `report_lag_secs` (`REPORT_LAG_SECS`). An entry naming no
+`billing_contract` reports nothing, and every start of it is refused (Blake, 2026-12-10: "Ok"). Its billing begins when
+the VM is RUNNING.
 
 ITS CONSTANTS (`boxes.hold_settings`), each tuned in its entry: the idle hold `IDLE_SECS` and the starts `START_SECS`,
 measured under the worker of 2026-12-10 (NativeLink's release of digest 9baf1eaabe3e; each the median of the last five
@@ -38,20 +40,28 @@ from pathlib import Path
 
 from fsla_devtools.graph.boxes import (
     END_LABEL,
-    Billed,
     Box,
     Preempted,
     Price,
+    Reported,
     Setting,
     Status,
     arm_watchdog,
     box_name,
     hold_settings,
+    report_settings,
 )
 
 #: ITS CONSTANTS' DEFAULTS (the module's docstring): its idle hold and its starts' seconds by kind
 IDLE_SECS = 122
 START_SECS = {"create": 133, "resume": 122, "rebuild": 374}
+#: its report's: read once an hour (an export is made in about 4 s), and an export lacks its last 40 to 60 minutes or more
+#: (2026-12-10, four exports), so the session log counts its last 90 minutes again
+REPORT_SECS = 3600
+REPORT_LAG_SECS = 5400
+#: THE FIRST MONTH ITS EXPORT READS: the contract's first charge (2026-11-15, its export of 2026-12-11), so an export from
+#: it to this month is the contract's spend ever; every export the router made began there
+BILLING_FROM = "2026-11"
 
 SETTINGS = {
     "key_file": Setting("path", None, "the CLI profile's credentials file (its own config; checked by existence and "
@@ -61,23 +71,22 @@ SETTINGS = {
     "profile": Setting("str", None, "the CLI profile the calls act as"),
     "project": Setting("str", None, "the project (its id) the box, its disk and the images live in"),
     "subnet": Setting("str", None, "the subnet (its id) the box's interface joins"),
-    "book": Setting("path?", None, "the spend book (fsla_devtools.graph.boxes.Book): its ceiling and sessions; by "
-                    "default books/<kind>.json in the dev config's directory, made with `ceiling`"),
     "log": Setting("path", None, "the API log: every CLI call, its arguments, exit code and reply"),
     "ssh_key": Setting("path", None, "the ssh key root on the box takes (its `.pub` beside it goes into cloud-init)"),
     "platform": Setting("str", "gpu-h100-sxm", "the compute platform"),
     "preset": Setting("str", "1gpu-16vcpu-200gb", "the platform's preset"),
     "disk_gib": Setting("int", 100, "the boot disk's size in GiB (an image saved from it is this large at most)"),
-    "max_dph": Setting("float", 2.50, "the pricing policy's cap, dollars a GPU-hour, at which every running minute is "
-                       "booked"),
-    "disk_dph": Setting("float", 0.02, "the boot disk's dollars an hour, booked for every minute the box exists"),
+    "max_dph": Setting("float", 2.50, "the pricing policy's cap, dollars a GPU-hour: the most a running hour costs, "
+                       "counted where the spot price is not read"),
+    "disk_dph": Setting("float", 0.02, "the boot disk's dollars an hour, counted for every minute the box exists"),
     "minutes": Setting("int", 720, "a start's maximum lifetime, its absolute end: its watchdog deletes the box at it, "
                        "whatever runs, and the box powers itself off at it (12 hours: both idle guards proven on a "
                        "real box, 2026-11-29)"),
     "cli": Setting("path", "~/.local/bin/nebius", "the provider's CLI"),
-    "billing_contract": Setting("str?", None, "the billing contract (its id) whose export reconciles the book; none: the "
-                                "book is not reconciled"),
+    "billing_contract": Setting("str?", None, "the billing contract (its id) whose export is the provider's report of "
+                                "its spend ever; none: nothing is reported, and every start is refused"),
     **hold_settings(IDLE_SECS, START_SECS),
+    **report_settings(REPORT_SECS, REPORT_LAG_SECS),
 }
 
 #: how long a billing export may take to be ready, seconds
@@ -217,10 +226,6 @@ class Nebius:
         rate = self.s["max_dph"] if self.spot is None else self.spot
         return round((rate * running_minutes + self.s["disk_dph"] * minutes) / 60.0, 3)
 
-    def capped(self, running_minutes: float, minutes: float) -> float:
-        """The same minutes at the policy's cap: the figure the book once booked every session at."""
-        return round((self.s["max_dph"] * running_minutes + self.s["disk_dph"] * minutes) / 60.0, 3)
-
     def price(self) -> Price:
         """The platform's spot price (the highest of its regions'), capped at the policy's `max_dph`, and the disk's;
         else the cap, the estimate."""
@@ -237,15 +242,15 @@ class Nebius:
                                 "disk", time.time())
         return self.price_read
 
-    def billed(self, since: str | None) -> Billed:
-        """The project's billed total over the months from `since`'s to this one, by the contract's FOCUS export."""
-        source = "Nebius's billing export (one-time-export, FOCUS 1.2)"
+    def reported(self) -> Reported:
+        """ITS SPEND EVER, BEFORE TAX (the module's docstring): the project's rows of the contract's FOCUS export from
+        `BILLING_FROM` to this month, as of the latest end among them."""
+        source = "Nebius's billing export (one-time-export, FOCUS 1.2), the project's rows before tax"
         contract = self.s.get("billing_contract")
         if not contract:
-            return Billed(None, None, source, "no billing_contract setting: Nebius bills a contract, whose export this "
-                          "reads")
-        now = time.gmtime()
-        start, end = (since or time.strftime("%Y-%m", now))[:7], time.strftime("%Y-%m", now)
+            return Reported(None, None, source, "no billing_contract setting: Nebius bills a contract, whose export this "
+                            "reads; every start is refused")
+        start, end = BILLING_FROM, time.strftime("%Y-%m", time.gmtime())
         code, out, err = self.cli("billing", "v1alpha1", "one-time-export", "create", "--parent-id", contract,
                                   "--start-period", start, "--end-period", end, "--format", "export_format_focus_1_2_csv",
                                   timeout=300)
@@ -253,22 +258,26 @@ class Nebius:
         #: the export succeeded, exit 0, and a JSON parse of its reply found nothing): read by `export_reply`
         export, url = export_reply(out)
         if code != 0 or not export:
-            return Billed(None, None, source, f"the export was not made (exit {code}): {(out + err)[-300:]}")
+            return Reported(None, None, source, f"the export was not made (exit {code}): {(out + err)[-300:]}")
         deadline = time.time() + EXPORT_SECS
         while not url and time.time() < deadline:
             time.sleep(15)
             code, out, _ = self.cli("billing", "v1alpha1", "one-time-export", "get", "--id", export, timeout=120)
             url = export_reply(out)[1] if code == 0 else None
-        if url:
-            import urllib.request
+        if not url:
+            return Reported(None, None, source, f"the export {export} was not ready in {EXPORT_SECS} s")
+        import urllib.request
 
-            with urllib.request.urlopen(url, timeout=300) as reply:
-                data = reply.read()
-            dollars, as_of, items = focus_totals(export_csvs(data), self.s["project"])
-            if as_of:
-                return Billed(dollars, as_of, f"{source} of contract {contract}, {start}..{end}", items=items)
-            return Billed(None, None, source, "the export holds no row of the project: " + export_shape(export_csvs(data)))
-        return Billed(None, None, source, f"the export {export} was not ready in {EXPORT_SECS} s")
+        with urllib.request.urlopen(url, timeout=300) as reply:
+            data = reply.read()
+        dollars, as_of, _ = focus_totals(export_csvs(data), self.s["project"])
+        if not as_of:
+            return Reported(None, None, source, "the export holds no row of the project: " +
+                            export_shape(export_csvs(data)))
+        import calendar
+
+        when = float(calendar.timegm(time.strptime(as_of, "%Y-%m-%dT%H:%MZ")))
+        return Reported(dollars, when, f"{source}, contract {contract}, {start}..{end}")
 
     def watchdog_script(self, box: Box) -> str:
         cli = f"{self.s['cli']} --profile {self.s['profile']}"
@@ -546,9 +555,8 @@ def focus_totals(texts: list[str], project: str) -> tuple[float, str | None, tup
 
 def focus_total(text: str, project: str) -> tuple[float, str | None, tuple]:
     """A FOCUS CSV's BilledCost summed over the rows naming `project` (its SubAccountId, x_ProjectId, or a ResourceId
-    under it), the
-    latest ChargePeriodEnd among them (the book's date form), and each row as a part (its charge period and resource:
-    `boxes.attribute`); (0, None, ()) where none names it."""
+    under it), the latest ChargePeriodEnd among them (`YYYY-MM-DDTHH:MMZ`), and each row as a part (its charge period,
+    dollars and resource); (0, None, ()) where none names it."""
     import csv
     import io
 

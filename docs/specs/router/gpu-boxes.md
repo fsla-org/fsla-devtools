@@ -15,15 +15,14 @@ applies-to:
 A rented GPU box is reached through one interface (`fsla_devtools.graph.boxes`, Blake, 2026-11-29): `start(image,
 minutes)`, `status` (verified when the box's record by id and a successful listing agree), `stop` and `resume` (a
 stopped box keeps its disk, where the provider bills it for its disk alone), `destroy` (gone by the same two reads, the
-delete repeated until then), `save_image` and `cost` (actual dollars) against the provider's spend book, whose ceiling refuses a start
-before anything is rented. Every implementation logs each call to its provider, arms a watchdog on this machine that
+delete repeated until then), `save_image`, `cost` (actual dollars) and `reported` (the provider's own report of its spend ever), whose
+cap refuses a start before anything is rented ([the spend](#budget)). Every implementation logs each call to its provider, arms a watchdog on this machine that
 ends the box at its cap and is never disarmed, and reads no credential: the provider's own program does, from its own
 config. Two implementations: Modal (`fsla_devtools.graph.box_modal`, below: a sandbox holding one GPU, billed by the
 second) and Nebius (`fsla_devtools.graph.box_nebius`, from the rented-box sessions' tool: a preemptible H100 at the spot
 price under a pricing policy's cap, stopped when preempted and never restarted after a guest power-off). A provider is
 a router executor entry ([the router](router.md#the-router)), none ranked over another: which runs a step is the router's at
-dispatch ([placement](placement.md#placement)), from each provider's `price()` and `billed()` (its source of truth where it has one)
-and its book. A need set Modal cannot serve is the box's alone (`gpu_clock_lock`: Modal's GPUs lock no clock, and its
+dispatch ([placement](placement.md#placement)), from each provider's `price()` (its source of truth where it has one) and what is left under its spend cap. A need set Modal cannot serve is the box's alone (`gpu_clock_lock`: Modal's GPUs lock no clock, and its
 VM runtime takes no GPU; `gpu_counters`: its sandbox delivers no driver activity records). Every provider's entry may also name `price_dph` (its price in place of its own) and `card`
 (the card model its boxes hold). A Nebius entry's settings,
 which the router holds to the provider's schema (`box_nebius.SETTINGS`; `samples/dev-config/box/readers/router.json`):
@@ -32,26 +31,26 @@ which the router holds to the provider's schema (`box_nebius.SETTINGS`; `samples
 |---|---|
 | `key_file`, `profile` | the CLI profile's credentials file (checked by existence and mode, never read) and the profile the calls act as |
 | `image`, `policy`, `project`, `subnet` | the image family the box boots from (the project's own: the prepared image), the spot pricing policy, where the box lives |
-| `book`, `ceiling`, `log` | the spend book (`{"ceiling", "billed"?, "sessions"}`, every session in actual dollars: [the budget](#budget); by default `books/nebius.json` in the dev config's directory, made with `ceiling`: the spend book, below) and the API log |
+| `spend_cap_usd`, `log` | the provider's spend ever, before tax, it may reach ([the spend](#budget): every provider's; none refuses every start) and the API log |
 | `idle_secs`, `start_secs` | every provider's constants, tuned in its entry: the idle hold (a Nebius box's 122 s by default) and the seconds each kind of its start takes from the ask to its first step (`{"create": 133, "resume": 122, "rebuild": 374}` by default, a kind it names replacing the default's): the idle hold, below |
 | `stopped_keep_secs` | every provider's: how long its last box stays stopped before the router ends it (21600 s): [the scaler's down](#stopped-lifetime) |
 | `ssh_key` | the key root on the box takes (its `.pub` goes into cloud-init) |
-| `platform`, `preset`, `disk_gib`, `max_dph`, `disk_dph`, `minutes`, `cli` | the box's shape (`gpu-h100-sxm`, `1gpu-16vcpu-200gb`, 100 GiB), its cap price ($2.50 a GPU-hour, the most a running hour is counted at; $0.02 the disk), a start's cap, its absolute end (720 min, 12 hours: both idle guards proven on a real box, 2026-11-29 -- the minder stopping the idle box at its hold, and, the desk gone mid-session, the box powering itself off at its own; a start by hand books its whole cap as its worst case, so a book under $30 of headroom names a shorter `minutes`), the CLI |
+| `platform`, `preset`, `disk_gib`, `max_dph`, `disk_dph`, `minutes`, `cli` | the box's shape (`gpu-h100-sxm`, `1gpu-16vcpu-200gb`, 100 GiB), its cap price ($2.50 a GPU-hour, the most a running hour is counted at; $0.02 the disk), a start's lifetime, its absolute end and the bound of one run (720 min, 12 hours: both idle guards proven on a real box, 2026-11-29 -- the minder stopping the idle box at its hold, and, the desk gone mid-session, the box powering itself off at its own; a start by hand counts its whole lifetime as its worst case, so a cap with less than $30 left names a shorter `minutes`), the CLI |
 | `max_boxes` | the boxes the entry runs at once (1; Blake: "the same total time just on two boxes, that's fine"): the section below |
-| `billing_contract` | the billing contract whose FOCUS export reconciles the book ([placement](placement.md#placement)); none: the book is not reconciled |
+| `billing_contract` | the billing contract whose FOCUS export is the provider's report of its spend ever ([the spend](#budget)); none: nothing is reported, and every start is refused (Blake, 2026-12-10: "Ok") |
+| `report_secs`, `report_lag_secs` | every provider's: how often the router reads its report (Nebius 3600 s) and how far behind its read the report may be (5400 s: an export lacked its last 40 to 60 minutes or more, 2026-12-10), [the spend](#budget) |
 
 **More than one box of a provider** (`max_boxes`; Blake: GPU steps that queued for one box's card -- clock-locked timed runs
 hold it whole -- may as well run on a second box, "the same total time, just on two boxes"). An entry naming `max_boxes: N` is N
 executors of its kind to the router (`router.providers`): the first named by the kind (`nebius`), the others `<kind>-2`, ...
 (`router.instance_name`), each its own VM, memory and logs, scheduler and worker API port (`NEBIUS_<n>`), `own_port`, tunnels
-and minder, and its own platform registration and lock (`gpu._lock`), so a second box starts while the first does. They share the entry's settings, its book and its budget: every box's minutes are counted in the one
-book, and the steps placed on every box hold the one ceiling, the month's cap and the start's cap (`Placer._assess_box`); the
-price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
+and minder, and its own platform registration and lock (`gpu._lock`), so a second box starts while the first does. They share the entry's settings and its spend cap: every box's sessions are counted in the one
+spend, and the steps placed on every box hold the one cap (`Placer._assess_box`); the price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
 of a cold box already weighs its start (its entry's `start_secs` of the start it would make: about 2 min resumed or created) against the queue a busy box
 has (`Placer._queue`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, in the router's process, for a GPU step alone), and a step whose wait is shorter queues; a
 box already starting is waited for and never started again, and no more than `max_boxes` exist. A step whose only wait on a starting box is its queue behind the steps placed on that box starts no second box of its provider unless that queue is longer than a box's start (the start's own estimate): two cold boxes started together save no start (`Placer._assess_box`). Each box stops by the same idle
-hold, its own minder's (`gpu.mind`: its entry's `idle_secs`, an idle box stopped, a box that ends itself booked). THE BOX
+hold, its own minder's (`gpu.mind`: its entry's `idle_secs`, an idle box stopped, a box that ends itself seen ended and its session closed). THE BOX
 AFFINITY binds a group to one executor and its box id: a group on the second box stays there, and is lost only with that
 box. `bazel --gpu status` lists each box, `--provider <kind>-2` names one, `bazel --gpu boxes` and the box watch list every
 box by its provider's id and name. Modal's entry takes the same key (each sandbox a box: a sandbox's start is the box's); the
@@ -185,49 +184,58 @@ client's interpreter (`box_modal_sdk`), which reads its token from its own confi
   (the idle hold, below: its entry's `idle_secs`, 130 s by default); it is never stopped (`bazel --gpu destroy` ends it); `gpu` `"none"` makes a sandbox of cores alone, which fills the Volume
   at a GPU's fraction of the price;
 - **the money**: every running minute at Modal's own rates (`Workspace.billing.rates`; the settings' `gpu_dph`,
-  `cpu_dph` a core, `mem_dph` a GiB where they do not answer), in actual dollars ([the budget](#budget)), refused past the book's ceiling, a start's `run_usd` or the calendar month's `month_usd`.
+  `cpu_dph` a core, `mem_dph` a GiB where they do not answer), in actual dollars; its report of its spend ever is the
+  workspace's cost report before its credits ([the spend](#budget)), and a start or a step past its entry's cap is refused.
 
 | setting | what it is |
 |---|---|
 | `key_file` | Modal's token file (its client's config; checked by existence and mode, never read) |
-| `book` or `ceiling`, `log`, `ssh_key` | the spend book (its path, or the ceiling of the default one), the call log, the key root in the sandbox takes |
+| `spend_cap_usd`, `log`, `ssh_key` | the workspace's spend ever, before its credits, it may reach ([the spend](#budget)), the call log, the key root in the sandbox takes |
+| `report_secs`, `report_lag_secs` | how often the router reads its report (900 s) and how far behind its read the report may be (900 s: its data lands within minutes of the hour it holds) |
 | `idle_secs`, `start_secs` | its constants: the idle hold (130 s by default) and its one start's seconds, a create (`{"create": 130}`: a sandbox is never stopped, so never resumed, and saves no image) |
 | `app`, `volume`, `cache_max_gb` | the Modal app the sandboxes belong to (`fsla-box`), the Volume (`fsla-box-cas`), its bound |
 | `gpu`, `cpu`, `memory_gib` | the sandbox's shape (`H100!`, 4, 32) |
 | `gpu_dph`, `cpu_dph`, `mem_dph` | the fallback rates ($3.95, $0.1419, $0.024 an hour), counted only where Modal's own rates do not answer |
-| `minutes`, `run_usd`, `month_usd` | a start's cap (15, the trial cap; Modal's sandbox maximum is 24 hours, `box_modal.MAX_MINUTES`, a longer cap refused), its own dollar cap ($2), the month's ($30) |
+| `minutes` | a start's lifetime, the bound of one run (15, the trial cap; Modal's sandbox maximum is 24 hours, `box_modal.MAX_MINUTES`, a longer cap refused) |
 | `python` | the interpreter of Modal's own client |
 
-**The spend book** (`boxes.Book`, `boxes.book`): each provider entry's `book` path (an explicit one, such as a book in
-a scratch checkout, keeps working), or by default `books/<kind>.json` in the dev config's directory, made on first use
-with the entry's `ceiling` -- a start with no book and no ceiling is refused. Every read-modify-write holds the book's own
-file lock (`.<book>.lock`), so two worktrees booking at once lose no session, and its new text is synced, renamed over
-it and its directory synced. When `bazel --gpu destroy` books a session, the book is committed in the git checkout that
-holds it, found from the book's own absolute path (never the command's directory or a `GIT_*` variable: a booking made
-by a command running in another repository's worktree commits nowhere else), that file alone, and pushed where
-that commit is the branch's only one ahead of its upstream; a book in no checkout is left as it is (`Book.publish`). Shown both ways in `samples/dev-config/modal/readers/router.json` (Modal by its
-ceiling, the box by its path).
+<a id="budget"></a>**The spend** (`fsla_devtools.graph.spend`; Blake, 2026-12-10: "Total spend ever on that provider, and we
+need to keep raising it if we want to spend more"). Each provider entry's `spend_cap_usd` is the provider's TOTAL SPEND
+EVER it may reach, raised by hand to spend more; no dollar cap of a run or of a month exists (Blake, 2026-12-10: "Ok"):
+a box's lifetime, `minutes` (its watchdog, its `shutdown -h`, Modal's timeout, the end every step on it is killed
+before), bounds one run. A start (`spend.refuse`), and a step the placer would place on a box, is refused where
+`reported + unreported + held + worst > cap`, all in dollars the provider actually charges (Blake, 2026-12-02: "The
+budget should be actual dollars"):
+- **reported** is the provider's own report of its spend ever (`reported`), read off the dispatch path every entry's
+  `report_secs` by the router's box controller (`boxctl.Controller.report`, a thread of its own) and kept in the router's
+  memory: Nebius's contract export (`billing v1alpha1 one-time-export`, FOCUS 1.2) from the contract's first month
+  (`box_nebius.BILLING_FROM`) to this one, the project's rows BEFORE TAX (Blake, 2026-12-10: "Before tax"; the monthly
+  tax is no row of the project), as of the latest end among them; Modal's cost report of the workspace
+  (`Workspace.billing.report`, every object's rows) BEFORE ITS CREDITS (Blake, 2026-12-10: "Ok"), daily from a year back
+  -- the farthest Modal reports, so spend older than a year falls out of it -- to today, then hourly to the last whole
+  hour. A report that fails after one that answered leaves the one that answered.
+- **unreported** is what the router's SESSION LOG (`router/sessions.jsonl`, `spend.SessionLog`; Blake's amendment of
+  2026-12-10) counts that the report may not hold yet: each session's dollars an hour over its overlap with the time
+  since the report's read less the entry's `report_lag_secs` (or since the report's own end, where earlier). The overlap
+  may count a span the report already holds, at most `report_lag_secs` at a box's rate (about $4 for a Nebius box):
+  the safe side (Blake, 2026-12-10: "Ok").
+- **held** is the placer's worst cases of the steps placed and not ended ([the money's holds](placement.md#holds)), and
+  **worst** this start's (a start by hand's: its whole lifetime at the price; a start on demand's: its start, the step
+  and the idle hold after it, `gpu.worst_minutes`) or this step's.
+An entry with no cap, or whose report was never read or never answered -- a Nebius entry naming no `billing_contract`
+among them (Blake, 2026-12-10: "Ok") -- refuses every start.
 
-<a id="budget"></a>**The budget counts actual dollars** (Blake, 2026-12-02: "The budget should be actual dollars"). The book's
-ceiling, its spent, the month's spend, a start's worst case and `bazel --gpu status` are all in dollars the provider
-actually charges, never minutes booked at a cap price (which ran about three times the bill). Where each figure comes from:
-- **a session when it ends** is its running minutes at the provider's real price of a running hour -- Nebius's spot price
-  of the platform (`billing v1alpha1 spot-price list`) under the policy's cap, plus the boot disk's hour for every minute
-  the box existed; Modal's own rates (`Workspace.billing.rates`) -- as `price` reads it at that moment, and the session
-  records `price_dph`, `price_source` and `priced: "price"`, with `capped`, the same minutes at the cap prices, beside it. A
-  price that cannot be read counts the cap, never less, and the session has no `priced` (said by `status`).
-- **a session once a bill covers it** counts the bill: `bazel --gpu reconcile` (at most a day apart) reads the provider's
-  bill (Nebius's FOCUS billing export; Modal's hourly cost report), gives each of its parts to the session it names (by VM)
-  or the one session its interval overlaps, and sets that session's `dollars` to its billed dollars, `priced: "billed"`,
-  `capped` keeping the figure it was booked at; a session no part names, or that several share, stays as it was. The
-  `billed` record keeps the bill's total as of its date and its months (`by_month`).
-- **spent** is the bill's total as of its date plus every session since; **the month** is the bill's own month (by its
-  parts) plus the month's sessions since, else the month's sessions; **the ceiling** refuses a start whose worst case --
-  the start's cap minutes (a start on demand's: its start's configured seconds, the step and the hold) at the real price -- passes the spend.
-- **the session still running** counts its minutes so far at the real price (`bazel --gpu status`, the idle hold's bound),
-  though it is booked only when it ends.
-The price a start's worst case counts is read at the start; a spot price that rises under the policy's cap during a long
-session is caught by the bill, which replaces the session's figure at the next reconcile.
+THE SESSION LOG is append-only and the router's process its one writer: an `open` line `{provider, instance, box, name,
+kind, start, dph, dph_source}` when a box reads RUNNING, where its billing begins (`running`, at the provider's price
+of a running hour as `price` last read it, else its cap prices), or is stopped (`stopped`, at its disk's hour: a Nebius
+box), and a `close` line `{box, end, why}` at our stop, our destroy and the box gone. At each poll the log is held to
+the listing (`SessionLog.hold`): a session open for a box the listing lacks, which the provider's status read confirms
+gone, is closed; one whose box lists in the other state is closed and the other opened; a box of this router the
+listing has with no open session gets one opened now. Each fix is a line with `corrected` (why) and a line in the
+router's log, and `bazel --gpu boxes` prints the day's: never silent, and wrong by one poll at most. Its one reader is
+the unreported count; at the router's boot it is compacted to the sessions open or ended within a week
+(`spend.KEEP_SECS`). `bazel --gpu status` says each provider's spend: its report and as of when, the sessions since,
+its cap and what is left.
 
 **The idle hold** and **a start's time** are the provider's CONSTANTS, part of its configuration (Blake, 2026-12-10:
 "any constants of the provider is part of its configuration we need to tune properly"; "why measure things"): nothing
@@ -235,8 +243,7 @@ is sampled. The hold is the entry's `idle_secs` (`boxes.hold`), its provider's d
 the hold avoids, as measured on 2026-12-10 under the worker of NativeLink's release 9baf1eaabe3e, each the median of the
 last five of its kind (`box_nebius.IDLE_SECS`, a resume's 122 s, since an idle box is stopped; `box_modal.IDLE_SECS`, a
 sandbox's on the warm Volume, 130 s) -- and no hold passes what is left of the box's lifetime (its start's `minutes`) or
-of the money (the book's ceiling and a start's own cap, less the session so far, at the provider's price of a running
-second: `gpu.hold_bound`). The minder stops a box that does not end itself -- its disk kept -- once no action is in
+of the money (what is left under the provider's spend cap, at its price of a running second: `gpu.hold_bound`). The minder stops a box that does not end itself -- its disk kept -- once no action is in
 flight and none began for the hold (the last action's start, marked on the box under `/run/fsla-box`, `boxes.MARKS`) -- a
 step the router placed on the box and that has not begun there yet (its inputs'
 survey, its scheduler's queue) is in flight, for `boxlog.PLACED_SECS` after its place (a box stopped 25 s after a
@@ -281,18 +288,17 @@ names one; the router's placement starts a box on demand, `start --for-secs`):
 ```bash
 bazel --gpu [--provider KIND] start [--command ID] [--pid N] [--idle-hold S] [--minutes N] [--for-secs S]   # rent (or resume) the box, reach it, open the tunnel, start its worker
 bazel --gpu boxes [--json]        # the boxes the router's log says are up, their state and idle time
-bazel --gpu status                # the box by its provider's two reads, the tunnel, the worker, the book
+bazel --gpu status                # the box by its provider's two reads, the tunnel, the worker, the spend
 bazel --gpu prepare               # run the prepared image's recipe on the running box
 bazel --gpu image FAMILY          # stop the box and save its disk as an image of FAMILY
 bazel --gpu stop                  # close the tunnel, stop the box (its disk kept); `start` resumes it
-bazel --gpu destroy               # end its session, close the tunnel, destroy the box and its disk, book it
+bazel --gpu destroy               # end its session, close the tunnel, destroy the box and its disk
 bazel --gpu ssh COMMAND           # a command on the box as root
 bazel --gpu price                 # the provider's price: its source of truth's, else its estimate
-bazel --gpu reconcile             # the book against the provider's billed total, where its API gives one
 ```
 
-A start is refused when the book plus its worst case passes the ceiling, or a provider's own caps (`limits`): a start
-by hand's is the cap's minutes at the cap price; a start on demand's (`--for-secs`, one step's timeout) its start (its
+A start is refused when its worst case passes what is left under its provider's spend cap ([the spend](#budget)): a
+start by hand's is its whole lifetime at the price; a start on demand's (`--for-secs`, one step's timeout) its start (its
 entry's `start_secs` of its kind), the step and the idle hold after it (`gpu.worst_minutes`), never past the cap. <a id="no-task-owns-a-box"></a>NO TASK OR AGENT OWNS A BOX (Blake,
 2026-12-01: the router knows Bazel, not our tasks; boxes are the router's resource, shared as it decides): a box is named
 for its provider, its start time, the id of the command that started it and, past its provider's first box, its instance's
@@ -331,11 +337,11 @@ that did not answer kept as none, never read as empty. A box is THIS ROUTER'S wh
 the router's id, and the instance its `fsla-instance` label names: a box the provider does not list is no box, and a
 listed box without the label is never touched, only flagged. Each read reconciles the log with the listing
 (`boxctl.reconcile`): a box the log has up that the listing lacks and the provider's own status read confirms gone is
-recorded `end` (`by` `poll`; where the router's memory names it, `gpu.settle_gone` books its session, else its dollars
+recorded `end` (`by` `poll`; where the router's memory names it, `gpu.settle_gone` closes its session, else its dollars
 are the provider's rate over its minutes, `estimated`: the providers bill by the hour for the whole app or project, never
 by the box); a box the provider lists that the log never knew, seen in two polls running, is recorded as a `start` with
 `found` and flagged by `bazel --gpu boxes`. A START FINDS ITS BOX BY ITS LABELS (`gpu.listed_box`): a box the router's
-memory names that its provider no longer lists, which the provider's status read confirms gone, is booked and dropped, and
+memory names that its provider no longer lists, which the provider's status read confirms gone, has its session closed and is dropped, and
 with none in memory the listed box of this router labelled with the instance is the one resumed or reached.
 <a id="the-routers-memory"></a>THE ROUTER HOLDS ITS BOXES IN MEMORY, NEVER A FILE (Blake (2026-12-10): "anything that is related to life state is live queried, potentially with in memory cache"; "why do we even need to track and state locally".): the box controller
 (`boxctl`, in the placer's process) holds each instance's box as its last action left it (`boxctl.MEMORY`: its id, its
@@ -386,6 +392,12 @@ each of the router's stops: "Ok". The idle hold and a start's seconds are each p
 box's labels are its provider's record of whose box it is. Blake (2026-12-10): "How can spare rule only count existing
 boxes, and why do we even need to track and state locally": the spare rule ranks the boxes the provider lists.
 
+Blake (2026-12-10), on the money: the cap is "Total spend ever on that provider, and we need to keep raising it if we
+want to spend more"; Nebius counted "Before tax"; Modal's report before its credits as its spend, "Ok"; no dollar cap of
+a run or a month, a box's lifetime the bound of one run, "Ok"; a Nebius entry with no billing contract refuses starts,
+"Ok"; the bounded overcount of the report's lag, "Ok". The spend is the provider's own report and the router's session
+log, never a book of its own.
+
 Blake (2026-12-10), on three fixes to the router after two boxes of one command shared a name and one VM, Modal's start was priced at its declared 94 s against 127 s measured, and a second box started to save 14.9 s of queue: "Your your fixes seem fine".
 
 Blake (2026-12-01): "Why do we have to manually kill the box, why can't we like tell the router the box timeout or
@@ -430,7 +442,7 @@ in place of a resume costs about 3 minutes of a running hour ($2.50 at the cap) 
 first action, about $0.12 and the wait, so the disk costs as much as one create's extra after 6 hours. Stopped since its
 `stop` event in the box log, else (its guard powered it off; an image saved from it) since the controller first saw it so.
 Its destroy is `gpu.destroy` with `expired` and the box as listed (`found`): under the box's lock, only while two reads of the provider still say STOPPED (a start that resumed it meanwhile
-wins); it books the session (`destroyed_for`), writes the `end` (`by` `stopped_expiry`), and leaves the box's image, a
+wins); it closes the session, writes the `end` (`destroyed_for`) (`by` `stopped_expiry`), and leaves the box's image, a
 family's resource of its own, untouched; a box the router's memory does not name is destroyed by its listed
 record, the memory left as it is. `bazel --gpu boxes` shows how long a
 stopped box has been stopped.

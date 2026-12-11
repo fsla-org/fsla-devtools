@@ -21,12 +21,13 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
   (`since`, `hold`: no action in flight since then, stopped at the hold) and `busy`, `held` (`commands`: kept past its
   hold for their planned GPU steps still to run that it serves, `HoldWatch.pending`; `[]` once no command keeps it, the
   keep ended and its own hold standing again), `stop` (its disk kept: `dollars`
-  to date), and `end` (its session booked: `minutes`, `running_minutes`, `dollars`, `gone` once the provider's two
+  to date), and `end` (its end: `minutes`, `running_minutes`, `dollars`, `gone` once the provider's two
   reads agree it is; `by` `poll` where the router's poll (`fsla_devtools.graph.boxctl`) found the provider no longer
-  listing a box the log had up, and `estimated` where its dollars are the provider's rate over its minutes, not a
-  billed figure), or `by` `stopped_expiry` (with `reason`) where the router destroyed a stopped box that was extra or the
-  provider's last past its `stopped_keep_secs` (T415). A `start` the poll writes for a box the provider lists and the log never
-  knew carries `found`: the box was not started by the router's commands, and `bazel --gpu boxes` flags it.
+  listing a box the log had up, and `estimated` where its dollars are the provider's rate over its minutes; its
+  dollars are history no decision reads, the spend being fsla_devtools.graph.spend's), or `by` `stopped_expiry` (with
+  `reason`) where the router destroyed a stopped box that was extra or the provider's last past its `stopped_keep_secs`
+  (T415). A `start` the poll writes for a box the provider lists and the log never knew carries `found`: the box was
+  not started by the router's commands, and `bazel --gpu boxes` flags it.
 
 `current(records, now)` folds the box events to the boxes not ended, with their state and idle time, and the commands
 each is kept for whose plan has not ended (`plan_end`); `bazel --gpu boxes` prints them, and the machine's box watch
@@ -233,7 +234,7 @@ def box_serves(need_set: str, state: dict | None) -> bool:
 def current(records: list[dict], now: float | None = None) -> list[dict]:
     """The boxes not ended, from the box events: each `provider`, `box`, `name`, `state` (`starting` until its worker
     registered, `busy`, `idle`, `stopped`), `started`, `command`, `pid`, `idle_secs` and `hold` where idle, `past_hold`
-    where it is idle past its hold and `SLACK_SECS`, `dollars` so far where a stop booked them, and `held_for`, the
+    where it is idle past its hold and `SLACK_SECS`, `dollars` so far where a stop logged them, and `held_for`, the
     commands it is kept for -- never one whose plan has ended (`plan_end`): a command's end ends its keep at once."""
     now = time.time() if now is None else now
     boxes: dict[tuple[str, str], dict] = {}

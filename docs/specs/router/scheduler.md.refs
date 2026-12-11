@@ -1,8 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "f7cc61b715162c35", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "0bebf10d8dee49c4", "target": "docs/specs/router/gpu-routing.md#gpu-work-is-opt-in"}
-{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "a90f01bf3d63fc1f", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "0a4ebf1d955cce1e", "target": "fsla_devtools/graph/gpu.py::mind"}
+{"pinned_at": "41cfef3dde48", "reviewed": true, "sha256": "d1d7ccdc728f99e5", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "41cfef3dde48", "reviewed": true, "sha256": "1b80d73dd8d8d00f", "target": "fsla_devtools/graph/gpu.py::mind"}
 {"pinned_at": "f9c750303b17", "reviewed": true, "sha256": "8a89e345e971ce0f", "target": "fsla_devtools/graph/placement.py::Placer.schedule"}
 {"pinned_at": "f9c750303b17", "reviewed": true, "sha256": "caf24548291fe614", "target": "fsla_devtools/graph/plan.py::begin"}
 {"pinned_at": "632a448b4907", "reviewed": true, "sha256": "b422d58836ffe860", "target": "fsla_devtools/needs.py::TERMINAL"}

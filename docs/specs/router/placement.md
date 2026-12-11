@@ -38,8 +38,9 @@ candidate the blobs and bytes its reads lack, `absent` in the place request, and
    `boxes.END_FILE`), so it ends as a timeout, its result, never a lost worker placed again, and says so on its stderr
    -- and the placer records that it was (`cut_at_box_end` in `router/placements.jsonl`; its run kept in the step's
    history as a bound, never a sample: its expected run at least twice that run, at most its timeout). The box **has
-   budget** (the step's worst case, its timeout at the booked price plus a start where none is warm, with every step
-   already placed there, within the book's ceiling, the month's cap and a start's own cap) and every executor is
+   budget** (the step's worst case, its timeout at the provider's price plus a start where none is warm, with every
+   step already placed on its provider's boxes, within what is left under the provider's spend cap: [the
+   spend](gpu-boxes.md#budget)) and every executor is
    **healthy** (the key file present, no failed start in the last 10 minutes unless its box is warm since -- a start
    that stopped at an unprepared image, then `bazel --gpu prepare` and a start by hand -- a tier it reads up);
 2. **the cost** of each (Blake: "we are always billing for my time rate, and then sometimes billing the providers rate,
@@ -79,7 +80,7 @@ entrypoint holds the quiet lock (`fsla-host-agent hold`, `boxes.QUIET_HOLD`), ex
 
 **The settings follow the machine config**: the placer looks at the router's file (`readers/router.json`) at most every half second and, where it
 changed, reads it again (`Placer.reload`: whole first, a config it refuses leaving the one in use) -- a provider's
-prices, caps and book, BuildBuddy's plan, the desk's slots, the time value -- with no restart of the router; an
+prices and spend cap, BuildBuddy's plan, the desk's slots, the time value -- with no restart of the router; an
 executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`), and `schedule`, `settle` and `unschedule`, a command's plan of its GPU steps ([the machine scheduler](scheduler.md#the-machine-scheduler)), and `box_run`, `box_op` and `box_state`, an action on a box run in the router's process, its end, and a box as the router's memory holds it ([the router's memory](gpu-boxes.md#the-routers-memory)).
 
 **A test's XML spawn** (Bazel's `generate-xml.sh`, run on the test's own platform with no timeout) is CPU
@@ -89,7 +90,7 @@ route's first candidate), else on a box already up, never starting one; an execu
 
 **Fast enough for every action** (the budget, before the code: the placer's answer at most 2 ms at the median and 10 ms
 at the 99th percentile, the survey beyond the presence check at most 5 ms and 50 ms): the placer reads no file on
-the dispatch path that did not change (the books and boxes' states by their mtimes, a key file's row every 10 s), keeps
+the dispatch path (the boxes and the spend are the router's memory, a key file's row read every 10 s), keeps
 the steps' durations in memory (`router/steps.json` written at most every 5 s); the fork
 logs each placement's `survey_us` and `placer_us`.
 
@@ -100,17 +101,17 @@ exec property (a device action's: Bazel 9.3.1 drops a build action's timeout req
 enforces the same (a device action's by its entrypoint, its end past it the worker's timeout, never a fault), within
 the box's lifetime and, on a box, never past the box's end (above).
 
-**Prices are the providers' own** (`price()`, cached a day in `router/prices.json`; the entry's `price_dph` replaces
+**Prices are the providers' own** (`price()`, read again a day apart and kept in the placer's memory; the entry's `price_dph` replaces
 it): Modal's from its rates (`Workspace.billing.rates()`: a sandbox's GPU-hour `gpu_hour_cost_<gpu>`, core-hour
 `cpu_hour_cost_sandbox` and GiB-hour `mem_gib_hour_cost_sandbox`, the keys its live replies carry; a key absent the
 settings' rate), a
 Nebius box's from its spot price (`billing v1alpha1 spot-price list`) under its policy's cap, plus the disk; else each
-provider's estimate, its settings' rates. Every session is still booked at the settings' cap prices.
+provider's estimate, its settings' rates.
 
-**<a id="holds"></a>The money's holds** (2026-12-02: session 6 was refused on every GPU step -- "its book has $0.35 left
-of its $113.30 ceiling (placed steps hold $35.47)" -- with ~$1.40 spent: 34 placed steps whose end was never heard held
-their worst cases, their Bazel clients long gone): a placed step holds its worst case against its provider's ceiling, the
-month's cap and a start's cap until **it ends**, and every way it can end releases the hold: the fork's `done` (a
+**<a id="holds"></a>The money's holds** (2026-12-02: session 6 was refused on every GPU step -- its provider had $0.35
+left of its $113.30 (placed steps held $35.47) -- with ~$1.40 spent: 34 placed steps whose end was never heard held
+their worst cases, their Bazel clients long gone): a placed step holds its worst case against its provider's spend cap
+until **it ends**, and every way it can end releases the hold: the fork's `done` (a
 result, a timeout, a fault, `cancelled`: Bazel closed the Execute stream or the operation's last watcher went); **its
 client gone** -- the front door's process the step names (`x-fsla-pid`) no longer exists, looked at every
 `CLIENT_LOOK_SECS` (5 s) and at a drain, because the fork's report can be lost (its connection to the placer refused when
@@ -119,8 +120,8 @@ time past** -- the step's timeout (its box's end where that kills it first) and 
 holds live only in the placer's memory, so a restarted router's placer holds exactly the steps placed since, never the
 old one's. Each release the placer itself makes is logged as a `done` with `outcome: released` and `released:
 client_gone|expired` in `router/placements.jsonl`, so a `place` without a `done` there is a step still in flight. The
-one-shot reconcile is `bazel --gpu reconcile` (the placer's `reap` op: it lets go what is stale now and says what the
-steps still in flight hold of each executor); the drain counts only steps whose client lives.
+placer's `reap` op lets go what is stale now and says what the steps still in flight hold of each executor; the drain
+counts only steps whose client lives.
 
 **<a id="deadline"></a>The place path answers from memory, in milliseconds** (2026-12-02: "router placer did not answer
 within 10 s" rejected four gates and 2,190 `BrokenPipeError` tracebacks filled `placer.log`: the fork's scheduler gave up
@@ -135,7 +136,7 @@ against it), only the kinds of slot the step asks of are looked at, `_expire` sc
 the clients are due a look (`CLIENT_LOOK_SECS`), and a place record lists the last `QUEUED_LOGGED` operations queued
 ahead and their count, not every one: a place costs 0.2 ms at 100 steps in flight and at 3,000, and the 2,900-place burst
 answers in 3.3 s, the slowest place 92 ms. **Nothing slow runs under the lock or on a request**: the providers' prices
-and billed totals are the refresh thread's (`Placer.refresh`), the steps'
+are the refresh thread's (`Placer.refresh`) and their reports of their spend the box controller's ([the spend](gpu-boxes.md#budget)), the steps'
 durations are written by the upkeep thread every `HISTORY_WRITE_SECS` from a snapshot (`History.flush`: 90 ms of the 2.5 MB file, no
 longer under the lock). A client gone before its answer (`BrokenPipeError`, a closed socket) is counted and said once
 (`Placer.client_left`), never a traceback a request. Tests (`tests/test_placement.py`, `Burst`): a burst answers every
@@ -143,17 +144,14 @@ place inside the client's 10 s; a price read and a history write that hang delay
 
 **The runaway guards** (Blake asked how spend is bounded): the budget filter above; at most two retries of one step
 across providers (`placement.MAX_RETRIES`), only for an attempt that ended without a result -- a lost worker, no
-worker for 30 minutes, a store fault, a box whose start failed while the step waited -- each booked in its provider's
-book (`retries`); a retry prefers an executor it has not tried only where the one it tried is gone (a box with no worker
+worker for 30 minutes, a store fault, a box whose start failed while the step waited -- each a `place` of its
+`attempt` in the place log; a retry prefers an executor it has not tried only where the one it tried is gone (a box with no worker
 up and no start under way) or faulted (its filter refuses it), and otherwise takes the cheapest by the cost above, the
 tried one included (Blake, 2026-12-09, after three steps that faulted on a warm box costing $0.30 a step were placed on a
 cold start costing $1.76); a non-zero exit is a result and a command's timeout is the step's own, never retried; every start's
-own guards ([GPU boxes](gpu-boxes.md#gpu-boxes): the book's refusal, the watchdog, the box's own idle guard and its `shutdown -h`
-at its cap); and each provider's book **reconciled daily** against its billed total where its API gives one
-(`placement.reconcile`, `bazel --gpu reconcile`): Modal's hourly cost report of its app (`billing.report`), a Nebius
-contract's FOCUS export (`billing v1alpha1 one-time-export`, where its entry names `billing_contract`); the book's
-`billed` holds the total as of its date, what was booked to then, and each session's billed part beside its booking
-(so a start whose billing begins before its provider declares shows as a session billed above its booking).
+own guards ([GPU boxes](gpu-boxes.md#gpu-boxes): the spend cap's refusal, the watchdog, the box's own idle guard and its
+`shutdown -h` at its cap, its lifetime the bound of one run); and each provider's spend is its own report of its total
+ever, read in the background, and the router's session log beside it ([the spend](gpu-boxes.md#budget)).
 
 ## Why
 
@@ -165,3 +163,6 @@ Blake (2026-12-10), on the fixes to the router's box names, each provider's star
 Blake (2026-12-01): "the bb is not a hard stop".
 
 Blake (2026-12-10): "Remove the thing that counts modal as free, just count it's credits like any spend".
+
+Blake (2026-12-10), on the spend a step is held to: "Total spend ever on that provider, and we need to keep raising it if
+we want to spend more".

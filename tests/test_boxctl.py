@@ -19,7 +19,7 @@ from unittest import mock
 from test_boxes import FakeProvider, _Box
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, gpu, router
+from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, gpu, router, spend
 
 IDENT = "router-id"
 
@@ -288,9 +288,23 @@ class Socket(_Controlled):
 
 
 class Lifecycle(_Box):
+    def spent(self, dollars: float) -> None:
+        """The provider's report of its spend ever, read now: `dollars`."""
+        spend.REPORTS["nebius"] = spend.Report(dollars, time.time(), "a fake report", read_at=time.time())
+
+    def closed(self) -> list[dict]:
+        """The sessions the session log closed."""
+        return spend.LOG.closed
+
     def setUp(self):
         boxctl.MEMORY.clear()
         super().setUp()
+        #: the session log of the test's own, and the provider's report: nothing spent of its $10 cap
+        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
+        logged.start()
+        self.addCleanup(logged.stop)
+        self.spent(0.0)
+        self.addCleanup(spend.REPORTS.clear)
         self.fake = FakeProvider()
         done = mock.Mock(returncode=0, stdout="", stderr="")
         for target, value in ((boxes, "provider"), (gpu, "reach"), (gpu, "ssh"), (gpu, "open_tunnel"),
@@ -391,7 +405,7 @@ class Lifecycle(_Box):
         self.assertNotIn(("stop", "vm-2"), self.fake.calls)
         self.assertNotIn(("destroy", "vm-1"), self.fake.calls)
         self.assertEqual((gpu.read_state("nebius-2"), gpu.read_state("nebius")["state"]), (None, "running"))
-        #: the first box, now the provider's last, is stopped at its hold, its session booked beside the second's
+        #: the first box, now the provider's last, is stopped at its hold: its running session closed
         #: the router's controller reads the listing: the second box is the extra one, the first the kept one
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
                 mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"):
@@ -399,7 +413,9 @@ class Lifecycle(_Box):
         self.assertIn(("stop", "vm-1"), self.fake.calls)
         self.assertNotIn(("destroy", "vm-1"), self.fake.calls)
         self.assertEqual(gpu.read_state("nebius")["state"], "stopped")
-        self.assertEqual(len(json.loads(self.book.read_text())["sessions"]), 1)
+        #: the second box's session closed at its destroy, the first's running one at its stop
+        self.assertEqual([(c["box"], c["kind"]) for c in self.closed()], [("vm-2", "running"), ("vm-1", "running")])
+        self.assertEqual(spend.LOG.open["vm-1"]["kind"], "stopped")
 
     def test_a_box_lives_in_the_routers_memory_and_the_boot_removes_the_files_an_older_router_kept(self):
         """Blake (2026-12-10): "why do we even need to track and state locally". A start keeps its box in the router's
@@ -413,10 +429,10 @@ class Lifecycle(_Box):
         boxctl.Controller(kinds=[]).boot()
         self.assertEqual(list(old.parent.glob("*.json")), [])
 
-    def test_a_box_that_ended_itself_is_booked_and_a_start_makes_a_new_one(self):
+    def test_a_box_that_ended_itself_has_its_session_closed_and_a_start_makes_a_new_one(self):
         """GPU session 4: a Modal sandbox that ended itself stayed `running` in its state, and the next start on
         demand failed on it ('GONE, not running'), which faulted the provider for ten minutes. Its two reads agreeing
-        it is gone, its session is booked and its state cleared -- by the start, and by the minder of a box that ends
+        it is gone, its session is closed and its state cleared -- by the start, and by the minder of a box that ends
         itself -- and the start makes a new box."""
         self.assertEqual(gpu.start(30), 0)
         self.fake.status = lambda box: boxes.Status("GONE", None, True)
@@ -424,20 +440,20 @@ class Lifecycle(_Box):
         with mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "up", return_value=False):
             self.assertEqual(gpu.start(30), 0)
         self.assertEqual([c[0] for c in self.fake.calls], ["start", "start"])
-        session = json.loads(self.book.read_text())["sessions"][-1]
-        self.assertEqual((session["vm"], session["gone"]), ("vm-1", True))
+        session = self.closed()[-1]
+        self.assertEqual((session["box"], session["kind"]), ("vm-1", "running"))
         self.assertEqual(gpu.read_state()["state"], "running")
-        #: the minder's settle: booked once, the state cleared; one read that does not agree settles nothing
-        before = len(json.loads(self.book.read_text())["sessions"])
+        #: the minder's settle: closed once, the state cleared; one read that does not agree settles nothing
+        before = len(self.closed())
         self.fake.status = lambda box: boxes.Status("GONE", None, False)
         self.assertFalse(gpu.settle_gone("nebius", self.fake, gpu._served("nebius")[1], "vm-1"))
         self.fake.status = lambda box: boxes.Status("GONE", None, True)
         with mock.patch.object(gpu, "close_tunnel"):
             self.assertTrue(gpu.settle_gone("nebius", self.fake, gpu._served("nebius")[1], "vm-1"))
         self.assertIsNone(gpu.read_state())
-        self.assertEqual(len(json.loads(self.book.read_text())["sessions"]), before + 1)
+        self.assertEqual(len(self.closed()), before + 1)
 
-    def test_start_stop_resume_destroy_books_the_session(self):
+    def test_start_stop_resume_destroy_keeps_the_session_log(self):
         self.assertEqual(gpu.start(30), 0)
         state = gpu.read_state()
         self.assertEqual((state["state"], state["box"]["id"], state["tunnel"]), ("running", "vm-1", os.getpid()))
@@ -463,10 +479,10 @@ class Lifecycle(_Box):
         with mock.patch.object(gpu, "close_tunnel"):
             self.assertEqual(gpu.destroy(), 0)
         self.assertIsNone(gpu.read_state())
-        session = json.loads(self.book.read_text())["sessions"][-1]
-        self.assertEqual(session["vm"], "vm-1")
-        self.assertTrue(session["gone"])
-        self.assertGreater(session["running_minutes"], 9.9)
+        #: running, stopped, running again, then closed at the destroy: no session left open
+        self.assertEqual([(c["box"], c["kind"]) for c in self.closed()],
+                         [("vm-1", "running"), ("vm-1", "stopped"), ("vm-1", "running")])
+        self.assertEqual(spend.LOG.open, {})
 
     def test_a_cold_start_warms_the_box_s_store_before_its_worker_and_a_reused_worker_warms_nothing(self):
         from fsla_devtools.graph import warmup
@@ -536,7 +552,7 @@ class Lifecycle(_Box):
         #: nothing measured is kept: the state and the session hold no start sample
         with mock.patch.object(gpu, "close_tunnel"):
             self.assertEqual(gpu.destroy(), 0)
-        session = json.loads(self.book.read_text())["sessions"][-1]
+        session = self.closed()[-1]
         self.assertFalse({"cold_starts", "idle_minutes"} & set(session))
 
     def test_a_reused_worker_is_reached_again_and_its_registration_is_its_newest(self):
@@ -580,14 +596,14 @@ class Lifecycle(_Box):
         self.assertEqual(gpu.start(30, command="Abc123"), 0)
         with mock.patch.object(gpu, "close_tunnel"):
             gpu.stop()
-        #: the provider lists no box the state names, and its status says it is gone: booked, the state dropped, a new box
+        #: the provider lists no box the state names, and its status says it is gone: closed, the state dropped, a new box
         self.fake.listing = lambda: []
         with mock.patch.object(self.fake, "status", lambda b: boxes.Status("GONE", None, True)), \
                 mock.patch.object(gpu, "close_tunnel"), redirect_stderr(io.StringIO()) as said:
             self.assertEqual(gpu.start(30), 0)
         self.assertIn("no longer lists", said.getvalue())
         self.assertEqual([c[0] for c in self.fake.calls if c[0] != "label"], ["start", "stop", "start"])
-        self.assertEqual(len(json.loads(self.book.read_text())["sessions"]), 1)
+        self.assertEqual([c["kind"] for c in self.closed()], ["running", "stopped"])
         #: no state, and the provider lists a stopped box of this router's labelled as this instance: it is resumed
         gpu.write_state(None)
         now = time.time()
@@ -743,8 +759,8 @@ class Lifecycle(_Box):
         self.assertAlmostEqual(gpu.worst_minutes(self.fake, settings, 600, 300, resume=True, rebuild=True),
                                (box_nebius.START_SECS["rebuild"] + 300 + 100 + boxes.IDLE_MARGIN_SECS) / 60)
         self.assertEqual(gpu.worst_minutes(self.fake, settings, 10, 3600), 15)
-        #: a 12-hour cap past a $1 ceiling: a start by hand is refused, one for a short step is not
-        self.book.write_text(json.dumps({"ceiling": 1.0, "sessions": []}))
+        #: a 12-hour lifetime past the $1 left under the cap: a start by hand is refused, one for a short step is not
+        self.spent(9.0)
         with self.assertRaises(SystemExit):
             gpu.start(720)
         self.assertEqual(gpu.start(720, for_secs=60), 0)
@@ -808,9 +824,9 @@ class Lifecycle(_Box):
         state["tunnel"] = None
         gpu.write_state(state)
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu, "close_tunnel"), \
-                mock.patch.object(gpu, "_book_session", wraps=gpu._book_session) as booked:
+                mock.patch.object(gpu, "_end_session", wraps=gpu._end_session) as ended:
             self.assertEqual(gpu.mind(), 0)
-        booked.assert_called_once()
+        ended.assert_called_once()
         self.assertEqual(boxlog.current(boxlog.read(), time.time()), [])
         self.assertIsNone(gpu.read_state())
 
@@ -1026,10 +1042,17 @@ class Lifecycle(_Box):
             f.write(json.dumps({"t": 6, "op": "plan_end", "command": "c1", "released": "ended"}) + "\n")
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
 
-    def test_a_start_past_the_ceiling_rents_nothing(self):
-        self.book.write_text(json.dumps({"ceiling": 1.0, "sessions": []}))
-        with self.assertRaises(SystemExit):
+    def test_a_start_past_the_cap_rents_nothing(self):
+        self.spent(9.0)
+        with self.assertRaises(SystemExit) as refused:
             gpu.start(60)
+        self.assertIn("raised by hand", str(refused.exception))
+        self.assertEqual(self.fake.calls, [])
+        #: no report, or none that answered: nothing is rented either
+        spend.REPORTS.clear()
+        with self.assertRaises(SystemExit) as refused:
+            gpu.start(60)
+        self.assertIn("not been read", str(refused.exception))
         self.assertEqual(self.fake.calls, [])
 
     def test_an_unprepared_image_stops_before_the_tunnel(self):
@@ -1153,3 +1176,113 @@ def redirect_out():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Spend(unittest.TestCase):
+    """THE SPEND (fsla_devtools.graph.spend): the provider's report of its spend ever and the router's session log for
+    what the report does not hold yet, held to the cap; the log held to the listing, each fix said."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.now = [1_800_000_000.0]
+        self.log = spend.SessionLog(Path(self.tmp.name) / "sessions.jsonl", now=lambda: self.now[0])
+        logged = mock.patch.object(spend, "LOG", self.log)
+        logged.start()
+        self.addCleanup(logged.stop)
+        self.addCleanup(spend.REPORTS.clear)
+        self.addCleanup(spend.FAILED.clear)
+        self.settings = {"spend_cap_usd": 50.0, "report_lag_secs": 900}
+
+    def report(self, dollars, as_of, read_at):
+        spend.REPORTS["modal"] = spend.Report(dollars, as_of, "a report", read_at=read_at)
+
+    def test_the_spend_is_the_report_and_the_sessions_since_its_read_less_its_lag(self):
+        t0 = self.now[0]
+        self.log.begin("modal", "modal", "sb-1", "a", "running", 3.6, "a rate")
+        self.now[0] = t0 + 3600
+        self.log.end("sb-1", "destroyed")
+        #: read an hour after the session ended, its end the read: the lag's 15 minutes before the read are counted again
+        self.report(40.0, t0 + 7200, t0 + 7200)
+        self.assertEqual(spend.spent("modal", self.settings, t0 + 7200)[0], 40.0)
+        self.report(40.0, t0 + 3000, t0 + 3000)
+        total, how = spend.spent("modal", self.settings, t0 + 7200)
+        #: since 2100 s: the session's last 1500 s at $3.60 an hour
+        self.assertEqual(total, 41.5)
+        self.assertIn("$1.50 of sessions since", how)
+        self.assertEqual(spend.left("modal", self.settings, t0 + 7200)[0], 8.5)
+        with self.assertRaisesRegex(SystemExit, r"this box up to \$9.00, \$8.50 left"):
+            spend.refuse("modal", self.settings, 9.0, t0 + 7200)
+        spend.refuse("modal", self.settings, 8.0, t0 + 7200)
+
+    def test_a_report_that_fails_keeps_the_last_that_answered_and_none_refuses(self):
+        class Provider:
+            def __init__(self, dollars):
+                self.dollars = dollars
+
+            def reported(self):
+                return boxes.Reported(self.dollars, 1.0, "a report", "" if self.dollars is not None else "no contract")
+
+        self.assertIsNone(spend.left("modal", self.settings)[0])
+        spend.read("modal", Provider(None))
+        self.assertIn("did not answer (a report: no contract)", spend.left("modal", self.settings)[1])
+        spend.read("modal", Provider(12.0))
+        spend.read("modal", Provider(None))
+        self.assertEqual(spend.REPORTS["modal"].dollars, 12.0)
+        self.assertIn("names no spend_cap_usd", spend.left("modal", {"report_lag_secs": 900})[1])
+
+    def test_the_log_is_held_to_the_listing_and_each_fix_is_said(self):
+        gone = {"sb-gone"}
+        self.log.begin("modal", "modal", "sb-gone", "a", "running", 2.0, "a rate")
+        self.log.begin("nebius", "nebius", "vm-1", "b", "running", 2.5, "a rate")
+        hold = {"confirm_gone": lambda box, name: box in gone, "rate": lambda: (2.5, 0.02, "a rate"),
+                "instance_of": lambda item: "nebius-2"}
+        said = self.log.hold("modal", [], **hold)
+        self.assertEqual(len(said), 1)
+        self.assertNotIn("sb-gone", self.log.open)
+        #: a running session whose box lists STOPPED: closed, a stopped one opened at its disk's rate
+        said = self.log.hold("nebius", [{"id": "vm-1", "state": "STOPPED"}, {"id": "vm-2", "state": "RUNNING"},
+                                        {"id": "vm-3", "state": "CREATING"}], **hold)
+        self.assertEqual(len(said), 2)
+        self.assertEqual((self.log.open["vm-1"]["kind"], self.log.open["vm-1"]["dph"]), ("stopped", 0.02))
+        #: a box of this router listed with no open session gets one, its instance from its label; a box CREATING none
+        self.assertEqual((self.log.open["vm-2"]["kind"], self.log.open["vm-2"]["instance"]), ("running", "nebius-2"))
+        self.assertNotIn("vm-3", self.log.open)
+        fixes = spend.corrections(0.0, self.log.path)
+        self.assertEqual(len(fixes), 4)
+        self.assertTrue(all(f["corrected"] for f in fixes))
+        #: held again, nothing more to fix
+        self.assertEqual(self.log.hold("nebius", [{"id": "vm-1", "state": "STOPPED"}, {"id": "vm-2", "state": "RUNNING"}],
+                                       **hold), [])
+
+    def test_the_log_is_read_back_and_the_boot_compacts_what_ended_long_ago(self):
+        t0 = self.now[0]
+        self.log.begin("modal", "modal", "old", "a", "running", 1.0, "a rate")
+        self.log.end("old", "destroyed")
+        self.log.begin("modal", "modal", "open", "b", "running", 1.0, "a rate")
+        self.now[0] = t0 + spend.KEEP_SECS + 60
+        again = spend.SessionLog(self.log.path, now=lambda: self.now[0])
+        again.unreported("modal", t0)
+        self.assertEqual((list(again.open), [s["box"] for s in again.closed]), (["open"], ["old"]))
+        self.assertEqual(again.compact(), 1)
+        third = spend.SessionLog(self.log.path, now=lambda: self.now[0])
+        #: the open session keeps counting from its start
+        self.assertAlmostEqual(third.unreported("modal", t0), (spend.KEEP_SECS + 60) / 3600, places=3)
+        self.assertEqual((list(third.open), third.closed), (["open"], []))
+
+    def test_the_controller_reads_each_provider_s_report_when_its_secs_have_passed(self):
+        class Provider:
+            reads = 0
+
+            def reported(self):
+                Provider.reads += 1
+                return boxes.Reported(3.0, 1.0, "a report")
+
+        controller = boxctl.Controller(kinds=["modal"], now=lambda: self.now[0])
+        controller.cache["modal"] = ({"report_secs": 900}, Provider())
+        self.assertEqual(len(controller.report()), 1)
+        self.now[0] += 600
+        self.assertEqual(controller.report(), [])
+        self.now[0] += 400
+        self.assertEqual(len(controller.report()), 1)
+        self.assertEqual((Provider.reads, spend.REPORTS["modal"].dollars), (2, 3.0))

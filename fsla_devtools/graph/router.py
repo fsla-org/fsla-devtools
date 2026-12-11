@@ -824,9 +824,8 @@ def providers(router: dict, gpu_platforms: list[dict] | None = None) -> list[dic
                                  f"{ {k: props[k] for k in counts} }")
             served.append({"name": name, "properties": props})
         #: UP TO `max_boxes` BOXES AT ONCE (T401): the entry is that many executors of one kind, each its own box --
-        #: its state, tunnels and worker API port, its scheduler (the placer's candidates for each platform) -- the first
-        #: named by the kind (its state file is the kind's, as before), the others `<kind>-2`, ...; they share the
-        #: entry's settings, book and budget
+        #: its memory, tunnels and worker API port, its scheduler (the placer's candidates for each platform) -- the
+        #: first named by the kind, the others `<kind>-2`, ...; they share the entry's settings and its spend cap
         for box_index in range(int(e[kind].get("max_boxes", MAX_BOXES))):
             index = len(out)
             out.append({"kind": kind, "name": instance_name(kind, box_index),
@@ -1596,7 +1595,7 @@ ROUTER_CODE = (
     *(f"fsla_devtools/graph/{name}" for name in (
         "__init__.py", "router.py", "worker.py", "worker_program.py", "placement.py", "platforms.py", "cache_reach.py",
         "boxes.py", "boxctl.py", "boxlog.py", "box_modal.py", "box_modal_sdk.py", "box_nebius.py", "box_sandbox.py",
-        "box_seccomp_default.json", "build_limit.py", "container.py", "devices.py", "gpu.py", "warmup.py")),
+        "box_seccomp_default.json", "build_limit.py", "container.py", "devices.py", "gpu.py", "spend.py", "warmup.py")),
     "pins/nativelink_pin.json", "pins/devbox_base_pin.json", "pins/linux_sandbox_pin.json")
 
 

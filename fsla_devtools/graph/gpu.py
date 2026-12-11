@@ -64,13 +64,14 @@ no action ran for the hold -- its entry's `idle_secs` (`boxes.hold`), never past
 (`hold_bound`). Modal's sandbox is given its hold at start and ends itself there.
 
 THE LIFETIME: a start on demand (the router's placement) is for one step (`--for-secs`, its timeout), and is refused
-when the provider's spend book plus its worst case -- the start (its entry's `start_secs` of its kind), the step and the
-idle hold, at the provider's booked price -- passes the ceiling (or the provider's own caps, `limits`); a start by hand,
-for its whole cap. The provider's watchdog ends the box at `minutes`, and the box holds its own `shutdown -h` at the
-same cap; `stop` keeps its disk where the provider bills a stopped box for its disk alone, and `start` resumes it;
-`destroy` books the session. One box a provider entry: `--provider KIND` names one, by default the router's first;
-each has its state (`machine.build_cache`'s `gpu/<kind>.json`), which the router's placement reads (a box up is a warm
-worker).
+where its worst case -- the start (its entry's `start_secs` of its kind), the step and the idle hold, at the provider's
+price -- passes what is left under the provider's spend cap (fsla_devtools.graph.spend: its spend ever, its report and
+the router's session log); a start by hand, for its whole lifetime. Each box's sessions, running and stopped, are the
+session log's (`spend.LOG`), opened and closed by the actions here. The provider's watchdog ends the box at `minutes`,
+and the box holds its own `shutdown -h` at the same cap; `stop` keeps its disk where the provider bills a stopped box
+for its disk alone, and `start` resumes it; `destroy` closes its session. One box an instance: `--provider KIND` names
+one, by default the router's first; each its box in the router's memory (`boxctl.MEMORY`), which the router's placement
+reads (a box up is a warm worker).
 """
 from __future__ import annotations
 
@@ -85,7 +86,7 @@ import time
 from pathlib import Path
 
 from fsla_devtools import config, pinned
-from fsla_devtools.graph import box_sandbox, boxes, boxlog, warmup
+from fsla_devtools.graph import box_sandbox, boxes, boxlog, spend, warmup
 
 #: the box's layout: its CAS and the actions' directories on one filesystem (the worker hardlinks between them)
 BOX_ROOT = "/var/lib/fsla-box"
@@ -780,20 +781,6 @@ def end_process(pid: int) -> None:
 # -- the lifecycle ---------------------------------------------------------------------------------------------------
 
 
-def _reap_holds() -> None:
-    """THE HOLDS' RECONCILE (T320): the router's placer lets go the placed steps whose end it never heard (past their
-    worst case's end, or their Bazel client gone) and says what it still holds of each executor's budget."""
-    from fsla_devtools.graph import placement, router
-
-    answer = placement.ask(router.state_dir(), {"op": "reap"})
-    if "refused" in answer:
-        print(f"gpu: the placer's holds not reconciled: {answer['refused']}")
-        return
-    held = ", ".join(f"{k} ${v:.2f}" for k, v in sorted(answer["holding"].items())) or "nothing"
-    print(f"gpu: the placer let go {answer['released']} hold(s) of steps whose client is gone or whose time is past; "
-          f"{answer['in_flight']} step(s) in flight hold {held}")
-
-
 def _served(kind: str | None = None) -> tuple[str, dict, list[str], dict]:
     """A provider entry of the router (`kind`'s, by default the first): its kind, its settings filled, its platforms'
     names, and the entry. `kind` may name one of an entry's boxes (`max_boxes`, `router.instance_name`: `nebius-2`); the
@@ -882,7 +869,7 @@ WARM_AT = "/run/fsla-box/warm"
 WARM_SECS = 1200
 
 
-def warm(kind: str, provider: object, settings: dict, book: boxes.Book, address: str) -> dict | None:
+def warm(kind: str, provider: object, settings: dict, address: str) -> dict | None:
     """THE PROVIDER'S WARM-UP, a step of its start before its worker starts (fsla_devtools.graph.warmup): every
     archive the workspaces recorded (`warmup.manifest`) fetched from its origin by the box itself, over ssh at
     `address`, and stored by digest in its own store that outlives it -- the worker's CAS on its disk (`BOX_ROOT`), or
@@ -1043,35 +1030,29 @@ def priced_provider(kind: str, settings: dict) -> object:
     return provider
 
 
-def hold_bound(provider: object, settings: dict, book: boxes.Book, box: dict, minutes: float,
+def hold_bound(kind: str, provider: object, settings: dict, box: dict, minutes: float,
                now: float | None = None) -> float:
     """The most a box may hold idle, seconds: what is left of its lifetime (its start's `minutes` from its making) and
-    of the money -- the book's ceiling and the provider's own cap on a start (`limits`), less this box's session so far
-    -- at the provider's price of a running second."""
+    of the money left under its provider's spend cap (`spend.left`: the session log already counts this box's running
+    session), at the provider's price of a running second; none where no money can be counted."""
     now = now or time.time()
     life = box["created"] + minutes * 60 - now
-    running = box.get("running_secs", 0.0) + (now - box["running_since"] if box.get("running_since") else 0.0)
-    so_far = provider.cost(running / 60, (now - box["created"]) / 60)
-    left = book.left() - so_far
-    run = (provider.limits() if hasattr(provider, "limits") else {}).get("run")
-    if run is not None:
-        left = min(left, run - so_far)
+    left = spend.left(kind, settings, now)[0] or 0.0
     per_sec = provider.cost(1, 1) / 60
     return max(0.0, min(life, left / per_sec if per_sec > 0 else life))
 
 
 def mind(kind: str | None = None, token: object | None = None) -> int:
     """THE MINDER of a provider's box, from its start until it is down (`bazel --gpu start` arms it): for a box that
-    ends itself (`ends_idle`) it watches for its end and books it, clearing its state (`settle_gone`); for one that does
-    not, it stops it -- or destroys one its provider never stops -- once no action is in flight and none began for the
-    idle hold (`boxes.hold`, its entry's `idle_secs`, bounded by `hold_bound`). A thread of the router's process
+    ends itself (`ends_idle`) it watches for its end and closes its session, clearing its state (`settle_gone`); for one
+    that does not, it stops it -- or destroys one its provider never stops -- once no action is in flight and none began
+    for the idle hold (`boxes.hold`, its entry's `idle_secs`, bounded by `hold_bound`). A thread of the router's process
     (`_arm_minder`); one armed again for the same box replaces it (`token`, `boxctl.minding`)."""
     from fsla_devtools.graph import boxctl
 
     kind, settings, _, entry = _served(kind)
     name = entry["name"]
     provider = priced_provider(kind, settings)
-    book = boxes.book(kind, settings)
     first = read_state(name)
     if not first:
         return 0
@@ -1089,14 +1070,14 @@ def mind(kind: str | None = None, token: object | None = None) -> int:
             return 0
         state = read_state(name)
         #: a box that ended itself closed its own tunnel: its end is looked for BEFORE the tunnel's closing ends the
-        #: minder, or its session is never booked nor its end logged (T241: Modal's sandbox, ended by its guard)
+        #: minder, or its session is never closed nor its end logged (T241: Modal's sandbox, ended by its guard)
         if getattr(provider, "ends_idle", False) and state and state["box"]["id"] == box \
                 and settle_gone(name, provider, settings, box):
             return 0
         if not up(state) or state["box"]["id"] != box:
             print(f"gpu: the {name} box {box} is down: the minder ends", flush=True)
             return 0
-        bound = hold_bound(provider, settings, book, state["box"], state.get("minutes") or settings["minutes"])
+        bound = hold_bound(kind, provider, settings, state["box"], state.get("minutes") or settings["minutes"])
         asked = watch.asked(name)
         hold = commanded(boxes.hold(settings, bound), asked, bound)
         if hold != said:
@@ -1193,7 +1174,7 @@ def commanded(hold: int, asked: tuple[int, float] | None, bound: float | None = 
 def settle_gone(name: str, provider: object, settings: dict, box_id: str) -> bool:
     """Whether the recorded box `box_id` of box `name` (`router.instance_name`) ended itself (its provider's two reads
     agree it is GONE): then its
-    session is booked and its state cleared (GPU session 4: a Modal sandbox that ended itself stayed `running` in its
+    session is closed and its state cleared (GPU session 4: a Modal sandbox that ended itself stayed `running` in its
     state until a destroy by hand)."""
     from fsla_devtools.graph import router
 
@@ -1214,9 +1195,9 @@ def settle_gone(name: str, provider: object, settings: dict, box_id: str) -> boo
         if box.running_since:
             box.running_secs += max(0.0, time.time() - box.running_since)
             box.running_since = None
-        _book_session(kind, settings, provider, state, box, True)
+        _end_session(kind, provider, state, box, True, "it ended itself")
         write_state(None, name)
-    print(f"gpu: the {name} box {box_id} ended itself (two reads): its session booked, its state cleared", flush=True)
+    print(f"gpu: the {name} box {box_id} ended itself (two reads): its session closed, its state cleared", flush=True)
     return True
 
 
@@ -1271,7 +1252,7 @@ def listed_box(provider: object, kind: str, settings: dict, name: str, names: li
     """THE START FINDS ITS BOX BY ITS LABELS (Blake, 2026-12-10: "anything that is related to life state is live
     queried"): the provider's listing (`listed`, read now where not given), not the router's memory, says which box is
     this instance's. A memory naming a box the listing lacks, which the provider's own status read confirms gone, is
-    booked and dropped; with none, the listed box of this router labelled with this instance (`boxes.INSTANCE_LABEL`;
+    closed and dropped; with none, the listed box of this router labelled with this instance (`boxes.INSTANCE_LABEL`;
     the newest where several) is taken, its memory made from the listing and its labels. A listing that does not answer
     leaves the memory as it is."""
     from fsla_devtools.graph import boxctl, router
@@ -1291,10 +1272,10 @@ def listed_box(provider: object, kind: str, settings: dict, name: str, names: li
             if gone.running_since:
                 gone.running_secs += max(0.0, time.time() - gone.running_since)
                 gone.running_since = None
-            _book_session(kind, settings, provider, state, gone, True)
+            _end_session(kind, provider, state, gone, True, "no longer listed: gone")
             write_state(None, name)
             print(f"gpu: the router's memory names box {gone.id} as {name}, which {kind} no longer lists (gone, two "
-                  "reads): its session booked, its memory dropped", file=sys.stderr)
+                  "reads): its session closed, its memory dropped", file=sys.stderr)
             state = None
     ident = router.ident()
     ours = [i for i in listed if (i.get("labels") or {}).get(boxes.ROUTER_LABEL) == ident
@@ -1325,8 +1306,6 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
     name = entry["name"]
     provider = priced_provider(kind, settings)
     minutes = minutes or settings["minutes"]
-    book = boxes.book(kind, settings)
-    limits = provider.limits() if hasattr(provider, "limits") else {}
     worst = worst_minutes(provider, settings, minutes, for_secs, rebuild=rebuild_owed(entry, None))
     with _lock(name):
         state = read_state(name)
@@ -1352,15 +1331,15 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             seen = provider.status(box)
             if seen.state == "GONE" and seen.verified:
                 #: it ended itself (its idle end, its cap: a Modal sandbox, a box its guard powered off and its provider
-                #: deleted) -- booked, its state cleared, and a new one started below, never a failed start (the placer
-                #: would fault the provider for it: GPU session 4)
+                #: deleted) -- its session closed, its state cleared, and a new one started below, never a failed start (the
+                #: placer would fault the provider for it: GPU session 4)
                 close_tunnel(state)
                 if box.running_since:
                     box.running_secs += max(0.0, time.time() - box.running_since)
                     box.running_since = None
-                _book_session(kind, settings, provider, state, box, True)
+                _end_session(kind, provider, state, box, True, "it ended itself")
                 write_state(None, name)
-                print(f"gpu: the {kind} box {box.id} ended itself (two reads): its session booked, a new one starts",
+                print(f"gpu: the {kind} box {box.id} ended itself (two reads): its session closed, a new one starts",
                       file=sys.stderr)
                 state = None
             elif seen.state == "STOPPED" and seen.verified and provider.stops:
@@ -1370,6 +1349,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
                 box.running_secs += max(0.0, time.time() - box.running_since) if box.running_since else 0.0
                 box.running_since = None
                 state["box"] = box.to_json()
+                _session(kind, name, provider, box, "stopped")
                 print(f"gpu: the {kind} box {box.id} stopped itself (its idle guard, or its cap): resuming it",
                       file=sys.stderr)
         if state and state.get("state") == "stopped" and spent(state, minutes, for_secs, asked):
@@ -1393,14 +1373,14 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         elif state and state.get("state") == "stopped":
             resumed = True
             worst = worst_minutes(provider, settings, minutes, for_secs, resume=True, rebuild=rebuild_owed(entry, state))
-            book.refuse(provider.cost(worst, worst), **limits)
+            spend.refuse(kind, settings, provider.cost(worst, worst))
             cold_now = True
             box = provider.resume(boxes.Box.from_json(state["box"]))
             state["state"], state["box"] = "running", box.to_json()
             state["command"] = command
             _mark(state, "resumed, running")
         else:
-            book.refuse(provider.cost(worst, worst), **limits)
+            spend.refuse(kind, settings, provider.cost(worst, worst))
             cold_now = True
             #: a provider whose box holds the providers' key itself (`key_env`) is handed the key file's path
             provider.direct = entry.get("buildbuddy")
@@ -1413,13 +1393,17 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
                     #: reclaimed while it booted: its record kept as stopped, so the retry resumes it
                     write_state({"kind": kind, "box": gone.box.to_json(), "state": "stopped", "platforms": names,
                                  "tunnel": None, "minutes": minutes, "command": command}, name)
+                    _session(kind, name, provider, gone.box, "stopped")
                 raise
             if orphan is not None:
                 with contextlib.suppress(BaseException):
                     provider.destroy(orphan)
+                spend.LOG.end(orphan.id, "ended for the new box")
             state = {"kind": kind, "box": box.to_json(), "state": "running", "platforms": names, "tunnel": None,
                      "minutes": minutes, "command": command, "recipe": saved_recipe(kind)}
         write_state(state, name)
+        #: RUNNING: its billing begins, and its session (`spend.LOG`) with it
+        _session(kind, name, provider, box, "running")
         boxlog.event("start", kind, box.id, box.name, command=command, pid=pid, minutes=minutes,
                      resumed=resumed)
         print(f"gpu: {kind} box {box.id} ({box.name}) at {box.address}: about ${provider.cost(worst, worst):.2f} at "
@@ -1434,6 +1418,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
                     box.running_since = None
                 state["state"], state["box"] = "stopped", box.to_json()
                 write_state(state, name)
+                _session(kind, name, provider, box, "stopped")
                 raise boxes.Preempted(f"gpu: the {kind} box {box.id} was stopped under the start (preempted: {kind} says "
                                       "STOPPED by two reads, no stop of ours): its disk is kept, its state set to stopped, "
                                       "and the next start resumes it", box)
@@ -1446,7 +1431,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         ssh(settings, box.address, f"shutdown -h +{minutes} >/dev/null 2>&1 || true; {boxes.end_line(end)}", 60)
         if hasattr(provider, "setup"):
             #: a box that ends itself holds the hold it is given now, bounded by its lifetime and the money
-            bound = hold_bound(provider, settings, book, state["box"], minutes)
+            bound = hold_bound(kind, provider, settings, state["box"], minutes)
             hold = commanded(boxes.hold(settings, bound), None if idle_hold is None else (idle_hold, time.time()), bound)
             done = ssh(settings, box.address, "bash -s", 120, stdin=provider.setup(BOX_ROOT, hold))
             if done.returncode:
@@ -1480,7 +1465,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             hello = state["agent"] or {}
             print(f"gpu: the box's host agent: {agent.describe(hello) if hello.get('ok') else 'none'}", file=sys.stderr)
             #: the box's own idle guard holds this hold from now, whatever becomes of this machine
-            bound = hold_bound(provider, settings, book, state["box"], minutes)
+            bound = hold_bound(kind, provider, settings, state["box"], minutes)
             write_hold(settings, box.address, commanded(
                 boxes.hold(settings, bound), None if idle_hold is None else (idle_hold, time.time()), bound))
         owed = bool(state.pop("warm_owed", False))
@@ -1488,7 +1473,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             #: THE WARM-UP on the box, before its worker starts (its store loads what is on its disk at its start); a
             #: start that stopped at an unprepared image owes it to this one (live, 2026-11-29: a fresh box from an
             #: image of an earlier recipe was prepared by hand and its worker started on a store nothing warmed)
-            warm(kind, provider, settings, book, box.address)
+            warm(kind, provider, settings, box.address)
             write_state(state, name)
         #: NO ROUTER START HERE (T337): a start on demand is the router's own (its placer's child, the router's code), and
         #: a start by hand is the owner's code after the front door's `router.ensure` (`front_door.main`); box code that
@@ -1555,6 +1540,7 @@ def stop(kind: str | None = None) -> int:
         label(provider, box, {boxes.LAST_USED_LABEL: str(int(state.get("last_used") or stopped))})
         minutes = (stopped - box.created) / 60.0
         running = (box.running_secs + (stopped - box.running_since if box.running_since else 0.0)) / 60.0
+        _session(kind, name, provider, box, "stopped")
         boxlog.event("stop", kind, box.id, box.name, minutes=round(minutes, 1), running_minutes=round(running, 1),
                      dollars=provider.cost(running, minutes))
         state["state"], state["box"] = "stopped", box.to_json()
@@ -1607,7 +1593,7 @@ def destroy(kind: str | None = None, *, expired: str | None = None, found: dict 
         _end(settings, provider, box, state)
         close_tunnel(state)
         gone = provider.destroy(box)
-        minutes, running, dollars, book = _book_session(kind, settings, provider, state, box, gone)
+        minutes, running, dollars = _end_session(kind, provider, state, box, gone, "destroyed")
         if not gone:
             if mine:
                 state["box"] = box.to_json()
@@ -1616,48 +1602,33 @@ def destroy(kind: str | None = None, *, expired: str | None = None, found: dict 
                              "delete them by hand")
         if mine:
             write_state(None, name)
-        print(f"gpu: {kind} box {box.id} gone (two reads), {minutes:.1f} min ({running:.1f} running), at most "
-              f"${dollars:.2f}; {book.summary()}")
+        print(f"gpu: {kind} box {box.id} gone (two reads), {minutes:.1f} min ({running:.1f} running), about "
+              f"${dollars:.2f}; {spend.summary(kind, settings)}")
     return 0
 
 
-def session_price(provider: object, running: float, minutes: float) -> dict:
-    """How a session's dollars were made, for its record in the book (ACTUAL DOLLARS): `capped`, the same minutes at the
-    cap prices the book once booked at; `price_dph`, the real price of a running hour it was counted at and its
-    `price_source`, and `priced` "price" -- or none of the last three where the provider's price was not read, the
-    session then at its cap prices, to be repriced by its provider's bill (`Book.reconcile`)."""
-    capped = provider.capped(running, minutes) if hasattr(provider, "capped") else None
-    out = {"capped": capped} if capped is not None else {}
-    found = getattr(provider, "price_read", None)
-    if found:
-        out.update({"price_dph": found.dph, "price_source": found.source, "priced": "price"})
-    return out
+def _session(kind: str, name: str, provider: object, box: boxes.Box, what: str) -> None:
+    """Box `box` of instance `name` reads `what` (`running`, `stopped`) from now: its session in the session log
+    (`spend.LOG`), at the provider's price of a running hour, or of a stopped one."""
+    running, stopped, source = spend.rates(provider)
+    spend.LOG.begin(kind, name, box.id, box.name, what, running if what == "running" else stopped, source)
 
 
-def _book_session(kind: str, settings: dict, provider: object, state: dict, box: boxes.Box,
-                  gone: bool) -> tuple[float, float, float, boxes.Book]:
-    """A box's session booked (`destroy`, and a start that finds its recorded box ended itself): its minutes, running
-    minutes and dollars, and the book."""
+def _end_session(kind: str, provider: object, state: dict, box: boxes.Box, gone: bool,
+                 why: str) -> tuple[float, float, float]:
+    """A box's end (`destroy`, and a box found ended itself): its session in the session log closed, and its `end` in
+    the box log with its minutes, running minutes and dollars at the provider's price (no decision reads them)."""
     minutes = (time.time() - box.created) / 60.0
     running = box.running_secs / 60.0
     if getattr(provider, "ends_at_cap", False) and state.get("minutes"):
-        #: a box its provider ends at the cap (Modal's sandbox) ran no longer than the cap, however late it is booked
+        #: a box its provider ends at the cap (Modal's sandbox) ran no longer than the cap, however late its end is seen
         minutes, running = min(minutes, state["minutes"] + 1), min(running, state["minutes"] + 1)
     dollars = provider.cost(running, minutes)
-    book = boxes.book(kind, settings)
-    book.record({
-        "vm": box.id, "name": box.name, "purpose": state.get("purpose", "bazel --gpu"), "minutes": round(minutes, 1),
-        "running_minutes": round(running, 1), "dollars": dollars, "gone": gone, "phases": box.phases,
-        **session_price(provider, running, minutes),
-        **({"image": state["image"]} if state.get("image") else {}),
-        **({"end": state["end"]} if state.get("end") else {}),
-        **({"destroyed_for": state["destroyed_for"]} if state.get("destroyed_for") else {}),
-        **({"buildbuddy": state["buildbuddy"]} if state.get("buildbuddy") else {})})
+    spend.LOG.end(box.id, why)
     boxlog.event("end", kind, box.id, box.name, minutes=round(minutes, 1), running_minutes=round(running, 1),
                  dollars=dollars, gone=gone, **({"by": "stopped_expiry", "reason": state["destroyed_for"]}
                                                  if state.get("destroyed_for") else {}))
-    print(f"gpu: the book {book.path}: {book.publish(f'{kind} box {box.id}: its session booked')}", file=sys.stderr)
-    return minutes, running, dollars, book
+    return minutes, running, dollars
 
 
 def note_image(kind: str, recipe: str) -> None:
@@ -1703,6 +1674,7 @@ def image(family: str, kind: str | None = None) -> int:
         note_image(kind, recipe_digest_of(grants_of(names)))
         label(provider, box, {boxes.RECIPE_LABEL: recipe_digest_of(grants_of(names))})
         state["state"], state["box"], state["image"] = "stopped", box.to_json(), made
+        _session(kind, name, provider, box, "stopped")
         state["recipe"] = recipe_digest_of(grants_of(names))
         boxlog.event("stop", kind, box.id, box.name, image=made)
         _mark(state, "image saved")
@@ -1786,14 +1758,13 @@ def status(kind: str | None = None) -> int:
                      f"curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{BOX_HEALTH}/status", 60)
         print(f"gpu: worker {' '.join(worker.stdout.split())}")
         _log_egress(name, kind, settings, state, provider)
-    book = boxes.book(kind, settings)
     if state.get("state") == "running":
-        #: the session still running counts its minutes at the real price (it is booked when it ends)
+        #: the session so far, at the real price (the session log counts it toward the spend)
         running = box.running_secs + (time.time() - box.running_since if box.running_since else 0.0)
         found = getattr(provider, "price_read", None)
         print(f"gpu: this session so far ${provider.cost(running / 60, (time.time() - box.created) / 60):.2f}, "
               f"counted at " + (f"${found.dph:.2f} a running hour ({found.source})" if found else "the cap prices"))
-    print(f"gpu: {book.summary()}, ${book.month():.2f} this month")
+    print(f"gpu: {spend.summary(kind, settings)}")
     return 0
 
 
@@ -1813,14 +1784,10 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("boxes", help="the boxes the router's log says are up now, with their state and idle time")
     p.add_argument("--json", action="store_true")
     sub.add_parser("price", help="the provider's price: its source of truth's, else its estimate, and the config's")
-    p = sub.add_parser("reconcile", help="reconcile the provider's book against its billed total, where its API gives "
-                       "one (the sessions its bill names repriced at their billed dollars), and the placer's holds "
-                       "against its live steps")
-    p.add_argument("--force", action="store_true", help="read the bill again though it was read today")
     sub.add_parser("status", help="the box by its provider's two reads, the tunnel and the worker")
     sub.add_parser("stop", help="close the tunnel and stop the box, keeping its disk")
     sub.add_parser("destroy", help="end its session, close the tunnel, destroy the box and its disk (two reads) and "
-                   "book the session")
+                   "close its session")
     p = sub.add_parser("image", help="stop the box and save its boot disk as an image of FAMILY (the warm image)")
     p.add_argument("family")
     sub.add_parser("prepare", help="run the prepared image's recipe on the running box")
@@ -1890,26 +1857,25 @@ def _routed(argv: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     """`bazel --gpu [--provider KIND] start [--minutes N] | boxes | status | stop | destroy | image FAMILY | prepare | ssh
-    COMMAND`: the router runs each action on a box (`ROUTED`, `_routed`); `boxes`, `price`, `reconcile` and `ssh` run
+    COMMAND`: the router runs each action on a box (`ROUTED`, `_routed`); `boxes`, `price` and `ssh` run
     here."""
     a = _parser().parse_args(argv)
     if a.action in ROUTED:
         return _routed(argv)
     if a.action == "boxes":
-        return boxlog.report(a.json)
-    if a.action in ("price", "reconcile"):
-        from fsla_devtools.graph import placement
-
+        code = boxlog.report(a.json)
+        if not a.json:
+            #: THE SESSION LOG'S FIXES of the last day (fsla_devtools.graph.spend: never silent)
+            for fix in spend.corrections(time.time() - 86400):
+                print(f"session log {time.strftime('%Y-%m-%d %H:%M', time.localtime(fix['t']))}: {fix['op']} "
+                      f"{fix.get('kind', '')} session of box {fix['box']}: {fix['corrected']}")
+        return code
+    if a.action == "price":
         kind, settings, _, _ = _served(a.provider)
-        provider = boxes.provider(kind, settings)
-        if a.action == "price":
-            found = provider.price()
-            print(f"gpu: {kind}'s price ${found.dph:.4f} a running hour ({found.source})"
-                  + (f"; the machine config's price_dph ${settings['price_dph']:.4f} replaces it"
-                     if settings.get("price_dph") is not None else ""))
-        else:
-            print(f"gpu: {kind}'s book {placement.reconcile(kind, settings, provider, force=a.force)}")
-            _reap_holds()
+        found = boxes.provider(kind, settings).price()
+        print(f"gpu: {kind}'s price ${found.dph:.4f} a running hour ({found.source})"
+              + (f"; the machine config's price_dph ${settings['price_dph']:.4f} replaces it"
+                 if settings.get("price_dph") is not None else ""))
         return 0
     #: ssh: the box's address from the router's memory (`box_state`)
     from fsla_devtools.graph import placement, router

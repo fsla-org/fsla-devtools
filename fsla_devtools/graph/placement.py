@@ -36,8 +36,9 @@ THE RULE, for each step the router asks about (`Placer.place`):
    killed at that end like any step past its deadline (the box's
    entrypoint, `boxes.DEADLINE`: a timeout, its result, never placed again), and the placer records that it was (`done`:
    `cut_at_box_end` in its log, the run kept as a bound, never a sample: `History.expected`). The box HAS BUDGET -- the
-   step's worst case (its timeout at the booked price, plus a start where none is warm), with every step already placed
-   on it, within the provider's spend book ceiling, its calendar month's cap and its start's own cap (`limits`); it is
+   step's worst case (its timeout at the provider's price, plus a start where none is warm), with every step already
+   placed on any of its provider's boxes, within what is left under the provider's spend cap
+   (fsla_devtools.graph.spend: its spend ever, its own report and the router's session log); it is
    HEALTHY -- its key file present, no start of it failed in the last `FAULT_SECS` unless its box is warm since (a later
    start brought its worker up: a start that stopped at an unprepared image, then `bazel --gpu prepare` and a start by
    hand), and a tier it reads up (the fork's survey: a provider whose executors or tiers are down is absent from
@@ -69,18 +70,18 @@ THE RULE, for each step the router asks about (`Placer.place`):
 3. NOTHING LEFT: the router refuses the step at dispatch, naming each executor's reason.
 
 THE RUNAWAY GUARDS (Blake asked how spend is bounded): the budget filter above; at most `MAX_RETRIES` retries of one
-step across executors, each booked in the provider's book (`retries`), and only for an attempt that ended without a
+step across executors (each in the place log, its `attempt`), and only for an attempt that ended without a
 result (a lost worker, a box that never came: the fork's placed routes) -- a non-zero exit is a result, never retried;
 a retry prefers an executor not yet tried only where the tried one is gone or faulted, else the cheapest --
 and a step whose last `MAX_RETRIES` + 1 attempts, over every operation Bazel sent of it, ended without a result is
 refused for `STEP_FAULT_SECS` (`_faulting`), so Bazel's own resubmissions multiply nothing;
-every start's own guards (fsla_devtools.graph.gpu: the book's refusal, the watchdog, the box's own idle guard and
-`shutdown -h` at its cap); a test's XML spawn, with no timeout of its own, run under `boxes.XML_SECS` by an executor's
-entrypoint; and each provider's book reconciled daily against its billed total where its API gives one (`refresh`).
+every start's own guards (fsla_devtools.graph.gpu: the spend cap's refusal, the watchdog, the box's own idle guard and
+`shutdown -h` at its cap, its lifetime the bound of one run); and a test's XML spawn, with no timeout of its own, run
+under `boxes.XML_SECS` by an executor's entrypoint.
 
 FAST ENOUGH FOR EVERY ACTION (the budget, workflows/c7074ef4/placement-all-progress.md): the placer reads no file on
-the dispatch path that has not changed (`_Cached`: the books and the boxes' states by their mtimes, the key files' rows
-for `KEY_SECS`) and keeps the steps' durations in memory (`History`, written at most every `HISTORY_WRITE_SECS`).
+the dispatch path (`_Cached`: the key files' rows for `KEY_SECS`; the boxes and the spend are the router's memory) and
+keeps the steps' durations in memory (`History`, written at most every `HISTORY_WRITE_SECS`).
 """
 from __future__ import annotations
 
@@ -101,6 +102,7 @@ from typing import Any
 
 from fsla_devtools import config
 from fsla_devtools.agent import server as _server
+from fsla_devtools.graph import spend
 
 #: a step's timeout where the router gives none: a test's is REAPI's Action.timeout; a device action's its exec property
 #: `action_timeout_s` (fsla_devtools.graph.router.TIMEOUT: Bazel 9.3.1 drops a build action's timeout requirement)
@@ -685,7 +687,7 @@ class _Cached:
     """A JSON file read again only once its mtime or size changed, and looked at at most every `LOOK_SECS`: the
     dispatch path reads none that did not."""
 
-    #: how stale a file's reading may be (a box's state, a book: each changes at a start, a stop, a session's end)
+    #: how stale a file's reading may be
     LOOK_SECS = 0.5
 
     def __init__(self) -> None:
@@ -711,47 +713,32 @@ class _Cached:
 
 
 class Prices:
-    """THE PROVIDERS' PRICES, cached with their time in the router's state directory and read again after
-    `PRICE_SECS`; the machine config's `price_dph` replaces a provider's own."""
+    """THE PROVIDERS' PRICES, in the placer's memory with when each was read, read again after `PRICE_SECS` (`refresh`,
+    off the dispatch path); the machine config's `price_dph` replaces a provider's own."""
 
-    def __init__(self, path: Path):
-        self.path = path
-        self.cache = _Cached()
-
-    def read(self) -> dict:
-        def load() -> dict:
-            try:
-                return json.loads(self.path.read_text())
-            except (OSError, ValueError):
-                return {}
-
-        return self.cache.read(self.path, load)
+    def __init__(self) -> None:
+        self.data: dict[str, dict] = {}
 
     def get(self, kind: str, settings: dict, provider: Any, now: float) -> tuple[float, str]:
-        """Its price in dollars a running hour and its source: the config's, else the cached one while fresh, else the
-        booked rate (`cost` of an hour) until the refresh reads the provider's."""
+        """Its price in dollars a running hour and its source: the config's, else the one read while fresh, else the
+        provider's own rate (`cost` of an hour: its settings') until the refresh reads the provider's."""
         if settings.get("price_dph") is not None:
             return float(settings["price_dph"]), "the machine config (price_dph)"
-        cached = self.read().get(kind)
-        if cached and now - cached.get("at", 0) < PRICE_SECS:
-            when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(cached["at"]))
-            return float(cached["dph"]), f"{cached['source']}, as of {when}"
-        return float(provider.cost(60, 60)), "the booked rate (no price read yet)"
+        held = self.data.get(kind)
+        if held and now - held.get("at", 0) < PRICE_SECS:
+            when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(held["at"]))
+            return float(held["dph"]), f"{held['source']}, as of {when}"
+        return float(provider.cost(60, 60)), "its settings' rate (no price read yet)"
 
     def refresh(self, kind: str, settings: dict, provider: Any, now: float) -> dict | None:
         if settings.get("price_dph") is not None:
             return None
-        cached = self.read().get(kind)
-        #: a provider that counts actual dollars (`cost`) is read once by this process even where the cache is fresh
-        if cached and now - cached.get("at", 0) < PRICE_SECS and getattr(provider, "price_read", True) is not None:
-            return cached
+        held = self.data.get(kind)
+        if held and now - held.get("at", 0) < PRICE_SECS:
+            return held
         found = provider.price()
-        data = self.read()
-        data[kind] = {"dph": found.dph, "source": found.source, "at": now}
-        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
-        tmp.replace(self.path)
-        return data[kind]
+        self.data[kind] = {"dph": found.dph, "source": found.source, "at": now}
+        return self.data[kind]
 
 
 def command_flags(command: str, pid: int | None = None) -> list[str]:
@@ -839,24 +826,8 @@ class Step:
     #: XML spawn (which carries its test's properties and needs no more than a slot's share)
     memory_mb: int | None = None
     #: it JOINS its affinity group's box, where earlier members of the group are placed or finished: its worst case adds
-    #: no money to the book (the group's first member held it; the box's end, its start's cap, bounds the group's cost)
+    #: no money of its own (the group's first member held it; the box's end, its start's cap, bounds the group's cost)
     joins: bool = False
-
-
-class _Book:
-    """A provider's spend book read through the placer's cache (`_Cached`): every reading method of `boxes.Book`."""
-
-    def __init__(self, book: Any, cache: _Cached):
-        self._book, self._cache = book, cache
-
-    def read(self) -> dict:
-        return self._cache.read(self._book.path, self._book.read)
-
-    def __getattr__(self, name: str) -> Any:
-        method = getattr(type(self._book), name, None)
-        if not callable(method):
-            return getattr(self._book, name)
-        return lambda *a, **k: method(self, *a, **k)
 
 
 class _Held(dict):
@@ -953,7 +924,7 @@ class Placer:
         self.watched = (time.monotonic(), self._stamp())
         self._derived(routing)
         self.history = History(folder / "steps.json", now)
-        self.prices = Prices(folder / "prices.json")
+        self.prices = Prices()
         self.reserved = _Held()
         self.starts: dict[str, Any] = {}
         #: THE AFFINITY GROUPS, by key (`Group`): where each key's actions are placed
@@ -1032,7 +1003,7 @@ class Placer:
 
     def reload(self) -> bool:
         """THE MACHINE CONFIG READ AGAIN where its file changed (`watch`): the executors' settings -- a provider's prices,
-        caps and book, BuildBuddy's plan, the desk's slots, the copy rates, the time value -- replaced in place, the
+        spend cap, BuildBuddy's plan, the desk's slots, the copy rates, the time value -- replaced in place, the
         steps placed and the starts, faults and history kept; the cached prices of a provider read again. The executors
         themselves are the router's NativeLink's: a config that adds or drops one restarts the router (`router.ensure`),
         and an executor this NativeLink does not route to is never asked about. Whether it read the config again."""
@@ -1065,13 +1036,6 @@ class Placer:
         return True
 
     # -- what an executor is now -----------------------------------------------------------------------------------
-
-    def _book(self, entry: dict):
-        from fsla_devtools.graph import boxes
-
-        if "book" not in entry:
-            entry["book"] = _Book(boxes.book(entry["kind"], entry["settings"]), self.cache)
-        return entry["book"]
 
     def _box(self, name: str) -> tuple[dict | None, bool]:
         """A provider's box's (`name`: its kind, or `<kind>-<n>` for its other boxes, `router.instance_name`) state and
@@ -1352,14 +1316,13 @@ class Placer:
         name = entry["name"]
         timeout = s.timeout
         now = self.now()
-        book = self._book(entry)
         state, warm = self._box(name)
         if s.cpu and not warm:
             out.why = "its box is not up: CPU work goes to a box already up, never one started for it"
             return out
         lifetime = settings["minutes"] * 60.0
         wait, billed, out.start_kind = self._start_estimate(entry, state)
-        #: the steps placed on this box; its provider's book is held by every box's (`max_boxes`)
+        #: the steps placed on this box; its provider's spend cap is held by every box's (`max_boxes`)
         held = list(self.reserved.by_scheduler.get(entry["scheduler"], {}).values())
         elsewhere = [r for r in self.reserved.by_kind.get(kind, {}).values() if r.scheduler != entry["scheduler"]]
         #: WHEN ITS WORKER IS READY: now where it is warm; where its start is under way, when that start should end
@@ -1422,12 +1385,10 @@ class Placer:
             return out
         if not out.warm and out.start_wait + out.queue_wait + timeout > lifetime - margin:
             out.cut_at = now + lifetime - margin
-        # the worst case, at the booked price: the step's timeout and, where it begins a start, that start's billed part
+        # the worst case, at the provider's price: the step's timeout and, where it begins a start, that start's billed part
         minutes = (timeout + out.start_billed) / 60.0
         out.worst = float(provider.cost(minutes, minutes))
         holding = sum(r.worst for r in [*held, *elsewhere])
-        spent, ceiling = book.spent(), book.read()["ceiling"]
-        limits = provider.limits() if hasattr(provider, "limits") else {}
         if s.joins:
             #: A GROUP NEVER SPLITS FOR MONEY (T402): the rounds of a timing session are placed in one burst and run
             #: one at a time, each with a timeout of 30 minutes (worst case $2.64 on Modal) that the real run (a minute)
@@ -1435,23 +1396,16 @@ class Placer:
             #: another box with two rounds already running on this one. The first member held the group's worst case;
             #: the rest ride the same box, whose end the cap sets (`cut_at`), so they hold nothing more
             out.worst = 0.0
-        elif spent + holding + out.worst > ceiling:
-            out.why = (f"its book has ${ceiling - spent - holding:.2f} left of its ${ceiling:.2f} ceiling (placed steps "
-                       f"hold ${holding:.2f}), this step's worst case ${out.worst:.2f} ({book.path})")
-            return out
-        if not s.joins and limits.get("month") is not None and book.month() + holding + out.worst > limits["month"]:
-            out.why = (f"its month has ${limits['month'] - book.month() - holding:.2f} left of its "
-                       f"${limits['month']:.2f} cap, this step's worst case ${out.worst:.2f}")
-            return out
-        if not s.joins and limits.get("run") is not None:
-            so_far = 0.0
-            if out.warm:
-                box = state["box"]
-                running = box.get("running_secs", 0.0) + (now - box["running_since"] if box.get("running_since") else 0)
-                so_far = float(provider.cost(running / 60.0, (now - box["created"]) / 60.0))
-            if so_far + holding + out.worst > limits["run"]:
-                out.why = (f"its start's cap ${limits['run']:.2f} has ${limits['run'] - so_far - holding:.2f} left, "
-                           f"this step's worst case ${out.worst:.2f}")
+        else:
+            #: THE SPEND CAP (fsla_devtools.graph.spend; Blake, 2026-12-10: "Total spend ever on that provider"): what is
+            #: left under it, less the worst cases of every step placed on its provider's boxes
+            room, how = spend.left(kind, settings, now)
+            if room is None:
+                out.why = how
+                return out
+            if holding + out.worst > room:
+                out.why = (f"its provider has ${room - holding:.2f} left under its spend cap (placed steps hold "
+                           f"${holding:.2f}), this step's worst case ${out.worst:.2f} ({how})")
                 return out
         out.price_dph, out.price_source = self.prices.get(kind, settings, provider, now)
         if out.warm:
@@ -1557,8 +1511,8 @@ class Placer:
     def _expire(self, force: bool = False) -> list[str]:
         """EVERY HOLD'S END THE PLACER ITSELF SEES (T320): a hold past its worst case's end (its timeout, or its box's end,
         and the grace), and a hold whose Bazel client process is gone (`CLIENT_LOOK_SECS`; `force`: now) -- the fork's
-        report of a cancelled step can be lost, and a hold nothing ends keeps its worst case against the book. Each is
-        logged as its `done` (`expired`, `client_gone`); the operations let go."""
+        report of a cancelled step can be lost, and a hold nothing ends keeps its worst case against its provider's spend
+        cap. Each is logged as its `done` (`expired`, `client_gone`); the operations let go."""
         now = self.now()
         looked = force or now - self.client_looked >= CLIENT_LOOK_SECS or now < self.client_looked
         if looked:
@@ -1859,7 +1813,7 @@ class Placer:
         options = [self._assess(c, s) for c in candidates]
         if group is not None and group.scheduler and not any(o.ok for o in options) \
                 and self.entries[group.scheduler]["kind"] not in HERE:
-            #: the group's box cannot take this step (its end comes first, its book is spent): the box is lost to the
+            #: the group's box cannot take this step (its end comes first, its spend cap is reached): the box is lost to the
             #: group, which restarts together on one new box
             self._invalidate(group, f"its box cannot take this step: {options[0].why}")
             candidates = [c for c in request.get("candidates", []) if c in self.entries]
@@ -1923,10 +1877,6 @@ class Placer:
                                             memory=self.memory_units(self.entries[chosen.scheduler], s),
                                             card=chosen.card, quiet=s.quiet, affinity=key,
                                             epoch=group.epoch if group is not None else 0, step=s.digest)
-        if int(request.get("attempt") or 0) > 0 and kind not in HERE:
-            self._book(self.entries[chosen.scheduler]).note("retries", {
-                "operation": operation, "step": s.digest, "attempt": int(request["attempt"]),
-                "tried": sorted(tried), "why": (request.get("why") or "")[-500:], "worst_usd": round(chosen.worst, 4)})
         self._log("place", {"operation": operation, "step": s.digest, "timeout_s": s.timeout, "time_value_dph": s.value,
                             "waited_us": getattr(self, "waited_us", 0),
                             "cpu": s.cpu, "quiet": s.quiet, "program": request.get("program"), "memory_mb": s.memory_mb,
@@ -2060,9 +2010,8 @@ class Placer:
     # -- the provider's own reads, off the dispatch path -----------------------------------------------------------
 
     def refresh(self) -> list[str]:
-        """Each provider's price read again where a day passed, and its book reconciled against its billed total where
-        its API gives one (as of the date it names); what was done, one line a provider. The steps' durations
-        written where they changed."""
+        """Each provider's price read again where a day passed; what was done, one line a provider. The steps'
+        durations written where they changed."""
         said = []
         self.history.flush()
         for entry in self.entries.values():
@@ -2074,7 +2023,6 @@ class Placer:
                 said.append(f"{kind}: price {'from the machine config' if price is None else price}")
             except (OSError, SystemExit, ValueError) as unread:
                 said.append(f"{kind}: price unread ({unread})")
-            said.append(f"{kind}: {reconcile(kind, settings, provider)}")
         return said
 
     def _spawn(self, kind: str, argv: list[str], log: Path) -> Any:
@@ -2111,38 +2059,6 @@ class Placer:
         if self.log_file is None:
             self.log_file = open(path, "a", buffering=1)  # noqa: SIM115 -- the placer's life, reopened after a rotation
         self.log_file.write(json.dumps({"t": round(self.now(), 1), "op": what, **record}, default=str) + "\n")
-
-
-def reconcile(kind: str, settings: dict, provider: Any, now: float | None = None, force: bool = False) -> str:
-    """THE RECONCILIATION of a provider's book (`Book.reconcile`), at most once a day: its billed total since the book's
-    first session, where its API gives one, beside each session's booked and billed dollars where the provider's report
-    attributes them (`billed_sessions`), each session so attributed repriced at its billed dollars (T366: the book counts
-    actual dollars). `force` reads again within the day. Says what it did."""
-    from fsla_devtools.graph import boxes
-
-    book = boxes.book(kind, settings)
-    try:
-        data = book.read()
-    except SystemExit as missing:
-        return f"not reconciled: {missing}"
-    last = (data.get("billed") or {}).get("checked")
-    stamp = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(now or time.time()))
-    if last and last[:10] == stamp[:10] and not force:
-        return f"reconciled today ({data['billed']['as_of']}: ${data['billed']['dollars']:.2f})"
-    if not hasattr(provider, "billed"):
-        return "not reconciled: its provider gives no billed total"
-    since = min((s["date"] for s in data["sessions"]), default=None)
-    try:
-        billed = provider.billed(since)
-    except (OSError, SystemExit, ValueError) as unread:
-        return f"not reconciled: {unread}"
-    if billed.dollars is None:
-        return f"not reconciled: {billed.source}: {billed.why}"
-    record = book.reconcile(billed)
-    return (f"reconciled: billed ${record['dollars']:.2f} as of {record['as_of']} ({record['source']}), "
-            f"counted ${record['booked_to_then']:.2f} to then; {record.get('repriced', 0)} of "
-            f"{record.get('sessions_in_bill', 0)} sessions repriced at their billed "
-            f"dollars, by month {record.get('by_month', 'unknown')}")
 
 
 # -- the server ------------------------------------------------------------------------------------------------------
@@ -2232,7 +2148,7 @@ def main(argv: list[str]) -> int:
 
 def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
     """The placer on its socket in `folder`, served by threads of this process (the router's supervisor), and its
-    providers' prices and books refreshed off the dispatch path (`Placer.refresh`, its first at once)."""
+    providers' prices refreshed off the dispatch path (`Placer.refresh`, its first at once)."""
     placer = Placer(routing, folder, watch=config.file("router"))
     path = socket_path(folder)
     path.unlink(missing_ok=True)
@@ -2275,7 +2191,7 @@ __all__ = ["BUILDBUDDY", "COMMAND_HEADER", "CPU_CLASS", "GPU_CLASS", "DEFAULT_ST
            "SOCKET", "Step", "DRAIN_SECS", "PLACE_ANSWER_SECS", "ask",
            "TIME_VALUE_HEADER", "command_flags", "idle_hold_flags",
            "needs_of", "offers_of", "TEST_PROGRAM",
-           "overdue_ends", "pid_alive", "program_class", "queue_wait", "reconcile", "serve", "socket_path", "spawn",
+           "overdue_ends", "pid_alive", "program_class", "queue_wait", "serve", "socket_path", "spawn",
            "step_timeout", "time_value", "urgency_flags"]
 
 

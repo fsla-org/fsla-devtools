@@ -6,7 +6,7 @@ A provider is a kind of the router's executors (`router.router`'s `{"<kind>": {s
 fsla_devtools.graph.router) with its settings; `provider(kind, settings)` makes one. Every implementation keeps the
 safeguards of the sessions it replaces (the 2026-11-15 rules, after a VM ran 13 hours):
 - every call to the provider is logged with its arguments, exit code and reply (`settings["log"]`);
-- a start is refused when the spend book plus its worst case passes the book's ceiling (`Book.refuse`);
+- a start is refused where the provider's spend ever plus its worst case passes its cap (fsla_devtools.graph.spend);
 - a detached watchdog on this machine ends the box at its cap and is never disarmed (`arm_watchdog`);
 - nothing is counted gone, or stopped, until two independent reads agree (its record by id, and a successful listing),
   the delete repeated until then.
@@ -29,14 +29,14 @@ THE INTERFACE (`Provider`):
 - `price() -> Price`: its list price of a running hour of its box as configured, from the provider's source of truth
   where it has one, else its own estimate (`Price.source` says which); the machine config's `price_dph` replaces it
   (`price`, cached a day: fsla_devtools.graph.placement);
-- `billed() -> Billed | None`: its billed total for this provider's boxes as of a date, where its API gives one (the
-  book's reconciliation, `Book.reconcile`), else None with why (`Billed.why`).
+- `reported() -> Reported`: ITS OWN REPORT OF ITS TOTAL SPEND EVER (Blake, 2026-12-10: "Total spend ever on that
+  provider"), before tax and before credits, and the end of the time it holds; `dollars` None with why where it did not
+  answer (fsla_devtools.graph.spend reads it in the background and holds every start to the entry's cap with it).
 
 Which provider runs a step is the router's at dispatch (Blake, 2026-11-29: placement lives in the router, by lowest
 expected cost: fsla_devtools.graph.placement); no provider is ranked over another.
 
 What a provider may add (fsla_devtools.graph.gpu reads each where it is present):
-- `limits() -> {"run", "month"}`: a start's own cap and the calendar month's, in dollars, besides the book's ceiling;
 - `ends_at_cap`: the provider itself ends a box at its start's minutes (Modal's sandbox timeout), so its worst case is
   the cap and a minute, not the five a box's guest power-off and watchdog may take;
 - `setup(root) -> script`: what goes into a fresh box over ssh before its worker starts (a box with no prepared image);
@@ -61,14 +61,9 @@ absolute end is the box's own `shutdown -h` at its start's cap.
 """
 from __future__ import annotations
 
-import contextlib
-import datetime as dt
-import fcntl
-import json
-import os
 import re
 import subprocess
-from collections.abc import Collection, Iterator
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Protocol
@@ -108,17 +103,14 @@ class Price:
 
 
 @dataclass(frozen=True)
-class Billed:
-    """A provider's billed total for its boxes as of a date (`as_of`, UTC, the book's date form), and its source; or
-    none (`dollars` None) and why."""
+class Reported:
+    """A provider's own report of its total spend ever, before tax and credits (`dollars`), the end of the time it holds
+    (`as_of`, epoch seconds), and its source; or none (`dollars` None) and why."""
 
     dollars: float | None
-    as_of: str | None
+    as_of: float | None
     source: str
     why: str = ""
-    #: the total's parts where the provider's report gives them, each {"start", "end" (ISO, UTC), "dollars"} and the
-    #: resource it names, where it names one: attributed to the book's sessions (`attribute`)
-    items: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -164,7 +156,7 @@ class Provider(Protocol):
     def save_image(self, box: Box, family: str, recipe: str | None = None) -> str: ...
     def cost(self, running_minutes: float, minutes: float) -> float: ...
     def price(self) -> Price: ...
-    def billed(self, since: str | None) -> Billed: ...
+    def reported(self) -> Reported: ...
 
 
 # -- the settings ----------------------------------------------------------------------------------------------------
@@ -207,12 +199,24 @@ STOPPED_SETTINGS = {
                                  "(6 hours: its disk's cost equals one create's extra minutes); a running box is never "
                                  "ended by it"),
 }
-#: THE BOOK'S SETTINGS, every provider's: its path (`book`, by default `books/<kind>.json` in the dev config's directory)
-#: and the ceiling a book made on first use starts with (`ceiling`): a start without a ceiling is refused
-BOOK_SETTINGS = {
-    "ceiling": Setting("float?", None, "the dollars a book made on first use is capped at (an existing book keeps its "
-                       "own)"),
+#: THE SPEND'S CAP, every provider's (fsla_devtools.graph.spend; Blake, 2026-12-10: "Total spend ever on that provider,
+#: and we need to keep raising it if we want to spend more"): an entry with none refuses every start
+SPEND_SETTINGS = {
+    "spend_cap_usd": Setting("float?", None, "the provider's total spend ever, before tax and credits, it may reach: a "
+                             "start or a step whose worst case would pass it is refused; raised by hand to spend more"),
 }
+
+
+def report_settings(report_secs: int, report_lag_secs: int) -> dict[str, Setting]:
+    """A PROVIDER'S REPORT'S CONSTANTS, with its own defaults: how often the router reads its report of its spend ever,
+    and how far behind the report may be (the session log counts that span again: fsla_devtools.graph.spend)."""
+    return {
+        "report_secs": Setting("int", report_secs, "how often the router reads the provider's report of its spend ever"),
+        "report_lag_secs": Setting("int", report_lag_secs, "how far behind its read the provider's report may be: the "
+                                   "router's session log counts that span as well, the safe side"),
+    }
+
+
 #: THE PLACEMENT'S SETTINGS, every provider's (fsla_devtools.graph.placement): a price in place of the provider's own,
 #: and the card model its boxes hold, which a platform naming a `card` needs
 PLACEMENT_SETTINGS = {
@@ -221,7 +225,7 @@ PLACEMENT_SETTINGS = {
     "card": Setting("str?", None, "the card model its boxes hold, as a router.gpu_platforms entry's `card` names it"),
     "max_boxes": Setting("int", 1, "the boxes the entry runs at once (T401: each its own VM, state, tunnels and worker; the "
                          "placer starts another where steps wait on a busy one longer than a box starts, under this "
-                         "count; the book, its ceiling and the budget are the entry's, every box's minutes counted)"),
+                         "count; the spend cap is the entry's, every box's spend counted)"),
     "cpu_slots": Setting("int", 8, "the CPU actions its box runs at once where the entry serves Bazel's host platform "
                          "(its worker's in-flight bound with its GPU slots)"),
 }
@@ -463,7 +467,7 @@ def _modules() -> dict:
 
 def schemas() -> dict[str, dict[str, Setting]]:
     """Each provider kind's settings (its own, its constants among them: `hold_settings`), with every provider's."""
-    return {kind: settings | STOPPED_SETTINGS | BOOK_SETTINGS | PLACEMENT_SETTINGS
+    return {kind: settings | STOPPED_SETTINGS | SPEND_SETTINGS | PLACEMENT_SETTINGS
             for kind, (settings, _) in _modules().items()}
 
 
@@ -512,269 +516,6 @@ def provider(kind: str, settings: dict) -> Provider:
     return makers[kind](filled(schemas()[kind], settings))
 
 
-# -- the spend book --------------------------------------------------------------------------------------------------
-
-
-class Book:
-    """THE SPEND BOOK, a provider's (`book`): `{"ceiling", "billed": {"dollars", "as_of", "by_month"}?, "sessions":
-    [...]}`, COUNTING ACTUAL DOLLARS (Blake, 2026-12-02: the budget is actual dollars, never booked at cap prices). A
-    session's `dollars` are its minutes at the provider's real price when it was booked (`priced`: "price", with
-    `price_dph` and `price_source`) or, once a bill covers it, its billed dollars (`priced`: "billed"); `capped` is the
-    figure at the cap prices it was once booked at, kept beside it, and a session with no `priced` is still at them.
-    Spent is the provider's billed total as of its reconciliation plus every session since, or every session where
-    none is reconciled; a start whose worst case, at the real price, passes the ceiling is refused before anything is
-    rented."""
-
-    def __init__(self, path: str | Path):
-        #: absolute, so no later git call or write follows the process's directory (a relative `book` once committed
-        #: into whichever worktree the command ran in)
-        self.path = Path(path).expanduser().absolute()
-
-    def read(self) -> dict:
-        if not self.path.is_file():
-            raise SystemExit(f"the spend book {self.path} is missing: a box is rented against a ceiling -- the provider "
-                             "entry's `ceiling` makes the book on first use, or write it as {\"ceiling\": dollars, "
-                             "\"sessions\": []}")
-        return json.loads(self.path.read_text())
-
-    def spent(self) -> float:
-        book = self.read()
-        billed = book.get("billed")
-        if not billed:
-            return round(sum(s["dollars"] for s in book["sessions"]), 4)
-        return round(billed["dollars"] + sum(s["dollars"] for s in book["sessions"] if _after_bill(s, billed)), 4)
-
-    def left(self) -> float:
-        return round(self.read()["ceiling"] - self.spent(), 4)
-
-    def booked(self) -> float:
-        """Every session's dollars, actual where it is priced, reconciled or not."""
-        return round(sum(s["dollars"] for s in self.read()["sessions"]), 4)
-
-    def at_cap(self) -> list[dict]:
-        """The sessions still counted at their cap prices (no `priced`) that spent counts: those since the bill's date,
-        or every one where there is no bill."""
-        book = self.read()
-        since = (book.get("billed") or {}).get("as_of", "")
-        return [s for s in book["sessions"] if s["date"] > since and not s.get("priced")]
-
-    def summary(self) -> str:
-        """The book as one line, each figure read from it, in ACTUAL DOLLARS: what its sessions add to, what is spent
-        against the ceiling (the billed total as of its reconciliation plus the sessions since), and the ceiling; the
-        sessions still at their cap prices (no real price yet) are said."""
-        book, spent = self.read(), self.spent()
-        billed = book.get("billed")
-        how = (f"billed ${billed['dollars']:.2f} as of {billed['as_of']} + ${spent - billed['dollars']:.2f} of sessions since"
-               if billed else "nothing billed yet: every session at its own price")
-        capped = self.at_cap()
-        left = f"; {len(capped)} sessions still at cap prices (${sum(s['dollars'] for s in capped):.2f})" if capped else ""
-        return (f"the book {self.path.name}: ${self.booked():.2f} in its sessions; ${spent:.2f} spent of its "
-                f"${book['ceiling']:.2f} ceiling ({how}{left}), all actual dollars")
-
-    def month(self, now: dt.datetime | None = None) -> float:
-        """The calendar month's (UTC, of `now`) spend in actual dollars: its sessions, or, where the book is reconciled
-        within the month, the billed total of the month as of then (`by_month`, from the bill's parts; the whole billed
-        total where it gives none, which only overstates the month) plus the month's sessions since."""
-        stamp = (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y-%m")
-        book = self.read()
-        sessions = [s for s in book["sessions"] if s["date"].startswith(stamp)]
-        billed = book.get("billed")
-        if billed and billed["as_of"].startswith(stamp):
-            month = (billed.get("by_month") or {}).get(stamp, billed["dollars"])
-            return round(month + sum(s["dollars"] for s in sessions if _after_bill(s, billed)), 4)
-        return round(sum(s["dollars"] for s in sessions), 4)
-
-    def refuse(self, worst: float, run: float | None = None, month: float | None = None) -> None:
-        """Refuse a start whose worst case passes the ceiling, its own cap `run`, or with this month's sessions the
-        month's cap `month` (a provider's `limits`)."""
-        spent, ceiling = self.spent(), self.read()["ceiling"]
-        if spent + worst > ceiling:
-            raise SystemExit(f"refused, nothing rented: ${spent:.2f} spent, this box up to ${worst:.2f}, the ceiling "
-                             f"${ceiling:.2f} ({self.path})")
-        if run is not None and worst > run:
-            raise SystemExit(f"refused, nothing rented: this start up to ${worst:.2f}, a start's cap ${run:.2f} (fewer "
-                             "minutes, or the provider's run_usd)")
-        this_month = self.month()
-        if month is not None and this_month + worst > month:
-            raise SystemExit(f"refused, nothing rented: ${this_month:.2f} booked this month, this start up to "
-                             f"${worst:.2f}, the month's cap ${month:.2f} ({self.path})")
-
-    @contextlib.contextmanager
-    def _locked(self) -> Iterator[None]:
-        """The book's own lock (`.<name>.lock` beside it), held around every read-modify-write: two worktrees booking
-        at once lose no session."""
-        fd = os.open(self.path.with_name(f".{self.path.name}.lock"), os.O_CREAT | os.O_RDWR, 0o666)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            os.close(fd)
-
-    def record(self, entry: dict) -> None:
-        """A session booked, under the book's lock, its new text durable before it replaces the old (`_write`)."""
-        with self._locked():
-            book = self.read()
-            book["sessions"].append({"date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), **entry})
-            self._write(book)
-
-    def _write(self, book: dict) -> None:
-        """The book's new text through a temporary file, synced, renamed over it and the directory synced: a crash leaves
-        the old book or the new one, never a torn one."""
-        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-        with open(tmp, "w") as f:
-            f.write(json.dumps(book, indent=1) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        tmp.replace(self.path)
-        fd = os.open(self.path.parent, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
-    def note(self, key: str, entry: dict) -> None:
-        """An event booked under `key` (`retries`: a step placed again after an attempt without a result), under the
-        book's lock: no dollars of its own -- the time it runs is its box session's."""
-        with self._locked():
-            book = self.read()
-            book.setdefault(key, []).append({"date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
-                                             **entry})
-            self._write(book)
-
-    def reconcile(self, billed: Billed) -> dict:
-        """THE RECONCILIATION: the provider's billed total as of its date replaces the booked sessions up to then
-        (`spent`, `month`), with what the book had counted to then beside it; each session the bill's parts name is
-        repriced at its billed dollars (`reprice`); returns the record (`repriced`: how many)."""
-        with self._locked():
-            book = self.read()
-            #: a session that began before the bill's date is in it (its part), though it ended, and was booked, after
-            before = [s for s in book["sessions"] if s["date"] <= billed.as_of
-                      or _when(s["date"]) - s.get("minutes", 0) * 60 < _when(billed.as_of)]
-            booked = round(sum(s["dollars"] for s in before), 4)
-            attributed = attribute(billed.items, before)
-            record = {"dollars": round(float(billed.dollars), 4), "as_of": billed.as_of, "source": billed.source,
-                      "booked_to_then": booked,
-                      "checked": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), **attributed,
-                      **({"by_month": by_month(billed.items)} if billed.items else {})}
-            record["repriced"] = reprice(before, attributed.get("by_session", []))
-            record["sessions_in_bill"] = len(before)
-            book["billed"] = record
-            self._write(book)
-        return record
-
-    def publish(self, message: str) -> str:
-        """The book committed in the git checkout that holds it, found from the book's own path (never the process's
-        directory or a GIT_* variable: a booking made by a command running in another repository's worktree commits
-        nowhere else), that file alone, and pushed where that commit is the branch's only one ahead of its upstream.
-        Refuses, committing nothing, where the book is in no checkout or is not inside the checkout git names for it;
-        says what it did."""
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_SSH", "GIT_SSH_COMMAND")}
-        here = self.path.resolve().parent
-
-        def git(*args: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", "-C", str(here), *args], capture_output=True, text=True, timeout=300, env=env)
-
-        try:
-            top = git("rev-parse", "--show-toplevel")
-            if top.returncode:
-                return "not in a git checkout"
-            root = Path(top.stdout.strip()).resolve()
-            if not self.path.resolve().is_relative_to(root):
-                return f"not committed: the book is not inside the checkout {root}"
-            name = self.path.resolve().name
-            git("add", "--", name)
-            done = git("commit", "-q", "-m", message, "--", name)
-            if done.returncode:
-                return f"not committed: {(done.stderr or done.stdout).strip()[-300:]}"
-            ahead = git("rev-list", "--count", "@{upstream}..HEAD")
-            if ahead.returncode or ahead.stdout.strip() != "1":
-                return "committed; not pushed (" + ("no upstream" if ahead.returncode else
-                                                    f"{ahead.stdout.strip()} commits ahead, not this one alone") + ")"
-            pushed = git("push", "-q")
-            return "committed and pushed" if pushed.returncode == 0 else \
-                f"committed; the push failed: {pushed.stderr.strip()[-300:]}"
-        except (OSError, subprocess.TimeoutExpired) as late:
-            return f"not published: {late}"
-
-
-def _when(text: str) -> float:
-    """An ISO time (the book's `...Z` form, or a report's), as an epoch; one without a zone is UTC."""
-    at = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
-    return (at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)).timestamp()
-
-
-def attribute(items: tuple | list, sessions: list[dict]) -> dict:
-    """THE BILLED TOTAL BY SESSION: each part of a provider's report given to the one session it names (its VM, by the
-    part's resource) or, naming none, the one session its interval overlaps (a session spans its booking's `date` less
-    its `minutes`); a part that overlaps several or none stays `unattributed`. Each session's booked dollars beside its
-    billed ones, so a start's billing that begins earlier than its provider declares shows as a session billed above
-    its booking. Nothing where the report gives no parts."""
-    if not items:
-        return {}
-    spans = []
-    for s in sessions:
-        end = _when(s["date"]) + 60
-        spans.append((s, end - (s.get("minutes", 0) + 1) * 60, end))
-    billed: dict[int, float] = {}
-    unattributed = 0.0
-    for item in items:
-        resource = item.get("resource") or ""
-        #: a VM's part names its id; its boot disk's names the box (the disk is `<name>-boot`)
-        named = [i for i, (s, _, _) in enumerate(spans) if resource and (
-            (s.get("vm") and s["vm"] in resource) or (s.get("name") and s["name"] in resource))]
-        start, end = _when(item["start"]), _when(item["end"])
-        overlap = named or [i for i, (_, a, b) in enumerate(spans) if a < end and start < b]
-        if len(overlap) == 1:
-            billed[overlap[0]] = billed.get(overlap[0], 0.0) + float(item["dollars"])
-        else:
-            unattributed += float(item["dollars"])
-    return {"by_session": [{"vm": s.get("vm"), "date": s["date"], "booked": s["dollars"],
-                            "billed": round(billed.get(i, 0.0), 4)} for i, (s, _, _) in enumerate(spans)],
-            "unattributed": round(unattributed, 4)}
-
-
-def _after_bill(session: dict, billed: dict) -> bool:
-    """Whether a session is counted on top of the bill: booked after its date, and not one the bill's parts priced."""
-    return session["date"] > billed["as_of"] and session.get("priced") != "billed"
-
-
-def by_month(items: tuple | list) -> dict[str, float]:
-    """A bill's parts summed by the calendar month (UTC) each begins in."""
-    months: dict[str, float] = {}
-    for item in items:
-        month = dt.datetime.fromtimestamp(_when(item["start"]), dt.timezone.utc).strftime("%Y-%m")
-        months[month] = round(months.get(month, 0.0) + float(item["dollars"]), 4)
-    return months
-
-
-def reprice(sessions: list[dict], attributed: list[dict]) -> int:
-    """Each session (in place) the bill's parts were attributed to, `attributed` its entry in `attribute`'s order, counts
-    its billed dollars: `capped` keeps the figure it was booked at, `priced` is "billed". A session with no billed
-    part (the bill not yet covering it, or a part shared by several) is left as it is. Returns how many."""
-    done = 0
-    for session, part in zip(sessions, attributed, strict=False):
-        if part["billed"] > 0 and session["vm"] == part["vm"] and session["date"] == part["date"]:
-            session.setdefault("capped", session["dollars"])
-            session["dollars"], session["priced"] = part["billed"], "billed"
-            done += 1
-    return done
-
-
-def book(kind: str, settings: dict) -> Book:
-    """A provider entry's spend book: its `book` path, or `books/<kind>.json` in the dev config's directory, made on
-    first use with the entry's `ceiling` (a missing book with no ceiling refuses a start, `Book.read`)."""
-    from fsla_devtools import config
-
-    path = Path(settings["book"]).expanduser() if settings.get("book") else config.directory() / "books" / f"{kind}.json"
-    made = Book(path)
-    if not path.is_file() and settings.get("ceiling") is not None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with made._locked():
-            if not path.is_file():
-                made._write({"ceiling": float(settings["ceiling"]), "sessions": []})
-    return made
-
-
 # -- the watchdog ----------------------------------------------------------------------------------------------------
 
 
@@ -790,9 +531,9 @@ def arm_watchdog(script: str, seconds: int, log: Path) -> int:
 
 __all__ = ["COMMAND_LABEL", "END_LABEL", "INSTANCE_LABEL", "LAST_USED_LABEL", "RECIPE_LABEL", "ROUTER_LABEL",
            "label_value", "labels",
-           "BOOK_SETTINGS", "DEADLINE", "DEADLINE_BIN", "END_FILE", "END_MARGIN_SECS", "HOLD_FILE", "IDLE_GUARD",
+           "SPEND_SETTINGS", "DEADLINE", "DEADLINE_BIN", "END_FILE", "END_MARGIN_SECS", "HOLD_FILE", "IDLE_GUARD",
            "IDLE_MARGIN_SECS", "PLACEMENT_SETTINGS", "START_KINDS", "STOPPED_SETTINGS", "STEP_ENV", "STEP_TIMEOUT",
-           "WORKER", "Billed", "Book", "Box", "Price", "Provider",
-           "Setting", "Status", "arm_watchdog", "attribute", "book", "box_end", "by_month", "deadline_script",
+           "WORKER", "Box", "Price", "Provider", "Reported",
+           "Setting", "Status", "arm_watchdog", "box_end", "deadline_script",
            "end_line", "filled", "hold", "hold_settings", "idle_guard", "invalid_settings", "median", "provider",
-           "reprice", "schemas", "start_secs", "step_run", "withheld", "box_name"]
+           "report_settings", "schemas", "start_secs", "step_run", "withheld", "box_name"]

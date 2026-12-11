@@ -256,7 +256,7 @@ The providers' key reaches a box in memory alone: a Nebius box's filled worker c
 (`gpu.BOX_MEMORY_CONFIG`; the disk's config path a link to it), and Modal's sandbox holds it as Modal's secret (made
 from the key file by Modal's client), filled into a copy of the config in `/dev/shm`; its network is open (nothing emulates a missing sandbox feature). What a box read from BuildBuddy is counted (`gpu.buildbuddy_egress`:
 the blobs its CAS took since its worker started that neither the router's copy nor its Volume held) at `bazel --gpu
-status`, `stop` and `destroy`, appended to `gpu/<kind>-buildbuddy.log` and booked with the session.
+status`, `stop` and `destroy`, appended to `gpu/<kind>-buildbuddy.log`.
 
 **No local fallback** (Blake, 2026-11-29: under the router the desk is one more provider, so a BuildBuddy outage needs no
 Bazel fallback): under a router that serves an executor (its desk's worker, the default's, or an entry) the machine rc writes
@@ -279,7 +279,7 @@ machine does not declare, the release, and whether NativeLink runs.
 
 <a id="provider-resources"></a>**Provider resources** (Blake, 2026-12-02, 2026-12-02-p93-each-provider-manages-its-own-provider-side-reso;
 it supersedes "the router owns its provider apps"): each provider manages its own provider-side resources inside the
-existing provider interface (start and stop machines, warm-up, idle end, prices, books, and the `reconcile` the router
+existing provider interface (start and stop machines, warm-up, idle end, prices, its report of its spend, and the `reconcile` the router
 calls each poll, `boxctl`); the router knows only boxes and never the word "app". Modal's apps are the Modal provider's:
 only its current app (`app`, `fsla-box`) stays deployed, and its `reconcile` stops every older app of its own making
 (`<app>-...`, and the task-named `fsla-t<N>` of before the router dropped task names; no other app of the workspace),
