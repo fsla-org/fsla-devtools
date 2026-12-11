@@ -1595,7 +1595,7 @@ ROUTER_CODE = (
     "fsla_devtools/services.py", "fsla_devtools/agent", "fsla_devtools/locks",
     *(f"fsla_devtools/graph/{name}" for name in (
         "__init__.py", "router.py", "worker.py", "worker_program.py", "placement.py", "platforms.py", "cache_reach.py",
-        "boxes.py", "boxlog.py", "boxpoll.py", "box_modal.py", "box_modal_sdk.py", "box_nebius.py", "box_sandbox.py",
+        "boxes.py", "boxctl.py", "boxlog.py", "box_modal.py", "box_modal_sdk.py", "box_nebius.py", "box_sandbox.py",
         "box_seccomp_default.json", "build_limit.py", "container.py", "devices.py", "gpu.py", "warmup.py")),
     "pins/nativelink_pin.json", "pins/devbox_base_pin.json", "pins/linux_sandbox_pin.json")
 
@@ -1981,12 +1981,6 @@ def serve(unfilled: Path, digest: str, port: int, image: str = "") -> int:
     tmp = folder / f".state.{os.getpid()}"
     tmp.write_text(json.dumps(state))
     os.replace(tmp, folder / "state.json")
-    #: THE POLL of the providers' listings against the router's box log (fsla_devtools.graph.boxpoll): a box that ended
-    #: on its own is recorded ended, a box the log never knew is recorded and flagged
-    if routing and providers(routing):
-        from fsla_devtools.graph import boxpoll
-
-        boxpoll.BoxPoll().start()
     #: polled, never a blocking wait: SIGTERM's handler waits on NativeLink itself, which a wait it interrupted would
     #: hold the lock of
     while proc.poll() is None:

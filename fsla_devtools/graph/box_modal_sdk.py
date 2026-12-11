@@ -96,7 +96,7 @@ def status(a: dict) -> dict:
 
 
 def listing(a: dict) -> dict:
-    """The app's sandboxes Modal lists (the router's poll, fsla_devtools.graph.boxpoll)."""
+    """The app's sandboxes Modal lists (the router's controller, fsla_devtools.graph.boxctl)."""
     import modal
 
     app = modal.App.lookup(a["app"], create_if_missing=False)

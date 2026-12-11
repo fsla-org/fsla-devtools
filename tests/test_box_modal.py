@@ -574,7 +574,7 @@ class Lifecycle(_Modal):
         self.addCleanup(setattr, gpu, "ssh", base)
         self.assertEqual(gpu.start(15), 0)
         #: one sandbox, the GPU's: the warm-up is no sandbox of its own
-        self.assertEqual([v for v, _ in self.calls() if v != "rates"], ["create"])
+        self.assertEqual([v for v, _ in self.calls() if v not in ("rates", "listing")], ["create"])
         #: the archives' blobs go to the Volume's CAS, bounded at its `cache_max_gb`, before the worker's config is written
         (program, worker_before), = warming
         self.assertIn(f"warm_store.py {box_modal.MOUNT}/cas {self.provider().warm_store[1]}", program)
@@ -598,7 +598,7 @@ class Lifecycle(_Modal):
         self.host([{"modal": self.settings(run_usd=0.5), "platforms": ["modal_h100", "modal_h100_exclusive"]}])
         with self.assertRaisesRegex(SystemExit, "a start's cap"):
             gpu.start(15)
-        self.assertEqual([v for v, _ in self.calls() if v != "rates"], [])
+        self.assertEqual([v for v, _ in self.calls() if v not in ("rates", "listing")], [])
 
 
 class Sample(unittest.TestCase):

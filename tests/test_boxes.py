@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -1089,8 +1089,9 @@ class Lifecycle(_Box):
         now = int(time.time())
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"{now - 1000}\n\n{now}\n", stderr="")
         clock = iter(range(now, now + 10**6, 400))
+        #: the router's controller reads the listing: the second box is the extra one, the first the kept one
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
-                mock.patch.object(gpu, "close_tunnel"):
+                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"):
             self.assertEqual(gpu.mind("nebius-2"), 0)
         #: THE SCALER'S DOWN (T415): the extra box, its idle hold ended, is destroyed, never stopped; the first is not
         self.assertIn(("destroy", "vm-2"), self.fake.calls)
@@ -1098,8 +1099,9 @@ class Lifecycle(_Box):
         self.assertNotIn(("destroy", "vm-1"), self.fake.calls)
         self.assertEqual((gpu.read_state("nebius-2"), gpu.read_state("nebius")["state"]), (None, "running"))
         #: the first box, now the provider's last, is stopped at its hold, its session booked beside the second's
+        #: the router's controller reads the listing: the second box is the extra one, the first the kept one
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
-                mock.patch.object(gpu, "close_tunnel"):
+                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"):
             self.assertEqual(gpu.mind("nebius"), 0)
         self.assertIn(("stop", "vm-1"), self.fake.calls)
         self.assertNotIn(("destroy", "vm-1"), self.fake.calls)
@@ -1286,26 +1288,41 @@ class Lifecycle(_Box):
             self.assertEqual(gpu.stop(), 0)
         self.assertIn("labels", said.getvalue())
 
-    def test_the_router_labels_once_each_listed_box_a_state_names_that_carries_no_router_label(self):
-        from fsla_devtools.graph import boxpoll
-
+    def test_the_start_finds_its_box_by_its_labels_on_the_provider_s_listing_not_its_state(self):
+        """Blake (2026-12-10), after a stale state file made a box count that no longer existed: "anything that is
+        related to life state is live queried"."""
         self.assertEqual(gpu.start(30, command="Abc123"), 0)
         with mock.patch.object(gpu, "close_tunnel"):
             gpu.stop()
-        state = gpu.read_state()
-        poll = boxpoll.BoxPoll(kinds=["nebius"])
-        poll.cache["nebius"] = (boxes.filled(boxes.schemas()["nebius"], self.settings()), self.fake)
-        listed = {"nebius": [{"id": "vm-1", "labels": {}}, {"id": "vm-stray", "labels": {}},
-                             {"id": "vm-other", "labels": {boxes.ROUTER_LABEL: "another"}}]}
-        before = len(self.fake.calls)
-        self.assertEqual(poll.backfill(listed), ["vm-1"])
-        (call,) = self.fake.calls[before:]
-        end = state["box"]["created"] + 30 * 60
-        self.assertEqual(call, ("label", "vm-1", boxes.labels("nebius", "Abc123", end=end, recipe=state.get("recipe"),
-                                                             last_used=gpu.last_used(state))))
-        #: once a router's start: the next poll labels nothing, and a listing that did not answer waits for its first
-        self.assertEqual(poll.backfill(listed), [])
-        self.assertEqual(boxpoll.BoxPoll(kinds=["nebius"]).backfill({"nebius": None}), [])
+        #: the provider lists no box the state names, and its status says it is gone: booked, the state dropped, a new box
+        self.fake.listing = lambda: []
+        with mock.patch.object(self.fake, "status", lambda b: boxes.Status("GONE", None, True)), \
+                mock.patch.object(gpu, "close_tunnel"), redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(gpu.start(30), 0)
+        self.assertIn("no longer lists", said.getvalue())
+        self.assertEqual([c[0] for c in self.fake.calls if c[0] != "label"], ["start", "stop", "start"])
+        self.assertEqual(len(json.loads(self.book.read_text())["sessions"]), 1)
+        #: no state, and the provider lists a stopped box of this router's labelled as this instance: it is resumed
+        gpu.write_state(None)
+        now = time.time()
+        theirs = {boxes.ROUTER_LABEL: "another router", boxes.INSTANCE_LABEL: "nebius"}
+        mine = {boxes.ROUTER_LABEL: router.ident(), boxes.INSTANCE_LABEL: "nebius", boxes.END_LABEL: str(int(now + 540))}
+        self.fake.listing = lambda: [{"id": "vm-7", "name": "n7", "state": "STOPPED", "labels": mine, "created": now - 60},
+                                     {"id": "vm-8", "name": "n8", "state": "STOPPED", "labels": theirs, "created": now}]
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(gpu.start(30), 0)
+        self.assertIn(("resume", "vm-7"), self.fake.calls)
+        self.assertNotIn(("resume", "vm-8"), self.fake.calls)
+        self.assertEqual((gpu.read_state()["box"]["id"], gpu.read_state()["minutes"]), ("vm-7", 10))
+
+    def test_a_destroy_the_spare_rule_asks_of_a_listed_box_no_state_names_leaves_the_state(self):
+        self.assertEqual(gpu.start(30), 0)
+        found = {"id": "vm-9", "name": "n9", "state": "STOPPED", "created": time.time() - 600}
+        with mock.patch.object(self.fake, "status", lambda b: boxes.Status("STOPPED", None, True)), \
+                mock.patch.object(gpu, "close_tunnel"), redirect_stdout(io.StringIO()):
+            self.assertEqual(gpu.destroy("nebius", expired="stopped and extra", found=found), 0)
+        self.assertIn(("destroy", "vm-9"), self.fake.calls)
+        self.assertEqual(gpu.read_state()["box"]["id"], "vm-1")
 
     def test_the_minder_leaves_a_busy_box_running_and_ends_with_it(self):
         self.assertEqual(gpu.start(30), 0)
@@ -2094,48 +2111,9 @@ class Marks(unittest.TestCase):
 
 
 class Poll(unittest.TestCase):
-    """THE ROUTER'S POLL (fsla_devtools.graph.boxpoll): the box log reconciled with what each provider lists."""
+    """The box log's reading and a destroy the router's spare rule asks (fsla_devtools.graph.boxctl)."""
 
     T = 1000.0
-
-    def records(self):
-        t = self.T
-        return [{"t": t, "op": "box", "event": "start", "provider": "modal", "box": "up", "name": "n-up", "minutes": 70},
-                {"t": t, "op": "box", "event": "start", "provider": "modal", "box": "lost", "name": "n-lost", "minutes": 70},
-                {"t": t, "op": "box", "event": "start", "provider": "modal", "box": "old", "name": "n-old"},
-                {"t": t + 5, "op": "box", "event": "end", "provider": "modal", "box": "old", "gone": True}]
-
-    def run_poll(self, listed, strikes=None, gone=True, owned=None, settled=None):
-        from fsla_devtools.graph import boxpoll
-
-        return boxpoll.reconcile(
-            self.records(), listed, self.T + 600, confirm_gone=lambda *a: gone, owned=lambda kind, box: owned == box,
-            settle=lambda kind, box: settled.append(box) or True if settled is not None else True,
-            estimate=lambda kind, b, now: {"minutes": 10.0, "dollars": 0.5}, strikes={} if strikes is None else strikes)
-
-    def test_a_box_the_log_has_up_and_the_provider_no_longer_lists_is_recorded_ended(self):
-        events = self.run_poll({"modal": [{"id": "up", "name": ""}, {"id": "old", "name": ""}]})
-        self.assertEqual([(e["event"], e["box"], e["by"], e["gone"], e["dollars"]) for e in events],
-                         [("end", "lost", "poll", True, 0.5)])
-
-    def test_a_listing_that_did_not_answer_or_a_status_that_does_not_confirm_ends_nothing(self):
-        self.assertEqual(self.run_poll({"modal": None}), [])
-        self.assertEqual(self.run_poll({"modal": [{"id": "up", "name": ""}]}, gone=False), [])
-
-    def test_the_box_this_machines_state_names_is_booked_by_its_settling_not_by_a_second_end(self):
-        settled = []
-        self.assertEqual(self.run_poll({"modal": [{"id": "up", "name": ""}]}, owned="lost", settled=settled), [])
-        self.assertEqual(settled, ["lost"])
-
-    def test_a_box_the_log_never_knew_is_recorded_and_flagged_at_its_second_poll_only(self):
-        strikes = {}
-        listed = {"modal": [{"id": "up", "name": ""}, {"id": "old", "name": ""}, {"id": "stray", "name": "s"}]}
-        first = [e for e in self.run_poll(listed, strikes) if e["event"] == "start"]
-        self.assertEqual(first, [])
-        second = [e for e in self.run_poll(listed, strikes) if e["event"] == "start"]
-        self.assertEqual([(e["box"], e["found"], e["command"]) for e in second], [("stray", True, None)])
-        #: a box this machine's state names is a start's own, never found
-        self.assertEqual([e for e in self.run_poll(listed, {}, owned="stray") if e["event"] == "start"], [])
 
     def test_a_found_box_is_up_in_the_log_and_flagged_in_its_report(self):
         records = [{"t": self.T, "op": "box", "event": "start", "provider": "modal", "box": "stray", "name": "s",
@@ -2147,153 +2125,12 @@ class Poll(unittest.TestCase):
             boxlog.report()
         self.assertIn("FOUND BY THE POLL", out.getvalue())
 
-    def test_the_poll_writes_what_it_reconciles_to_the_log_and_a_failing_listing_is_no_empty_one(self):
-        from fsla_devtools.graph import boxpoll
-
-        class Provider:
-            ends_at_cap = True
-
-            def __init__(self, answer):
-                self.answer = answer
-
-            def listing(self):
-                if isinstance(self.answer, Exception):
-                    raise self.answer
-                return self.answer
-
-            def status(self, box):
-                return boxes.Status("GONE", None, True)
-
-            def cost(self, running, minutes):
-                return round(minutes / 60, 3)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            lines = [{"t": time.time() - 600, "op": "box", "event": "start", "provider": "modal", "box": "lost",
-                      "name": "n", "minutes": 70}]
-            log.write_text("".join(json.dumps(r) + "\n" for r in lines))
-            poll = boxpoll.BoxPoll(["modal"])
-            with mock.patch.object(boxlog, "path", return_value=log), mock.patch.object(gpu, "read_state", return_value=None):
-                poll.cache["modal"] = ({}, Provider(RuntimeError("down")))
-                self.assertEqual(poll.once(), [])
-                poll.cache["modal"] = ({}, Provider([]))
-                events = poll.once()
-                self.assertEqual([(e["box"], e["by"], e["estimated"]) for e in events], [("lost", "poll", True)])
-                self.assertEqual(boxlog.current(boxlog.read(log), time.time()), [])
-                self.assertEqual(poll.once(), [])
-
     def test_a_rotated_log_s_box_events_are_read_from_both_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "placements.jsonl"
             (Path(tmp) / "placements.jsonl.1").write_text(json.dumps({"op": "box", "event": "start", "box": "old"}) + "\n")
             log.write_text(json.dumps({"op": "box", "event": "start", "box": "new"}) + "\n")
             self.assertEqual([r["box"] for r in boxlog.read(log)], ["old", "new"])
-
-    def test_the_poll_asks_each_provider_to_reconcile_its_own_resources_and_a_failure_fails_nothing(self):
-        from fsla_devtools.graph import boxpoll
-
-        class Provider:
-            def __init__(self, fails=False):
-                self.asked, self.fails = 0, fails
-
-            def listing(self):
-                return []
-
-            def reconcile(self):
-                self.asked += 1
-                if self.fails:
-                    raise RuntimeError("down")
-                return ["fsla-t1"]
-
-        class Plain:
-            def listing(self):
-                return []
-
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            log.write_text("")
-            poll = boxpoll.BoxPoll(["modal", "nebius", "bad"])
-            good, bad = Provider(), Provider(fails=True)
-            poll.cache.update({"modal": ({}, good), "nebius": ({}, Plain()), "bad": ({}, bad)})
-            with mock.patch.object(boxlog, "path", return_value=log), mock.patch.object(gpu, "read_state", return_value=None):
-                self.assertEqual(poll.once(), [])
-                self.assertEqual(poll.once(), [])
-        self.assertEqual((good.asked, bad.asked), (2, 2))
-
-    def test_a_stopped_extra_box_is_due_and_the_last_only_past_its_keep_and_a_running_or_unheld_never(self):
-        from fsla_devtools.graph import boxpoll
-
-        t = self.T
-        records = [{"t": t, "op": "box", "event": "start", "provider": "nebius", "box": "a", "name": "n"},
-                   {"t": t + 10, "op": "box", "event": "stop", "provider": "nebius", "box": "a", "dollars": 1.0}]
-        listed = {"nebius": [{"id": "a", "state": "STOPPED"}, {"id": "b", "state": "STOPPED"},
-                             {"id": "c", "state": "RUNNING"}, {"id": "stray", "state": "STOPPED"}],
-                  "modal": None}
-        holders = {"a": "nebius", "b": "nebius-2", "c": "nebius-3", "stray": None}
-        seen = {}
-
-        def run(now, keep=21600):
-            return boxpoll.expired(records, listed, now, holder=lambda k, b: holders[b],
-                                   extra=lambda k, n: n != "nebius", keep=lambda k: keep, seen=seen)
-        #: the extra box at once; the last ("a", stopped at t+10) only after 6 hours; "c" runs, "stray" is no state's
-        self.assertEqual(run(t + 100), [("nebius", "b", "nebius-2")])
-        self.assertEqual(run(t + 21610), [("nebius", "b", "nebius-2")])
-        self.assertEqual(run(t + 21611), [("nebius", "a", "nebius"), ("nebius", "b", "nebius-2")])
-        self.assertEqual(run(t + 10 ** 6, keep=None), [("nebius", "b", "nebius-2")])
-        listed["nebius"] = [{"id": "a", "state": "RUNNING"}]
-        run(t + 10 ** 6)
-        self.assertEqual(seen, {})
-
-    def test_an_extra_box_is_one_another_box_was_used_more_recently_than_and_a_tie_goes_to_the_newer(self):
-        from fsla_devtools.graph import router
-
-        entries = [{"kind": "nebius", "name": n} for n in ("nebius", "nebius-2", "nebius-3")]
-        stopped = {"state": "stopped", "box": {"created": 100.0}}
-        states = {"nebius": {**stopped, "last_used": 500.0},
-                  "nebius-2": {**stopped, "last_used": 900.0, "box": {"created": 50.0}}, "nebius-3": None}
-        with mock.patch.object(router, "settings", return_value={"router": 1}), \
-                mock.patch.object(router, "providers", return_value=entries), \
-                mock.patch.object(gpu, "read_state", side_effect=lambda n=None: states.get(n)):
-            #: the most recently used is kept (the first-created is not the keeper), the less recently used is extra
-            self.assertEqual([gpu.is_extra(n) for n in ("nebius", "nebius-2")], [True, False])
-            #: a tie goes to the newer box
-            states["nebius"]["last_used"] = 900.0
-            self.assertEqual([gpu.is_extra(n) for n in ("nebius", "nebius-2")], [False, True])
-            #: a running box is in use: the stopped one is extra
-            states["nebius-3"] = {"state": "running", "box": {"created": 10.0}}
-            self.assertEqual([gpu.is_extra(n) for n in ("nebius", "nebius-2", "nebius-3")], [True, True, False])
-            #: no recorded use: its worker's registration, else its creation
-            self.assertEqual(gpu.last_used({"state": "stopped", "registered_at": 7.0, "box": {"created": 1.0}}), 7.0)
-            self.assertEqual(gpu.last_used({"state": "stopped", "box": {"created": 1.0}}), 1.0)
-
-    def test_the_poll_destroys_a_stopped_extra_box_and_the_last_past_its_keep_and_a_failing_destroy_is_tried_again(self):
-        from fsla_devtools.graph import boxpoll, router
-
-        class Provider:
-            def listing(self):
-                return [{"id": "a", "name": "n-a", "state": "STOPPED"}, {"id": "b", "name": "n-b", "state": "STOPPED"}]
-
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            log.write_text("")
-            poll = boxpoll.BoxPoll(["nebius"])
-            poll.cache["nebius"] = ({"stopped_keep_secs": 100}, Provider())
-            asked = []
-            poll.destroyer = lambda name, expired=None: asked.append((name, expired)) or (1 if len(asked) == 1 else 0)
-            #: nebius was used more recently than nebius-2, which is the extra one
-            states = {"nebius": {"box": {"id": "a"}, "last_used": 900.0}, "nebius-2": {"box": {"id": "b"}, "last_used": 100.0}}
-            entries = [{"kind": "nebius", "name": "nebius"}, {"kind": "nebius", "name": "nebius-2"}]
-            with mock.patch.object(boxlog, "path", return_value=log), \
-                    mock.patch.object(gpu, "read_state", side_effect=lambda n=None: states.get(n)), \
-                    mock.patch.object(router, "settings", return_value={"router": 1}), \
-                    mock.patch.object(router, "providers", return_value=entries), \
-                    mock.patch.object(boxpoll.BoxPoll, "names", return_value=["nebius", "nebius-2"]):
-                poll.once(now=2000.0)
-                poll.once(now=2060.0)
-                #: the last box (stopped, first seen at 2000) goes only past its keep
-                poll.once(now=2200.0)
-        self.assertEqual([a[0] for a in asked][:2], ["nebius-2", "nebius-2"])
-        self.assertEqual([a[0] for a in asked][2:], ["nebius", "nebius-2"])
 
     def test_destroying_an_expired_box_books_it_with_its_reason_and_spares_one_resumed_meanwhile(self):
         class Prov:
