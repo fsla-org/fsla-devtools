@@ -38,13 +38,10 @@ MODAL_DPH, NEBIUS_DPH = 3.95 + 4 * 0.1419 + 32 * 0.024, 2.52
 
 
 class FakeProvider:
-    """A provider's interface without a provider: its booked cost at `dph`, its declared cold start, its caps."""
+    """A provider's interface without a provider: its booked cost at `dph`, its caps."""
 
-    def __init__(self, kind: str, dph: float, cold: float, stops: bool, avoids: dict, limits: dict | None = None,
-                 price: float | None = None):
-        self.kind, self.dph, self.cold_start_secs, self.stops, self.avoids = kind, dph, cold, stops, avoids
-        self.start_kinds = ({"create": "from_image", "resume": "resume_stopped"} if stops
-                            else {"create": "sandbox", "resume": None})
+    def __init__(self, kind: str, dph: float, stops: bool, limits: dict | None = None, price: float | None = None):
+        self.kind, self.dph, self.stops = kind, dph, stops
         self._limits, self._price = limits, price
 
     def cost(self, running_minutes, minutes):
@@ -89,22 +86,25 @@ class _Placement(unittest.TestCase):
         self.now = 1_800_000_000.0
         self.states: dict[str, tuple[dict | None, bool]] = {}
         self.fakes = {
-            "modal": FakeProvider("modal", MODAL_DPH, 175, False, {"kind": "sandbox", "volume_warm": True},
-                                  {"run": 20.0, "month": 30.0}),
-            "nebius": FakeProvider("nebius", NEBIUS_DPH, 320, True, {"kind": "resume_stopped"}),
+            "modal": FakeProvider("modal", MODAL_DPH, False, {"run": 20.0, "month": 30.0}),
+            "nebius": FakeProvider("nebius", NEBIUS_DPH, True),
         }
         self.started: list[tuple[str, list[str]]] = []
         self.configure()
 
     def configure(self, modal: dict | None = None, nebius: dict | None = None, **host):
+        """The router of a Modal and a Nebius entry, their constants configured: Modal's start and hold 175 s, a Nebius
+        box's 320 s."""
         executors = [
             {"modal": {"key_file": str(self.root / "modal.toml"), "book": str(self.root / "modal-book.json"),
-                       "log": str(self.root / "modal.log"), "ssh_key": str(self.root / "key"), **(modal or {})},
+                       "log": str(self.root / "modal.log"), "ssh_key": str(self.root / "key"),
+                       "start_secs": {"create": 175}, "idle_secs": 175, **(modal or {})},
              "platforms": ["h100", "h100_whole", "h100_quiet"]},
             {"nebius": {"key_file": str(self.root / "nebius.json"), "image": "fsla-box", "policy": "p",
                         "profile": "bench", "project": "project-1", "subnet": "s",
                         "book": str(self.root / "nebius-book.json"), "log": str(self.root / "nebius.log"),
-                        "ssh_key": str(self.root / "key"), **(nebius or {})},
+                        "ssh_key": str(self.root / "key"), "start_secs": {"create": 320, "resume": 320},
+                        "idle_secs": 320, **(nebius or {})},
              "platforms": ["h100", "h100_whole", "h100_clock", "h100_quiet"]},
         ]
         value = {"build_cache": str(self.root / "cache"), "agent_dir": fake_agent.locks_agent(self), "remote": "router",
@@ -480,15 +480,9 @@ class SecondBox(_Placement):
         lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
         self.assertEqual([r for r in map(json.loads, lines) if r["op"] == "affinity_lost"], [])
 
-    def test_each_box_holds_its_own_idle_hold_and_end(self):
+    def test_each_box_holds_its_entry_s_configured_idle_hold(self):
         self.warm("nebius-2", age=10.0)
-        a = self.placer._hold(self.placer.entries["NEBIUS_1"], self.placer._book(self.placer.entries["NEBIUS_1"]),
-                              self.states["nebius"][0])
-        self.assertEqual(set(self.placer.holds), {"nebius"})
-        self.placer._hold(self.placer.entries["NEBIUS_2"], self.placer._book(self.placer.entries["NEBIUS_2"]),
-                          self.states["nebius-2"][0])
-        self.assertEqual(set(self.placer.holds), {"nebius", "nebius-2"})
-        self.assertGreater(a, 0)
+        self.assertEqual([self.placer._hold(self.placer.entries[s]) for s in ("NEBIUS_1", "NEBIUS_2")], [320.0, 320.0])
 
 
 class Objective(_Placement):
@@ -556,9 +550,9 @@ class Objective(_Placement):
         self.assertEqual(placement.queue_wait(4, 9, [(110.0, 1)], 100.0), 10.0)
 
     def test_ties_go_to_the_config_s_order(self):
-        self.fakes["nebius"] = FakeProvider("nebius", MODAL_DPH, 175, True, {"kind": "resume_stopped"})
+        self.fakes["nebius"] = FakeProvider("nebius", MODAL_DPH, True)
         self.fakes["modal"]._limits = None
-        self.configure()
+        self.configure(nebius={"start_secs": {"create": 175, "resume": 175}, "idle_secs": 175})
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
 
     def test_a_step_s_recorded_runs_are_its_expected_run(self):
@@ -886,8 +880,7 @@ class Command(_Placement):
         self.assertEqual(placement.understood(batch, []), ["gpu: batch -- the cheapest money alone"])
         _, long = placement.idle_hold_flags(["--gpu_idle_hold_min=20"])
         self.assertEqual(placement.understood([], long),
-                         ["gpu: a box this command's steps run on is held 20 min (1200 s) after its last step "
-                          "(longer than the provider's usual most, 10 min)"])
+                         ["gpu: a box this command's steps run on is held 20 min (1200 s) after its last step"])
         self.assertEqual(placement.understood([], []), [])
 
     def test_the_hold_in_force_says_why_it_differs_from_the_ask(self):
@@ -1044,18 +1037,6 @@ class Timeout(unittest.TestCase):
             placement.urgency_flags(["--gpu_urgency_dph=soon"])
         self.assertIn("dollars an hour", str(refused.exception))
         self.assertEqual(placement.time_value({"headers": {"x-fsla-time-value": "0"}}), 0.0)
-
-
-class ColdStarts(unittest.TestCase):
-    def test_the_wait_and_the_billed_start_are_each_their_own_median_and_an_old_sample_is_its_wait(self):
-        avoids = {"kind": "resume_stopped"}
-        new = [{"kind": "resume_stopped", "secs": w, "billed_secs": b} for w, b in ((300, 250), (320, 260), (310, 270))]
-        self.assertEqual(placement.cold_medians(new, avoids, 999), (310, 260))
-        old = [{"kind": "resume_stopped", "secs": s} for s in (300, 320, 310)]
-        self.assertEqual(placement.cold_medians(old, avoids, 999), (310, 310))
-        self.assertEqual(placement.cold_medians(new[:2], avoids, 999), (999, 999))
-        other = [{"kind": "from_image", "secs": 50}] * 3 + [{"kind": "resume_stopped", "secs": 1, "new_environment": True}]
-        self.assertEqual(placement.cold_medians(other, avoids, 320), (320, 320))
 
 
 class Reconciliation(unittest.TestCase):
@@ -1497,7 +1478,8 @@ class _Desk(_Placement):
             {"nebius": {"key_file": str(self.root / "nebius.json"), "image": "fsla-box", "policy": "p",
                         "profile": "bench", "project": "project-1", "subnet": "s",
                         "book": str(self.root / "nebius-book.json"), "log": str(self.root / "nebius.log"),
-                        "ssh_key": str(self.root / "key")},
+                        "ssh_key": str(self.root / "key"), "start_secs": {"create": 320, "resume": 320},
+                        "idle_secs": 320},
              "platforms": ["h100", "sm86"]},
         ]
         value = declared({"port": 50351, "cache": [{"path": str(self.root / "tier"), "size_gb": 4}],
@@ -1721,8 +1703,8 @@ class MarginalMoney(_Placement):
     def test_a_step_inside_a_box_s_idle_window_pays_the_extension_of_its_idle_end(self):
         #: T118's finding: a step inside the idle window was free, though the minder restarts the hold after it -- a
         #: box kept up by a stream of steps was never charged its holds. Now: (new idle end - old idle end) x price
+        self.configure(nebius={"idle_secs": 300})
         self.warm("nebius", minutes=720, age=30)
-        self.placer.holds["nebius"] = (self.now, 300.0)
         self.placer.handle({"op": "done", "operation": "x", "scheduler": "NEBIUS_1", "outcome": "result",
                             "command_digest": "step-op-1", "duration_s": 100.0})
         option = self.placer.assess("NEBIUS_1", 600, "step-op-1", 30.0)
@@ -2035,65 +2017,30 @@ class QuietHost(_Placement):
 
 
 class StartKinds(unittest.TestCase):
-    PIN = "pin-fsla11"
+    """Blake (2026-12-10): "any constants of the provider is part of its configuration we need to tune properly"; "why
+    measure things". The start the placer would make is priced at its entry's configured seconds of its kind."""
 
-    def sample(self, kind, secs, pin=PIN, **more):
-        return {"kind": kind, "secs": secs, "billed_secs": secs - 25, **({"pin": pin} if pin else {}), **more}
-
-    def test_each_start_kind_is_its_own_median_and_a_sample_under_another_pin_or_none_is_dropped(self):
-        resumes = [self.sample("resume_stopped", s) for s in (100, 110, 120)]
-        creates = [self.sample("from_image", s) for s in (200, 210, 220)]
-        rebuilds = [self.sample("from_image", s, rebuilt=True) for s in (500, 520, 540)]
-        mixed = [*creates, *resumes, *rebuilds]
-        self.assertEqual(placement.start_medians(mixed, "resume_stopped", False, self.PIN), (110, 85))
-        self.assertEqual(placement.start_medians(mixed, "from_image", False, self.PIN), (210, 185))
-        self.assertEqual(placement.start_medians(mixed, "from_image", True, self.PIN), (520, 495))
-        #: today's placements.jsonl shape: two resumes from before the label (fsla.10's 220 s of staging) and one under .11
-        old = [{"kind": "resume_stopped", "secs": 355.3, "billed_secs": 330.4, "new_environment": False},
-               {"kind": "resume_stopped", "secs": 320.9, "billed_secs": 295.0, "new_environment": False}]
-        self.assertIsNone(placement.start_medians([*old, resumes[0]], "resume_stopped", False, self.PIN))
-        self.assertIsNone(placement.start_medians([*old, *resumes[:2]], "resume_stopped", False, "pin-fsla12"))
-        self.assertIsNone(placement.start_medians(old, "resume_stopped", False, self.PIN))
-
-    def placer(self, state, samples, rebuild, kinds=None):
-        from types import SimpleNamespace
-        provider = SimpleNamespace(cold_start_secs=320, start_kinds=kinds or box_nebius.Nebius.start_kinds)
-        book = SimpleNamespace(samples=lambda: samples)
-        placer = placement.Placer.__new__(placement.Placer)
-        with mock.patch("fsla_devtools.graph.gpu.rebuild_owed", return_value=rebuild), \
-                mock.patch("fsla_devtools.graph.gpu.worker_pin", return_value=self.PIN):
-            return placer._start_estimate({"kind": "nebius"}, provider, book, state)
+    def placer(self, kind, state, rebuild, start_secs=None):
+        settings = boxes.filled(boxes.schemas()[kind], {"start_secs": start_secs} if start_secs else {})
+        with mock.patch("fsla_devtools.graph.gpu.rebuild_owed", return_value=rebuild):
+            return placement.Placer._start_estimate({"kind": kind, "settings": settings}, state)
 
     def test_the_resume_the_create_and_the_rebuild_are_priced_apart_and_the_rebuild_where_it_would_be_triggered(self):
-        samples = [self.sample("resume_stopped", 100)] * 3 + [self.sample("from_image", 200)] * 3
+        kinds = {"create": 200, "resume": 100, "rebuild": 500}
         stopped = {"state": "stopped"}
-        self.assertEqual(self.placer(stopped, samples, False), (100, 75, "resume_stopped"))
-        self.assertEqual(self.placer(None, samples, False), (200, 175, "from_image"))
-        #: no rebuild sample of its own: the plain create's wait and the measured rebuild (T414: 245 s)
-        self.assertEqual(self.placer(None, samples, True),
-                         (200 + placement.IMAGE_REBUILD_SECS, 175 + placement.IMAGE_REBUILD_SECS,
-                          "from_image with an image rebuild"))
-        rebuilt = [*samples, *[self.sample("from_image", 500, rebuilt=True)] * 3]
-        self.assertEqual(self.placer(None, rebuilt, True), (500, 475, "from_image with an image rebuild"))
-        #: the pin moved under them all: the declared start, plus the rebuild where one is owed
-        gone = [{**c, "pin": "other"} for c in samples]
-        self.assertEqual(self.placer(stopped, gone, False)[:2], (320, 320))
-        self.assertEqual(self.placer(None, gone, True)[:2], (320 + placement.IMAGE_REBUILD_SECS,) * 2)
+        self.assertEqual(self.placer("nebius", stopped, False, kinds), (100, 100, "resume"))
+        self.assertEqual(self.placer("nebius", None, False, kinds), (200, 200, "create"))
+        self.assertEqual(self.placer("nebius", None, True, kinds), (500, 500, "rebuild"))
+        self.assertEqual(self.placer("nebius", stopped, True, kinds), (500, 500, "rebuild"))
+        #: a kind the entry names none of is its provider's default
+        self.assertEqual(self.placer("nebius", None, True, {"create": 200})[0], box_nebius.START_SECS["rebuild"])
 
-    def test_each_provider_s_start_is_priced_from_the_samples_of_its_own_kind(self):
-        """Blake (2026-12-10): "Your your fixes seem fine". Modal's samples are kind `sandbox`, which the placer never
-        read: its start was priced at its declared 94 s against a measured median of 127 s."""
-        modal = box_modal.Modal.start_kinds
-        sandboxes = [self.sample("sandbox", s, volume_warm=True) for s in (183, 114, 130, 114, 127)]
-        self.assertEqual(self.placer(None, sandboxes, False, modal), (127, 102, "sandbox"))
-        #: a sandbox is never resumed: a stopped state or Nebius's kinds change nothing for it
-        self.assertEqual(self.placer({"state": "stopped"}, sandboxes, False, modal)[0], 127)
-        self.assertEqual(self.placer(None, sandboxes, False, box_nebius.Nebius.start_kinds)[0], 320)
-        #: fewer than three of its own kind: its declared start
-        self.assertEqual(self.placer(None, sandboxes[:2], False, modal)[:2], (320, 320))
-        self.assertEqual(box_nebius.Nebius.start_kinds, {"create": "from_image", "resume": "resume_stopped"})
-        for provider in (box_nebius.Nebius, box_modal.Modal):
-            self.assertLessEqual({k for k in provider.start_kinds.values() if k}, set(boxes.START_KINDS))
+    def test_each_provider_s_start_is_its_own_kinds(self):
+        #: a sandbox is never resumed and saves no image: its one start, whatever the state or a rebuild
+        self.assertEqual(self.placer("modal", None, False), (130, 130, "create"))
+        self.assertEqual(self.placer("modal", {"state": "stopped"}, True), (130, 130, "create"))
+        self.assertEqual(set(box_modal.START_SECS), {"create"})
+        self.assertEqual(set(box_nebius.START_SECS), set(boxes.START_KINDS))
 
     def test_an_image_is_owed_a_rebuild_only_where_a_recorded_recipe_differs_from_the_recipe_now(self):
         from fsla_devtools.graph import gpu

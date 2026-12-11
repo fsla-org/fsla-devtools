@@ -45,7 +45,10 @@ What a provider may add (fsla_devtools.graph.gpu reads each where it is present)
 - `ends_idle`: the box ends itself after the idle hold (Modal's sandbox), else this machine's minder stops it
   (fsla_devtools.graph.gpu.mind).
 
-Every provider declares `cold_start_secs`, its measured cold start, the idle hold until its book records one (`hold`).
+A PROVIDER'S CONSTANTS ARE ITS CONFIGURATION (Blake, 2026-12-10: "any constants of the provider is part of its
+configuration we need to tune properly"; "why measure things"): its idle hold (`idle_secs`) and the seconds each kind of
+its starts takes (`start_secs`: a create, a resume of a stopped box, a start that rebuilds the image), each with the
+provider's own default, tuned in its entry; nothing is sampled (`hold`, `start_secs`).
 
 THE IDLE GUARD ON THE BOX (`IDLE_GUARD`): the box ends itself once no action is in flight and none began for its idle
 hold (written on the box at its start and at each change, `HOLD_FILE`) plus `IDLE_MARGIN_SECS`, whatever becomes of
@@ -62,7 +65,7 @@ import os
 import re
 import subprocess
 from collections.abc import Collection, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -80,19 +83,14 @@ class Box:
     running_since: float | None = None
     running_secs: float = 0.0
     phases: dict[str, float] = field(default_factory=dict)
-    #: THE COLD START'S KIND its provider's last `start` or `resume` made (its `START_KINDS`): a box of an image, one
-    #: resumed from stopped, a Modal sandbox
-    start_kind: str | None = None
-    #: WHEN ITS PROVIDER BEGAN BILLING IT at its last `start` or `resume`, as the provider declares it (a Nebius VM's
-    #: RUNNING, a Modal sandbox created): a cold start's `billing_begins`
-    billing_began: float | None = None
 
     def to_json(self) -> dict:
         return asdict(self)
 
     @classmethod
     def from_json(cls, data: dict) -> Box:
-        return cls(**data)
+        """The box a record holds: its fields, any other key of the record left out."""
+        return cls(**{f.name: data[f.name] for f in fields(cls) if f.name in data})
 
 
 @dataclass(frozen=True)
@@ -169,32 +167,31 @@ class Provider(Protocol):
 
 @dataclass(frozen=True)
 class Setting:
-    kind: str  #: str, path, int, float; `int?` an int that may be absent
+    #: str, path, int, float; `int?` an int that may be absent; `secs` an object of seconds by name, the default's names
+    #: alone, each given one replacing the default's (`filled`)
+    kind: str
     default: Any  #: None: required (an optional kind's: absent unless set)
     doc: str
 
 
-#: THE IDLE HOLD (Blake, 2026-11-29: a box holds idle about its measured cold start, and as that start goes down the
-#: hold comes down too; how it is measured and bounded, the coordinator's T91 amendments): every provider records each
-#: cold start it makes in its book's session, labelled by its kind (`START_KINDS`), and holds idle for the median of the
-#: last `COLD_STARTS` of the kind the hold avoids (its provider's `avoids`), none of a new environment; its provider's
-#: declared `cold_start_secs` until `HOLD_SAMPLES` exist; clamped to [`HOLD_MIN_SECS`, `idle_max_secs`]; never past the
-#: budget left or the box's lifetime (`hold`)
-COLD_STARTS = 5
-HOLD_SAMPLES = 3
-HOLD_MIN_SECS = 30
-#: A COLD START'S KINDS, as a provider's `start` and `resume` say (`Box.start_kind`): a Nebius box booted from the image
-#: family (`from_image`), one booted from an image this recipe has not prepared (`fresh`, found by
-#: fsla_devtools.graph.gpu.start), one resumed from stopped (`resume_stopped`); a Modal sandbox (`sandbox`, labelled
-#: with whether its Volume held the cache, `volume_warm`). A start is cold exactly when the provider's `start` or `resume`
-#: ran; a live worker reused records nothing. A sample whose environment's digest differs from the provider's previous
-#: one is labelled `new_environment` and never enters the median.
-START_KINDS = ("from_image", "fresh", "resume_stopped", "sandbox")
-HOLD_SETTINGS = {
-    "idle_secs": Setting("int?", None, "the idle hold in seconds, replacing the one from the cold starts and its clamp "
-                         "(the budget left and the box's lifetime still bound it)"),
-    "idle_max_secs": Setting("int", 600, "the idle hold's most, in seconds (its least is 30)"),
-}
+#: THE KINDS OF A START (`start_secs`'s names): a new box (`create`), a stopped box resumed (`resume`: a provider that
+#: stops its boxes), and either of them where the image is rebuilt first (`rebuild`: fsla_devtools.graph.gpu.rebuild_owed,
+#: a provider that saves images)
+START_KINDS = ("create", "resume", "rebuild")
+
+
+def hold_settings(idle_secs: int, start_secs: dict[str, int]) -> dict[str, Setting]:
+    """A PROVIDER'S CONSTANTS (Blake, 2026-12-10: "any constants of the provider is part of its configuration we need to
+    tune properly"), with its own defaults: its idle hold and its starts' seconds by kind (`START_KINDS`)."""
+    return {
+        "idle_secs": Setting("int", idle_secs, "the idle hold: the seconds a box stays up with no action before it is "
+                             "stopped or ends itself (the box's lifetime and the money left still bound it)"),
+        "start_secs": Setting("secs", start_secs, "the seconds each kind of start takes, from the ask to its first step "
+                              f"({', '.join(start_secs)}): the start's wait and its billed part in the placer's cost, "
+                              "and a start's worst case"),
+    }
+
+
 #: THE LAST BOX'S KEEP (T415, Blake 2026-12-03): the router ends a provider's last box once it has been STOPPED longer than
 #: this (a running box is never ended by it: it lives to its lifetime, `minutes`). A stopped Nebius VM bills its 100 GiB
 #: disk, $0.02 an hour; a new VM in place of a resume costs about 3 minutes of a running hour ($2.50 at the cap) for its
@@ -249,6 +246,12 @@ def invalid_settings(schema: dict[str, Setting], value: Any) -> str | None:
         return f"takes {sorted(schema)}: missing {missing}, unknown {unknown}"
     for k, v in value.items():
         kind = schema[k].kind.rstrip("?")
+        if kind == "secs":
+            names = sorted(schema[k].default)
+            if not isinstance(v, dict) or set(v) - set(names) or not all(
+                    isinstance(n, (int, float)) and not isinstance(n, bool) and n > 0 for n in v.values()):
+                return f"{k} is an object of positive seconds by {names}, got {v!r}"
+            continue
         ok = (isinstance(v, str) and bool(v)) if kind in ("str", "path") else \
             (isinstance(v, int) and not isinstance(v, bool) and v > 0) if kind == "int" else \
             (isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0)
@@ -258,22 +261,17 @@ def invalid_settings(schema: dict[str, Setting], value: Any) -> str | None:
 
 
 def filled(schema: dict[str, Setting], value: dict) -> dict:
-    """The settings with their defaults, paths' `~` expanded."""
+    """The settings with their defaults, paths' `~` expanded; a `secs` setting is its default's names, each given one
+    replacing the default's."""
     out = {k: s.default for k, s in schema.items() if s.default is not None} | value
+    out |= {k: {**schema[k].default, **value[k]} for k in value if k in schema and schema[k].kind == "secs"}
     return {k: (str(Path(v).expanduser()) if schema[k].kind.rstrip("?") == "path" else v) for k, v in out.items()}
 
 
-#: WHAT EVERY ACTION'S ENTRYPOINT MARKS on a box (bash, `@ROOT@` the box's root; under /run, so a boot clears it): its
-#: last action's start (`last-action`, the idle hold's clock) and, once, its first action's -- when it began and how
-#: long the worker staged its inputs (the age of its directory under the work root) -- the end of the box's cold start
-#: (fsla_devtools.graph.gpu.mind)
+#: WHAT EVERY ACTION'S ENTRYPOINT MARKS on a box (bash; under /run, so a boot clears it): its last action's start
+#: (`last-action`, the idle hold's clock: fsla_devtools.graph.gpu.mind and the box's own guard, `IDLE_GUARD`)
 MARKS = "/run/fsla-box"
-ACTION_MARKS = f"""(mkdir -p {MARKS}; touch {MARKS}/last-action
- if [ ! -e {MARKS}/first-action ]; then
-   op=${{PWD#@ROOT@/work/}}; op=@ROOT@/work/${{op%%/*}}; now=$(date +%s)
-   b=$(stat -c %W "$op" || echo 0); [ "$b" -gt 0 ] || b=$(stat -c %Y "$op" || echo "$now")
-   echo "$now $((now - b))" > {MARKS}/first-action
- fi) 2>/dev/null || true
+ACTION_MARKS = f"""(mkdir -p {MARKS}; touch {MARKS}/last-action) 2>/dev/null || true
 """
 
 #: A STEP'S OWN TIMEOUT on a box (bash, the action's entrypoint): a test's is REAPI's Action.timeout, which the worker
@@ -424,8 +422,8 @@ def _modules() -> dict:
 
 
 def schemas() -> dict[str, dict[str, Setting]]:
-    """Each provider kind's settings, with every provider's idle hold's (`HOLD_SETTINGS`)."""
-    return {kind: settings | HOLD_SETTINGS | STOPPED_SETTINGS | BOOK_SETTINGS | PLACEMENT_SETTINGS
+    """Each provider kind's settings (its own, its constants among them: `hold_settings`), with every provider's."""
+    return {kind: settings | STOPPED_SETTINGS | BOOK_SETTINGS | PLACEMENT_SETTINGS
             for kind, (settings, _) in _modules().items()}
 
 
@@ -442,21 +440,22 @@ def withheld(kind: str) -> tuple[str, ...]:
     return tuple(getattr(_modules().get(kind, (None, None))[1], "withholds", ()))
 
 
-def hold(cold: list[float], default: float, idle_secs: int | None = None, idle_max_secs: int = 600,
-         bound: float | None = None) -> int:
-    """THE IDLE HOLD in seconds: the median of the last `COLD_STARTS` cold starts (`cold`, of the kind the hold avoids),
-    the provider's declared `default` until `HOLD_SAMPLES` exist, clamped to [`HOLD_MIN_SECS`, `idle_max_secs`];
-    `idle_secs` where the machine config sets it, in their place; never past `bound` (the budget left, the box's
-    lifetime)."""
-    if idle_secs:
-        secs = float(idle_secs)
-    else:
-        recent = cold[-COLD_STARTS:]
-        secs = float(default) if len(recent) < HOLD_SAMPLES else median(recent)
-        secs = min(max(secs, HOLD_MIN_SECS), idle_max_secs)
+def hold(settings: dict, bound: float | None = None) -> int:
+    """THE IDLE HOLD in seconds: the provider's configured `idle_secs` (its settings filled), never past `bound` (the
+    money left, the box's lifetime)."""
+    secs = float(settings["idle_secs"])
     if bound is not None:
         secs = min(secs, bound)
     return max(0, int(round(secs)))
+
+
+def start_secs(settings: dict, resume: bool = False, rebuild: bool = False) -> tuple[float, str]:
+    """THE START a provider makes, its configured seconds and its kind (`START_KINDS`, as its settings filled name
+    them): a rebuild of the image where one is owed and the provider names one, else a resume of a stopped box where it
+    names one, else a create."""
+    kinds = settings["start_secs"]
+    kind = "rebuild" if rebuild and "rebuild" in kinds else "resume" if resume and "resume" in kinds else "create"
+    return float(kinds[kind]), kind
 
 
 def median(values: list[float]) -> float:
@@ -623,25 +622,6 @@ class Book:
             self._write(book)
         return record
 
-    def cold(self, avoids: dict) -> list[float]:
-        """The cold starts of the kind `avoids` names, oldest first, none of a new environment."""
-        return [c["secs"] for c in self.samples()
-                if not c.get("new_environment") and all(c.get(k) == v for k, v in avoids.items())]
-
-    def samples(self) -> list[dict]:
-        """Every cold start its sessions recorded (each session's `cold_starts`), oldest first: each its `kind`, `secs`
-        (the start's request to its first action beginning its command), `env` and labels."""
-        return [c for s in self.read()["sessions"] for c in s.get("cold_starts", [])]
-
-    def hold(self, default: float, settings: dict, avoids: dict, bound: float | None = None,
-             pending: list[dict] = ()) -> int:
-        """The provider's idle hold (`hold`) from the cold starts the hold avoids (`avoids`: the labels a sample
-        matches, `{"kind": "resume_stopped"}`), its sessions' then the open session's (`pending`, not yet booked), none
-        of a new environment; and its settings."""
-        cold = [c["secs"] for c in [*self.samples(), *pending]
-                if not c.get("new_environment") and all(c.get(k) == v for k, v in avoids.items())]
-        return hold(cold, default, settings.get("idle_secs"), settings.get("idle_max_secs", 600), bound)
-
     def publish(self, message: str) -> str:
         """The book committed in the git checkout that holds it, found from the book's own path (never the process's
         directory or a GIT_* variable: a booking made by a command running in another repository's worktree commits
@@ -687,8 +667,8 @@ def attribute(items: tuple | list, sessions: list[dict]) -> dict:
     """THE BILLED TOTAL BY SESSION: each part of a provider's report given to the one session it names (its VM, by the
     part's resource) or, naming none, the one session its interval overlaps (a session spans its booking's `date` less
     its `minutes`); a part that overlaps several or none stays `unattributed`. Each session's booked dollars beside its
-    billed ones, so a start's billing that begins earlier than its provider declares (`billing_begins`) shows as a
-    session billed above its booking. Nothing where the report gives no parts."""
+    billed ones, so a start's billing that begins earlier than its provider declares shows as a session billed above
+    its booking. Nothing where the report gives no parts."""
     if not items:
         return {}
     spans = []
@@ -740,13 +720,6 @@ def reprice(sessions: list[dict], attributed: list[dict]) -> int:
     return done
 
 
-def labelled(sample: dict, before: list[dict]) -> dict:
-    """A cold start `sample` labelled `new_environment` where its environment's digest (`env`) differs from the
-    provider's previous sample's (`before`, oldest first)."""
-    previous = next((c["env"] for c in reversed(before) if c.get("env")), None)
-    return {**sample, "new_environment": bool(sample.get("env") and previous and sample["env"] != previous)}
-
-
 def book(kind: str, settings: dict) -> Book:
     """A provider entry's spend book: its `book` path, or `books/<kind>.json` in the dev config's directory, made on
     first use with the entry's `ceiling` (a missing book with no ceiling refuses a start, `Book.read`)."""
@@ -775,10 +748,9 @@ def arm_watchdog(script: str, seconds: int, log: Path) -> int:
     return proc.pid
 
 
-__all__ = ["BOOK_SETTINGS", "COLD_STARTS", "DEADLINE", "DEADLINE_BIN", "END_FILE", "END_MARGIN_SECS", "HOLD_FILE",
-           "HOLD_MIN_SECS", "HOLD_SAMPLES", "HOLD_SETTINGS", "IDLE_GUARD", "IDLE_MARGIN_SECS", "PLACEMENT_SETTINGS",
-           "START_KINDS", "STOPPED_SETTINGS", "STEP_ENV", "STEP_TIMEOUT", "WORKER", "Billed", "Book", "Box", "Price",
-           "Provider",
+__all__ = ["BOOK_SETTINGS", "DEADLINE", "DEADLINE_BIN", "END_FILE", "END_MARGIN_SECS", "HOLD_FILE", "IDLE_GUARD",
+           "IDLE_MARGIN_SECS", "PLACEMENT_SETTINGS", "START_KINDS", "STOPPED_SETTINGS", "STEP_ENV", "STEP_TIMEOUT",
+           "WORKER", "Billed", "Book", "Box", "Price", "Provider",
            "Setting", "Status", "arm_watchdog", "attribute", "book", "box_end", "by_month", "deadline_script",
-           "end_line", "filled", "hold", "idle_guard", "invalid_settings", "labelled", "median", "provider", "reprice",
-           "schemas", "step_run", "withheld", "box_name"]
+           "end_line", "filled", "hold", "hold_settings", "idle_guard", "invalid_settings", "median", "provider",
+           "reprice", "schemas", "start_secs", "step_run", "withheld", "box_name"]

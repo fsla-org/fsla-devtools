@@ -1,13 +1,13 @@
-"""The provider's cache warm-up (fsla_devtools.graph.warmup, warm_store; gpu.warm and cold_start; box_modal.warm): a
+"""The provider's cache warm-up (fsla_devtools.graph.warmup, warm_store; gpu.warm; box_modal.warm): a
 workspace's pinned archives are its lock's wheels -- the most specific for CPython at the parse's version on linux x86_64,
 by the URLs the pip facts give their digests -- and its pins' archives (the CUDA toolkit's components by its manifest
 from Bazel's repository cache, the host toolchain's RPMs, a release); the front door's record is rewritten only when the
 locks change and a start warms what was recorded within its days; on the provider each archive is fetched by its URL,
 checked against its digest and unpacked, every file a blob at NativeLink's layout, an archive whose blobs are held is
-not fetched again, none is fetched past the store's bound, and a failure fails only its archive; the warm-up's window is
-out of the cold start's samples; a box warms before its worker starts, Modal its Volume from a sandbox of its own before
-the GPU sandbox, none when the Volume's markers name every archive, and the session's end drops a marker whose blob it
-evicted. No test reaches a network: the origins are files. `python -m unittest tests.test_warmup`"""
+not fetched again, none is fetched past the store's bound, and a failure fails only its archive; a box warms before its
+worker starts, Modal its Volume from a sandbox of its own before the GPU sandbox, none when the Volume's markers name
+every archive, and the session's end drops a marker whose blob it evicted. No test reaches a network: the origins are
+files. `python -m unittest tests.test_warmup`"""
 from __future__ import annotations
 
 import hashlib
@@ -295,30 +295,6 @@ class WarmStore(unittest.TestCase):
         (self.cas / "d2" / f"{'a' * 64}-5000-1").write_bytes(b"x" * 5000)
         out = self.run_warm(self.archives, max_bytes=4096)
         self.assertEqual((out["bound"], out["fetched"], out["fetched_bytes"]), (3, 0, 0))
-
-
-class ColdStart(unittest.TestCase):
-    def test_the_warm_up_s_window_is_out_of_the_cold_start(self):
-        now = time.time()
-        marks = gpu.read_marks(f"{int(now) - 10} 150\n{int(now) - 10}\n\n{int(now)}\n")
-        state = {"start": {"asked": now - 400, "billing_begins": now - 380}, "registered_at": now - 325}
-        plain = gpu.cold_start(state, marks)
-        state["start"]["warm"] = {"began": now - 370, "ended": now - 340}
-        warmed = gpu.cold_start(state, marks)
-        self.assertAlmostEqual(plain["secs"] - warmed["secs"], 30.0, delta=0.2)
-        self.assertAlmostEqual(plain["billed_secs"] - warmed["billed_secs"], 30.0, delta=0.2)
-        self.assertAlmostEqual(warmed["warm_secs"], 30.0, delta=0.2)
-        #: a warm-up before billing began (Modal's, before its sandbox) is out of the wait alone
-        state["start"]["warm"] = {"began": now - 399, "ended": now - 381}
-        before = gpu.cold_start(state, marks)
-        self.assertAlmostEqual(plain["secs"] - before["secs"], 18.0, delta=0.2)
-        self.assertAlmostEqual(before["billed_secs"], plain["billed_secs"], delta=0.2)
-        self.assertNotIn("warm_secs", plain)
-
-    def test_outside_takes_only_the_overlap(self):
-        self.assertEqual(warmup.outside(0, 100, None), 100)
-        self.assertEqual(warmup.outside(0, 100, {"began": 90, "ended": 130}), 90)
-        self.assertEqual(warmup.outside(0, 100, {"began": 200, "ended": 230}), 100)
 
 
 class _Recorded(_Machine):

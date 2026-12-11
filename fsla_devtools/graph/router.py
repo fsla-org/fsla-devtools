@@ -321,8 +321,9 @@ def _kind_invalid(kind: str, value: Any, settings: dict = SETTINGS) -> str | Non
 
 def _provider_invalid(kind: str, value: Any) -> str | None:
     """Why a provider entry's settings are refused here, or None: an object holding its `key_file` (the provider's
-    credentials, checked by existence and mode, never read) and its other settings, each a string or a number, then
-    held to the provider's own schema (`fsla_devtools.graph.boxes.schemas`: the box provider's settings)."""
+    credentials, checked by existence and mode, never read) and its other settings, each a string or a number (its
+    starts' seconds, `start_secs`, an object of them), then held to the provider's own schema
+    (`fsla_devtools.graph.boxes.schemas`: the box provider's settings)."""
     if not isinstance(value, dict):
         return f"{kind} is an object of its settings, got {value!r}"
     if not isinstance(value.get("key_file"), str) or not value["key_file"]:
@@ -340,8 +341,8 @@ def _provider_invalid(kind: str, value: Any) -> str | None:
         return (f"{kind}: sandbox names {false}, which its actions cannot hold (it holds {list(held) or 'none'}): a "
                 "declared feature is a guarantee")
     value = {k: v for k, v in value.items() if k != "sandbox"}
-    loose = sorted(k for k, v in value.items() if isinstance(v, bool) or not isinstance(v, (str, int, float))
-                   or v == "")
+    loose = sorted(k for k, v in value.items() if k != "start_secs" and (
+        isinstance(v, bool) or not isinstance(v, (str, int, float)) or v == ""))
     if loose:
         return f"{kind}'s settings are strings or numbers: {loose} are not"
     from fsla_devtools.graph import boxes

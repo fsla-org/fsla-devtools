@@ -17,7 +17,12 @@ its policy's cap -- plus the disk's `disk_dph`; else the cap itself, the estimat
 minute's disk, `capped` the same at the cap alone (what a session was once booked at).
 ITS BILLED TOTAL (`billed`) is a contract's billing export (`billing v1alpha1 one-time-export`, FOCUS 1.2 CSV: the
 BilledCost of the project's rows), where the settings name the contract (`billing_contract`); none without it. Its
-billing begins when the VM is RUNNING (`Box.billing_began`).
+billing begins when the VM is RUNNING.
+
+ITS CONSTANTS (`boxes.hold_settings`), each tuned in its entry: the idle hold `IDLE_SECS` and the starts `START_SECS`,
+measured under the worker of 2026-12-10 (NativeLink's release of digest 9baf1eaabe3e; each the median of the last five
+of its kind, the rebuild of its three): a create from the image 133 s, a resume of a stopped box 122 s, a start that
+rebuilds the image 374 s, from the ask to its first step; the idle hold a resume's, which it avoids.
 """
 from __future__ import annotations
 
@@ -28,7 +33,21 @@ import time
 from collections.abc import Collection
 from pathlib import Path
 
-from fsla_devtools.graph.boxes import Billed, Box, Preempted, Price, Setting, Status, arm_watchdog, box_name
+from fsla_devtools.graph.boxes import (
+    Billed,
+    Box,
+    Preempted,
+    Price,
+    Setting,
+    Status,
+    arm_watchdog,
+    box_name,
+    hold_settings,
+)
+
+#: ITS CONSTANTS' DEFAULTS (the module's docstring): its idle hold and its starts' seconds by kind
+IDLE_SECS = 122
+START_SECS = {"create": 133, "resume": 122, "rebuild": 374}
 
 SETTINGS = {
     "key_file": Setting("path", None, "the CLI profile's credentials file (its own config; checked by existence and "
@@ -54,6 +73,7 @@ SETTINGS = {
     "cli": Setting("path", "~/.local/bin/nebius", "the provider's CLI"),
     "billing_contract": Setting("str?", None, "the billing contract (its id) whose export reconciles the book; none: the "
                                 "book is not reconciled"),
+    **hold_settings(IDLE_SECS, START_SECS),
 }
 
 #: how long a billing export may take to be ready, seconds
@@ -92,14 +112,6 @@ def user_data(public_key: str) -> str:
 class Nebius:
     kind = "nebius"
     stops = True
-    #: THE MEASURED COLD START (T53's trial, 2026-11-29, fsla-scratch workflows/c7074ef4/gpu-t1-progress.md): a resume
-    #: 75 s from the ask to the worker registered, then its first run about 245 s longer than a warm one (288 s against
-    #: 43 s: the worker staging the environment's tree from its own disk) -- the idle hold until the book records one
-    cold_start_secs = 320
-    #: its idle hold avoids a resume: an idle box is stopped, and the next start resumes it
-    avoids = {"kind": "resume_stopped"}
-    #: the kinds its starts take (`boxes.START_KINDS`): a create from the image family, and a resume of a stopped box
-    start_kinds = {"create": "from_image", "resume": "resume_stopped"}
 
     def __init__(self, settings: dict):
         self.s = settings
@@ -267,8 +279,7 @@ class Nebius:
                        if i["metadata"].get("name") == name and i["metadata"]["id"] not in taken), None)
         if not vm:
             raise SystemExit(f"the create gave no VM (exit {code}): {(out + err)[:600]}")
-        box = Box(kind=self.kind, id=vm, name=name, created=started, phases={"created": round(time.time() - started, 1)},
-                  start_kind="from_image")
+        box = Box(kind=self.kind, id=vm, name=name, created=started, phases={"created": round(time.time() - started, 1)})
         box.phases["watchdog pid"] = arm_watchdog(self.watchdog_script(box), (minutes + 5) * 60,
                                                   Path(self.s["log"]).with_name("watchdog.log"))
         try:
@@ -319,9 +330,8 @@ class Nebius:
             address = self._address(record)
             if state == "RUNNING" and address:
                 box.address = address
+                #: a VM is billed from RUNNING
                 box.running_since = time.time()
-                #: a VM is billed from RUNNING: the cold start's billing_begins
-                box.billing_began = box.running_since
                 box.phases[phase] = round(time.time() - box.created, 1)
                 return box
             if state in ("STOPPED", "STOPPING", "ERROR", "DELETING") and (ran or why or time.time() - since > 120):
@@ -359,7 +369,6 @@ class Nebius:
     def resume(self, box: Box) -> Box:
         asked = time.time()
         code, out, err = self.cli("compute", "instance", "start", "--id", box.id, timeout=WAIT_SECS)
-        box.start_kind = "resume_stopped"
         if self.refused_for_capacity(code, out, err):
             raise Preempted(f"box {box.id} not resumed: Nebius refused the start for capacity (exit {code}: "
                             f"{' '.join((err or out).split())[-200:]})", box, capacity=True)

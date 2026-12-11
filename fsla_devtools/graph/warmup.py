@@ -22,8 +22,7 @@ THE WARM-UP ON THE PROVIDER (`program`: `warm_store.py` beside `rpm_root.py`, ru
 archive fetched from its URLs, checked against its digest, unpacked, every file a blob of the provider's own nearest
 store that outlives a box (the Nebius box's disk, the worker's CAS; Modal's Volume), at NativeLink's layout, before its
 worker starts; idempotent (an archive whose blobs the store holds is not fetched) and bounded (no archive past the
-store's bound). Its time is the start's `warm` window, kept out of the cold-start samples (`fsla_devtools.graph.gpu.
-cold_start`), so the idle hold never learns it.
+store's bound).
 """
 from __future__ import annotations
 
@@ -345,15 +344,5 @@ def report(text: str) -> dict | None:
     return None
 
 
-def outside(began: float, ended: float, warm: dict | None) -> float:
-    """The seconds of [began, ended] outside the warm-up's window (`warm`'s `began`..`ended`): a cold start's span with
-    the warm-up taken out."""
-    span = max(0.0, ended - began)
-    if not warm or warm.get("began") is None or warm.get("ended") is None:
-        return span
-    overlap = max(0.0, min(ended, warm["ended"]) - max(began, warm["began"]))
-    return max(0.0, span - overlap)
-
-
 __all__ = ["FOLDER", "WARM_DAYS", "archives", "locked", "manifest",
-           "outside", "pin_archives", "program", "record", "report", "wheel_rank", "wheels"]
+           "pin_archives", "program", "record", "report", "wheel_rank", "wheels"]

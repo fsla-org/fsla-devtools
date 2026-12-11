@@ -56,24 +56,21 @@ and its bound) runs before it is destroyed.
 THE WARM-UP (fsla_devtools.graph.warmup, `warm`): a cold start -- the provider makes or resumes the box -- has the
 provider fetch the workspaces' pinned archives from their origins, unpack them and store their files by digest in its
 own store before its worker starts (a box over ssh into its worker's CAS; Modal into its Volume from a sandbox of its
-own, before the GPU sandbox mounts it); its window is the start's `warm`, out of the cold start's samples.
+own, before the GPU sandbox mounts it).
 
-THE IDLE HOLD (Blake, 2026-11-29: a box holds idle about its measured cold start, and as that start goes down the hold
-comes down too): a start is cold exactly when its provider's `start` or `resume` runs; every start arms a minder on
-this machine (`mind`), which records its cold start (`cold_start`: the request to its first action beginning its
-command), labelled by its kind and environment (`boxes.START_KINDS`, `environment_digest`), and, for a box that does
-not end itself, stops it once no action ran for the hold: the median of the last five cold starts of the kind it avoids
-(`boxes.hold`; the provider's declared `cold_start_secs` until three exist), clamped to [30 s, `idle_max_secs`],
-`idle_secs` in its place, never past the box's lifetime or the money left (`hold_bound`). The session's record in the
-spend book carries its cold starts and its idle time. Modal's sandbox is given its hold at start and ends itself there.
+THE IDLE HOLD (Blake, 2026-12-10: "any constants of the provider is part of its configuration we need to tune
+properly"): every start arms a minder on this machine (`mind`), which, for a box that does not end itself, stops it once
+no action ran for the hold -- its entry's `idle_secs` (`boxes.hold`), never past the box's lifetime or the money left
+(`hold_bound`). Modal's sandbox is given its hold at start and ends itself there.
 
 THE LIFETIME: a start on demand (the router's placement) is for one step (`--for-secs`, its timeout), and is refused
-when the provider's spend book plus its worst case -- the cold start, the step and the idle hold, at the provider's
-booked price -- passes the ceiling (or the provider's own caps, `limits`); a start by hand, for its whole cap. The
-provider's watchdog ends the box at `minutes`, and the box holds its own `shutdown -h` at the same cap; `stop` keeps
-its disk where the provider bills a stopped box for its disk alone, and `start` resumes it; `destroy` books the
-session. One box a provider entry: `--provider KIND` names one, by default the router's first; each has its state
-(`machine.build_cache`'s `gpu/<kind>.json`), which the router's placement reads (a box up is a warm worker).
+when the provider's spend book plus its worst case -- the start (its entry's `start_secs` of its kind), the step and the
+idle hold, at the provider's booked price -- passes the ceiling (or the provider's own caps, `limits`); a start by hand,
+for its whole cap. The provider's watchdog ends the box at `minutes`, and the box holds its own `shutdown -h` at the
+same cap; `stop` keeps its disk where the provider bills a stopped box for its disk alone, and `start` resumes it;
+`destroy` books the session. One box a provider entry: `--provider KIND` names one, by default the router's first;
+each has its state (`machine.build_cache`'s `gpu/<kind>.json`), which the router's placement reads (a box up is a warm
+worker).
 """
 from __future__ import annotations
 
@@ -891,9 +888,8 @@ def warm(kind: str, provider: object, settings: dict, book: boxes.Book, address:
     """THE PROVIDER'S WARM-UP, a step of its start before its worker starts (fsla_devtools.graph.warmup): every
     archive the workspaces recorded (`warmup.manifest`) fetched from its origin by the box itself, over ssh at
     `address`, and stored by digest in its own store that outlives it -- the worker's CAS on its disk (`BOX_ROOT`), or
-    the provider's own (`warm_store`: Modal's Volume). Its window (`began`, `ended`) and what it did, for the start's
-    state and the cold start (`cold_start` takes it out); None where nothing is recorded. A failed warm-up fails no
-    start."""
+    the provider's own (`warm_store`: Modal's Volume). Its window (`began`, `ended`) and what it did; None where nothing
+    is recorded. A failed warm-up fails no start."""
     held = warmup.manifest()
     if not held["archives"]:
         return None
@@ -994,52 +990,28 @@ def registered(settings: dict, address: str, secs: int = 120, provider: object |
     return False
 
 
-# -- the cold start and the idle hold --------------------------------------------------------------------------------
+# -- the idle hold ---------------------------------------------------------------------------------------------------
 
 #: how often the minder reads a box's marks, seconds
 MIND_SECS = 15
 
 
 def marks_command() -> str:
-    """What the minder reads on a box: its first action's mark, its last action's time, whether an action is in its
-    work directory, and the box's clock."""
+    """What the minder reads on a box: its last action's time, whether an action is in its work directory, and the
+    box's clock."""
     m = boxes.MARKS
     #: one line a mark, whatever newline each command ends in (`$(...)` drops it)
-    return (f"echo \"$(cat {m}/first-action 2>/dev/null)\"; echo \"$(stat -c %Y {m}/last-action 2>/dev/null)\"; "
+    return (f"echo \"$(stat -c %Y {m}/last-action 2>/dev/null)\"; "
             f"echo \"$(ls -A {BOX_ROOT}/work 2>/dev/null | head -1)\"; date +%s")
 
 
 def read_marks(text: str) -> dict:
-    """`marks_command`'s reply: `first` (its start and its inputs' staging, seconds, or None), `last` (or None),
-    `busy`, `now` (the box's clock), every time on this machine's clock."""
-    lines = (text.split("\n") + [""] * 4)[:4]
-    first, last, busy, now = (line.strip() for line in lines)
+    """`marks_command`'s reply: `last` (its last action's start, or None), `busy`, `now` (the box's clock), every time
+    on this machine's clock."""
+    lines = (text.split("\n") + [""] * 3)[:3]
+    last, busy, now = (line.strip() for line in lines)
     offset = time.time() - float(now) if now else 0.0
-    began = first.split()
-    return {"first": (float(began[0]) + offset, float(began[1])) if len(began) == 2 else None,
-            "last": float(last) + offset if last else None, "busy": bool(busy), "now": time.time()}
-
-
-def cold_start(state: dict, marks: dict) -> dict | None:
-    """A start's COLD START, by four times (this machine's clock): `asked` (its request), `billing_begins` (when its
-    provider began billing it, as the provider declares: `Box.billing_began`), `worker_ready` (its worker registered)
-    and `first_step` (its first step beginning its command: the worker ready plus that step's staging, so the wait for
-    work after a start by hand is not counted); `secs` the WAIT (asked to first step, the time value's) and
-    `billed_secs` the BILLED START (billing begins to first step, the money's: the wait where the provider declares no
-    billing start), each with the start's warm-up taken out (`warm_secs` beside them). None until the first action
-    began."""
-    asked = (state.get("start") or {}).get("asked")
-    if not marks["first"] or not state.get("registered_at") or not asked:
-        return None
-    first = state["registered_at"] + marks["first"][1]
-    billing = (state.get("start") or {}).get("billing_begins") or asked
-    #: THE WARM-UP'S WINDOW is not the cold start's (fsla_devtools.graph.warmup): it runs once a lock changes, and an
-    #: idle hold that learnt it would hold every box for it
-    warm = (state.get("start") or {}).get("warm")
-    return {"asked": round(asked, 1), "billing_begins": round(billing, 1), "worker_ready": round(state["registered_at"], 1),
-            "first_step": round(first, 1), "secs": round(warmup.outside(asked, first, warm), 1),
-            "billed_secs": round(warmup.outside(billing, first, warm), 1),
-            **({"warm_secs": round(warm["ended"] - warm["began"], 1)} if warm else {})}
+    return {"last": float(last) + offset if last else None, "busy": bool(busy), "now": time.time()}
 
 
 def write_hold(settings: dict, address: str, hold: int) -> bool:
@@ -1061,26 +1033,6 @@ def _arm_minder(name: str) -> int:
         proc = subprocess.Popen([sys.executable, "-m", "fsla_devtools.graph.gpu", "--provider", name, "mind"],
                                 stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env, start_new_session=True)
     return proc.pid
-
-
-def environment_digest(where: Path | None = None) -> str | None:
-    """THE ENVIRONMENT a start stages, by the digest of the locks of the workspace it runs in (its `requirements.lock`
-    and `MODULE.bazel.lock`, at the checkout's root): a cold start whose digest differs from its provider's previous
-    one stages a new environment (`boxes.labelled`). None outside a checkout holding either."""
-    import hashlib
-
-    done = subprocess.run(["git", "-C", str(where or Path.cwd()), "rev-parse", "--show-toplevel"], capture_output=True,
-                          text=True)
-    if done.returncode:
-        return None
-    root = Path(done.stdout.strip())
-    locks = [root / name for name in ("requirements.lock", "MODULE.bazel.lock") if (root / name).is_file()]
-    if not locks:
-        return None
-    digest = hashlib.sha256()
-    for lock in locks:
-        digest.update(lock.name.encode() + b"\0" + lock.read_bytes())
-    return digest.hexdigest()[:16]
 
 
 def priced_provider(kind: str, settings: dict) -> object:
@@ -1116,12 +1068,10 @@ def hold_bound(provider: object, settings: dict, book: boxes.Book, box: dict, mi
 
 
 def mind(kind: str | None = None) -> int:
-    """THE MINDER of a provider's box, from its start until it is down (`bazel --gpu start` arms it): it records the
-    start's cold start once its first action began its command (`cold_start`, in the box's state until its session is
-    booked); for a box that ends itself (`ends_idle`) it watches for its end and books it, clearing its state
-    (`settle_gone`); for one that does not, it stops it -- or destroys one its provider never stops -- once no action is
-    in flight and none began for the idle hold (`boxes.hold` of the cold starts its hold
-    avoids, the provider's `avoids`, bounded by `hold_bound`)."""
+    """THE MINDER of a provider's box, from its start until it is down (`bazel --gpu start` arms it): for a box that
+    ends itself (`ends_idle`) it watches for its end and books it, clearing its state (`settle_gone`); for one that does
+    not, it stops it -- or destroys one its provider never stops -- once no action is in flight and none began for the
+    idle hold (`boxes.hold`, its entry's `idle_secs`, bounded by `hold_bound`)."""
     from fsla_devtools.locks import host
 
     kind, settings, _, entry = _served(kind)
@@ -1151,8 +1101,7 @@ def mind(kind: str | None = None) -> int:
             return 0
         bound = hold_bound(provider, settings, book, state["box"], state.get("minutes") or settings["minutes"])
         asked = watch.asked(name)
-        hold = commanded(book.hold(provider.cold_start_secs, settings, provider.avoids, bound, state.get("cold_starts", [])),
-                         asked, bound)
+        hold = commanded(boxes.hold(settings, bound), asked, bound)
         if hold != said:
             #: the box's own guard holds the same hold, whatever becomes of this minder
             wrote = getattr(provider, "ends_idle", False) or write_hold(settings, state["box"]["address"], hold)
@@ -1178,19 +1127,6 @@ def mind(kind: str | None = None) -> int:
             boxlog.event("busy" if marks["busy"] else "idle", kind, box, state["box"].get("name", ""),
                          **({} if marks["busy"] else {"since": seen, "hold": hold}))
             shown, shown_busy = seen, marks["busy"]
-        if state.get("cold") is None and state.get("start"):
-            times = cold_start(state, marks)
-            if times is not None:
-                with host.file_lock(_lock(name), label="gpu mind"):
-                    state = read_state(name)
-                    if not state or state["box"]["id"] != box:
-                        return 0
-                    sample = boxes.labelled({**{k: v for k, v in state["start"].items() if k != "warm"}, **times,
-                                             "at": round(time.time())},
-                                            [*book.samples(), *state.get("cold_starts", [])])
-                    state["cold"], state["cold_starts"] = sample["secs"], [*state.get("cold_starts", []), sample]
-                    write_state(state, name)
-                print(f"gpu: the {name} box's cold start {sample}", flush=True)
         idle = time.time() - max(since, marks["last"] or 0.0)
         #: A COMMAND'S GPU STEPS STILL TO RUN (the machine scheduler's plans): a living command that has used this box
         #: and has planned steps not yet done that it serves -- its entry's platforms and the grants this box's agent
@@ -1231,8 +1167,6 @@ def mind(kind: str | None = None) -> int:
                 state = read_state(name)
                 if not up(state) or state["box"]["id"] != box:
                     return 0
-                #: the hold's time is running time, booked with the session; its share is named in the session
-                state["idle_secs"] = round(state.get("idle_secs", 0.0) + idle, 1)
                 #: the box's last use (the scaler keeps the most recently used box: `is_extra`)
                 state["last_used"] = round(time.time() - idle, 1)
                 write_state(state, name)
@@ -1242,15 +1176,13 @@ def mind(kind: str | None = None) -> int:
 
 def last_used(state: dict | None) -> float:
     """WHEN A BOX WAS LAST USED, for the scaler's down: its recorded `last_used` (the minder writes it where it stops or
-    destroys the box: the box's last action's begin), else its last cold start's first step, its worker's registration, its
-    creation. A box RUNNING is in use: now."""
+    destroys the box: the box's last action's begin), else its worker's registration, its creation. A box RUNNING is in
+    use: now."""
     if not state:
         return 0.0
     if state.get("state") == "running":
         return time.time()
-    first = [c.get("first_step") or 0.0 for c in state.get("cold_starts") or []]
-    return float(state.get("last_used") or max(first, default=0.0) or state.get("registered_at")
-                 or (state.get("box") or {}).get("created") or 0.0)
+    return float(state.get("last_used") or state.get("registered_at") or (state.get("box") or {}).get("created") or 0.0)
 
 
 def is_extra(name: str) -> bool:
@@ -1312,19 +1244,18 @@ def settle_gone(name: str, provider: object, settings: dict, box_id: str) -> boo
     return True
 
 
-def worst_minutes(provider: object, settings: dict, book: boxes.Book, minutes: int, for_secs: int | None) -> float:
-    """A start's worst case, minutes: for one step (`for_secs`, a start on demand) its cold start (the median wait of
-    the kind its hold avoids), the step and the idle hold after it -- the hold, the lease that ends the box, is bounded
-    and the box's own guard holds it -- never past the cap; by hand, the cap and its margin past it (a minute where the
-    provider ends the box itself, else five: its guest power-off, its watchdog)."""
+def worst_minutes(provider: object, settings: dict, minutes: int, for_secs: int | None, resume: bool = False,
+                  rebuild: bool = False) -> float:
+    """A start's worst case, minutes: for one step (`for_secs`, a start on demand) the start it makes (its entry's
+    `start_secs` of its kind, `boxes.start_secs`: a resume, a create, a rebuild of the image), the step and the idle hold
+    after it -- the hold, the lease that ends the box, is bounded and the box's own guard holds it -- never past the cap;
+    by hand, the cap and its margin past it (a minute where the provider ends the box itself, else five: its guest
+    power-off, its watchdog)."""
     margin = 1 if getattr(provider, "ends_at_cap", False) else 5
     if not for_secs:
         return minutes + margin
-    from fsla_devtools.graph import placement
-
-    wait, _ = placement.cold_medians(book.samples(), provider.avoids, provider.cold_start_secs)
-    hold = book.hold(provider.cold_start_secs, settings, provider.avoids)
-    return min(minutes + margin, (wait + for_secs + hold + boxes.IDLE_MARGIN_SECS) / 60.0)
+    wait, _ = boxes.start_secs(settings, resume, rebuild)
+    return min(minutes + margin, (wait + for_secs + boxes.hold(settings) + boxes.IDLE_MARGIN_SECS) / 60.0)
 
 
 #: A PREEMPTION IS RETRIED AT ONCE (T373, Blake 2026-12-02: spot boxes stay, made resumable): a start whose box the provider
@@ -1372,7 +1303,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
     minutes = minutes or settings["minutes"]
     book = boxes.book(kind, settings)
     limits = provider.limits() if hasattr(provider, "limits") else {}
-    worst = worst_minutes(provider, settings, book, minutes, for_secs)
+    worst = worst_minutes(provider, settings, minutes, for_secs, rebuild=rebuild_owed(entry, None))
     with host.file_lock(_lock(name), label="gpu start"):
         state = read_state(name)
         #: a stopped box its provider refused to resume for capacity: its record dropped, a new box below, the old one
@@ -1441,12 +1372,11 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             box.address = seen.address
         elif state and state.get("state") == "stopped":
             resumed = True
+            worst = worst_minutes(provider, settings, minutes, for_secs, resume=True, rebuild=rebuild_owed(entry, state))
             book.refuse(provider.cost(worst, worst), **limits)
             cold_now = True
             box = provider.resume(boxes.Box.from_json(state["box"]))
-            state["state"], state["box"], state["cold"] = "running", box.to_json(), None
-            state["start"] = {"kind": box.start_kind, "asked": asked, "billing_begins": box.billing_began,
-                              "env": environment_digest(), "pin": worker_pin()}
+            state["state"], state["box"] = "running", box.to_json()
             state["command"] = command
             _mark(state, "resumed, running")
         else:
@@ -1461,16 +1391,13 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
                 if gone.box is not None:
                     #: reclaimed while it booted: its record kept as stopped, so the retry resumes it
                     write_state({"kind": kind, "box": gone.box.to_json(), "state": "stopped", "platforms": names,
-                                 "tunnel": None, "minutes": minutes, "cold": None, "command": command}, name)
+                                 "tunnel": None, "minutes": minutes, "command": command}, name)
                 raise
             if orphan is not None:
                 with contextlib.suppress(BaseException):
                     provider.destroy(orphan)
             state = {"kind": kind, "box": box.to_json(), "state": "running", "platforms": names, "tunnel": None,
-                     "minutes": minutes, "cold": None, "command": command,
-                     "recipe": saved_recipe(kind),
-                     "start": {"kind": box.start_kind, "asked": asked, "billing_begins": box.billing_began,
-                               "env": environment_digest(), "pin": worker_pin()}}
+                     "minutes": minutes, "command": command, "recipe": saved_recipe(kind)}
         write_state(state, name)
         boxlog.event("start", kind, box.id, box.name, command=command, pid=pid, minutes=minutes,
                      resumed=resumed)
@@ -1496,15 +1423,10 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         #: (`boxes.END_FILE`, `boxes.DEADLINE`)
         end = box.created + (state.get("minutes") or minutes) * 60
         ssh(settings, box.address, f"shutdown -h +{minutes} >/dev/null 2>&1 || true; {boxes.end_line(end)}", 60)
-        if getattr(provider, "volume", None) and state.get("start") and state.get("cold") is None:
-            listed = ssh(settings, box.address, f"ls -A {provider.volume}/cas/d2 2>/dev/null | head -1", 60)
-            state["start"]["volume_warm"] = bool(listed.returncode == 0 and listed.stdout.strip())
         if hasattr(provider, "setup"):
             #: a box that ends itself holds the hold it is given now, bounded by its lifetime and the money
             bound = hold_bound(provider, settings, book, state["box"], minutes)
-            hold = commanded(book.hold(provider.cold_start_secs, settings, provider.avoids, bound,
-                                       state.get("cold_starts", [])),
-                             None if idle_hold is None else (idle_hold, time.time()), bound)
+            hold = commanded(boxes.hold(settings, bound), None if idle_hold is None else (idle_hold, time.time()), bound)
             done = ssh(settings, box.address, "bash -s", 120, stdin=provider.setup(BOX_ROOT, hold))
             if done.returncode:
                 raise SystemExit(f"gpu: the box's setup failed (exit {done.returncode}): {done.stderr[-600:]}")
@@ -1519,11 +1441,9 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             if not reach(settings, box.address):
                 raise SystemExit(f"gpu: the box {box.id} took no ssh key after its image was saved")
         if ssh(settings, box.address, prepared, 60).returncode:
-            if state.get("start") and state.get("cold") is None:
-                #: a box booted from an image this recipe has not prepared: its cold start, when it comes, is a fresh one
-                state["start"]["kind"] = "fresh"
-                #: and its warm-up is owed to the start that finds it prepared (it runs before the worker, never here)
-                state["start"]["warm_owed"] = cold_now or state["start"].get("warm_owed", False)
+            #: a box booted from an image this recipe has not prepared: its warm-up is owed to the start that finds it
+            #: prepared (it runs before the worker, never here)
+            state["warm_owed"] = cold_now or state.get("warm_owed", False)
             print("gpu: the box's image is not prepared by this recipe: `bazel --gpu prepare` runs it on the box",
                   file=sys.stderr)
             write_state(state, name)
@@ -1541,17 +1461,14 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             #: the box's own idle guard holds this hold from now, whatever becomes of this machine
             bound = hold_bound(provider, settings, book, state["box"], minutes)
             write_hold(settings, box.address, commanded(
-                book.hold(provider.cold_start_secs, settings, provider.avoids, bound, state.get("cold_starts", [])),
-                None if idle_hold is None else (idle_hold, time.time()), bound))
-        owed = bool(state.get("start") and state["start"].pop("warm_owed", False))
+                boxes.hold(settings, bound), None if idle_hold is None else (idle_hold, time.time()), bound))
+        owed = bool(state.pop("warm_owed", False))
         if cold_now or owed:
             #: THE WARM-UP on the box, before its worker starts (its store loads what is on its disk at its start); a
             #: start that stopped at an unprepared image owes it to this one (live, 2026-11-29: a fresh box from an
             #: image of an earlier recipe was prepared by hand and its worker started on a store nothing warmed)
-            warmed = warm(kind, provider, settings, book, box.address)
-            if warmed:
-                state["start"]["warm"] = warmed
-                write_state(state, name)
+            warm(kind, provider, settings, book, box.address)
+            write_state(state, name)
         #: NO ROUTER START HERE (T337): a start on demand is the router's own (its placer's child, the router's code), and
         #: a start by hand is the owner's code after the front door's `router.ensure` (`front_door.main`); box code that
         #: started the router would restart it from inside it, and ran the front door's hand-off under the router
@@ -1570,10 +1487,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         else:
             _mark(state, "worker registered")
             boxlog.event("ready", kind, box.id, box.name)
-            #: the cold start's clock: its start's request, the worker registered; its first action's staging ends it
-            #: (`mind`); a live worker reused (a tunnel reopened) is no cold start and records nothing
-            if state.get("start") and state.get("cold") is None:
-                state["registered_at"] = time.time()
+            state["registered_at"] = time.time()
         state["minder"] = _arm_minder(name)
         write_state(state, name)
     return 0
@@ -1693,24 +1607,12 @@ def _book_session(kind: str, settings: dict, provider: object, state: dict, box:
         **({"image": state["image"]} if state.get("image") else {}),
         **({"end": state["end"]} if state.get("end") else {}),
         **({"destroyed_for": state["destroyed_for"]} if state.get("destroyed_for") else {}),
-        **({"cold_starts": state["cold_starts"]} if state.get("cold_starts") else {}),
-        **({"idle_minutes": round(state["idle_secs"] / 60, 1)} if state.get("idle_secs") else {}),
         **({"buildbuddy": state["buildbuddy"]} if state.get("buildbuddy") else {})})
     boxlog.event("end", kind, box.id, box.name, minutes=round(minutes, 1), running_minutes=round(running, 1),
                  dollars=dollars, gone=gone, **({"by": "stopped_expiry", "reason": state["destroyed_for"]}
                                                  if state.get("destroyed_for") else {}))
     print(f"gpu: the book {book.path}: {book.publish(f'{kind} box {box.id}: its session booked')}", file=sys.stderr)
     return minutes, running, dollars, book
-
-
-def worker_pin() -> str | None:
-    """THE WORKER A START BRINGS UP, by the NativeLink release pinned (`pins/nativelink_pin.json`: the first 12 of its
-    asset digest): a start sample carries it (`pin`), and a sample under another stands for another staging
-    (fsla_devtools.graph.placement.start_medians)."""
-    try:
-        return str(pinned.read_pin("nativelink")["asset_sha256"])[:12]
-    except (OSError, KeyError, ValueError):
-        return None
 
 
 def image_note(kind: str) -> Path:
@@ -1793,12 +1695,9 @@ def refreshed(name: str, provider: object, settings: dict, names: list[str], sta
     pruned = provider.prune_images(settings["image"]) if hasattr(provider, "prune_images") else []
     resumed = provider.resume(box)
     state["box"], state["image"] = resumed.to_json(), made
-    #: THE START REBUILT THE IMAGE: its sample is of that kind (`placement.start_medians`), and the placer finds the image
-    #: and this box at the recipe now
+    #: THE START REBUILT THE IMAGE: the placer finds the image and this box at the recipe now
     state["recipe"] = recipe_digest_of(grants)
     note_image(box.kind, recipe_digest_of(grants))
-    if state.get("start"):
-        state["start"]["rebuilt"] = True
     _mark(state, "image saved")
     write_state(state, name)
     print(f"gpu: image {made} saved to family {settings['image']} (recipe {recipe_digest_of(grants)[:12]}); "
@@ -1869,7 +1768,7 @@ def main(argv: list[str]) -> int:
                    "(0: none; the router's placer passes it, `--gpu_idle_hold_min`): a box that ends itself is given it")
     p.add_argument("--pid", type=int, help="that command's front door's process, for the router's box log")
     p.add_argument("--for-secs", type=int, help="a start on demand for one step of this timeout: its worst case is the "
-                   "cold start, the step and the idle hold (the router's placement)")
+                   "start (its entry's start_secs), the step and the idle hold (the router's placement)")
     p = sub.add_parser("boxes", help="the boxes the router's log says are up now, with their state and idle time")
     p.add_argument("--json", action="store_true")
     sub.add_parser("price", help="the provider's price: its source of truth's, else its estimate, and the config's")
@@ -1884,7 +1783,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("image", help="stop the box and save its boot disk as an image of FAMILY (the warm image)")
     p.add_argument("family")
     sub.add_parser("prepare", help="run the prepared image's recipe on the running box")
-    sub.add_parser("mind", help="(armed by start) record the box's cold start and stop it after its idle hold")
+    sub.add_parser("mind", help="(armed by start) stop the box after its idle hold")
     p = sub.add_parser("ssh", help="run a command on the box as root")
     p.add_argument("command", nargs=argparse.REMAINDER)
     a = ap.parse_args(argv)

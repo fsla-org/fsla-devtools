@@ -49,8 +49,9 @@ THE RULE, for each step the router asks about (`Placer.place`):
    too -- counted like slots, in `MEMORY_UNIT_MB` units of the worker's part -- by the expected ends of the
    steps placed on it: 0 where they are free; a step placed and not ended past its expected end still holds its slots,
    queued again behind the others for its expected run (`overdue_ends`); a quiet step asks all of them, so its wait is
-   the executor's drain, and it holds the executor full while it runs), the start's wait (0 on a warm worker, else the
-   median of its cold starts' waits: asked to first step), THE DATA MOVEMENT (the inputs none of the executor's reads
+   the executor's drain, and it holds the executor full while it runs), the start's wait (0 on a warm worker, else
+   the start its provider would make, its entry's configured seconds of that kind: `boxes.start_secs`, a resume, a
+   create, a rebuild of the image), THE DATA MOVEMENT (the inputs none of the executor's reads
    holds, which the presence rule copies before the step goes there: their bytes at `cache_reach.copy_rate`) and the
    expected run (the step's
    recorded durations' median, else for CPU work the recent CPU steps' median of its program on that executor (a test's
@@ -61,8 +62,8 @@ THE RULE, for each step the router asks about (`Placer.place`):
    plan's price of the run and of the copy's transfer; a warm box only the time the step extends its life -- its idle
    end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
    ends, or its last activity, plus its idle hold, never before now), each within its cap -- at its price, a cold one
-   its start's billed part (billing begins to first step) and the run (`price`, the provider's source of truth, cached a
-   day, at the provider's own price). The smallest wins; ties go to the
+   its start (its configured seconds) and the run (`price`, the provider's source of truth, cached a day, at the
+   provider's own price). The smallest wins; ties go to the
    routes' order (the desk, BuildBuddy, then the machine config's). A provider that must start is started
    on demand (`bazel --gpu start`, detached), for a GPU step alone: CPU work goes to a box already up.
 3. NOTHING LEFT: the router refuses the step at dispatch, naming each executor's reason.
@@ -79,8 +80,7 @@ entrypoint; and each provider's book reconciled daily against its billed total w
 
 FAST ENOUGH FOR EVERY ACTION (the budget, workflows/c7074ef4/placement-all-progress.md): the placer reads no file on
 the dispatch path that has not changed (`_Cached`: the books and the boxes' states by their mtimes, the key files' rows
-for `KEY_SECS`), keeps the steps' durations in memory (`History`, written at most every `HISTORY_WRITE_SECS`) and the
-idle holds for `HOLD_SECS`.
+for `KEY_SECS`) and keeps the steps' durations in memory (`History`, written at most every `HISTORY_WRITE_SECS`).
 """
 from __future__ import annotations
 
@@ -186,10 +186,9 @@ DRAIN_SLACK_SECS = 60
 #: inside a drain of drain.log: 13:07, 13:19, 13:57, 14:10), and while a command's GPU steps wait in its batch (`_batch`, up
 #: to `HOLD_MAX_SECS`); an answer is otherwise from memory in well under a ms
 PLACE_ANSWER_SECS = max(DRAIN_SECS + DRAIN_SLACK_SECS, HOLD_MAX_SECS) + 30
-#: THE SPEED OF THE DISPATCH PATH: a key file's row is read again after this many seconds, an idle hold after this many,
-#: and the steps' durations are written at most this often
+#: THE SPEED OF THE DISPATCH PATH: a key file's row is read again after this many seconds, and the steps' durations are
+#: written at most this often
 KEY_SECS = 10
-HOLD_SECS = 60
 HISTORY_WRITE_SECS = 5
 #: the executors that are no box: the desk (its one worker, its cards in it) and BuildBuddy
 #: (fsla_devtools.graph.router.placed)
@@ -224,7 +223,7 @@ class Option:
     warm: bool = False
     #: the start this step would wait for, seconds (0 warm), and its billed part (0 where another step began it)
     start_wait: float = 0.0
-    #: the start the wait is of (`_start_estimate`): its kind, with an image rebuild where one is priced
+    #: the start the wait is of (`_start_estimate`): its kind (`boxes.START_KINDS`)
     start_kind: str = ""
     start_billed: float = 0.0
     #: the wait for a slot that fits it, after the worker is ready
@@ -486,7 +485,7 @@ def _header_of(flags: list[str], header: str) -> float | None:
 def understood(urgency: list[str], hold: list[str]) -> list[str]:
     """The lines the front door prints for the flags it took (`urgency_flags`' and `idle_hold_flags`' results): what
     each was understood as, in words and in both units."""
-    from fsla_devtools.graph import boxes, boxlog
+    from fsla_devtools.graph import boxlog
 
     lines = []
     dph = _header_of(urgency, TIME_VALUE_HEADER)
@@ -495,9 +494,7 @@ def understood(urgency: list[str], hold: list[str]) -> list[str]:
                      else f"gpu: this command's time is valued at ${dph:.2f} an hour")
     secs = _header_of(hold, IDLE_HOLD_HEADER)
     if secs is not None:
-        most = boxes.HOLD_SETTINGS["idle_max_secs"].default
         lines.append(f"gpu: a box this command's steps run on is held {span(secs)} after its last step"
-                     + (f" (longer than the provider's usual most, {most / 60:g} min)" if secs > most else "")
                      + (f" (none asked: the router still settles {boxlog.ZERO_HOLD_SECS} s between a command's steps)"
                         if secs == 0 else ""))
     return lines
@@ -595,46 +592,6 @@ def queue_wait(capacity: int, need: int, held: list[tuple[float, int]], ready: f
         if capacity - used >= need:
             return end - ready
     return 0.0
-
-
-def cold_medians(samples: list[dict], avoids: dict, default: float) -> tuple[float, float]:
-    """A provider's start, seconds: the median wait (asked to first step) and the median billed part (billing begins to
-    first step) of its last cold starts of the kind its idle hold avoids, none of a new environment; its declared cold
-    start until `boxes.HOLD_SAMPLES` exist. A sample from before the split (one number) is its wait, and its billed part
-    the same (never less)."""
-    from fsla_devtools.graph import boxes
-
-    kept = [c for c in samples if not c.get("new_environment") and all(c.get(k) == v for k, v in avoids.items())]
-    kept = kept[-boxes.COLD_STARTS:]
-    if len(kept) < boxes.HOLD_SAMPLES:
-        return float(default), float(default)
-    return (boxes.median([float(c["secs"]) for c in kept]),
-            boxes.median([float(c.get("billed_secs", c["secs"])) for c in kept]))
-
-
-#: WHAT AN IMAGE REBUILD ADDS TO A START (T414's measure, 2026-12-03: 535 s to a first step against 261 s, 245 s of it the
-#: start's re-preparing and saving the image after a pin moved the recipe): the cost priced where the placer's choice
-#: would trigger it and no sample of its own kind exists
-IMAGE_REBUILD_SECS = 245.0
-
-
-def start_medians(samples: list[dict], kind: str, rebuilt: bool, pin: str | None) -> tuple[float, float] | None:
-    """A start KIND's wait and billed part, medians of its last `boxes.COLD_STARTS` samples of that kind alone: `kind` (a
-    resume of a stopped box `resume_stopped`, a create from the image `from_image`) with or without the image rebuild
-    (`rebuilt`: the start re-prepared and saved its image), none of a new environment. A SAMPLE FROM BEFORE A WORKER
-    CHANGE IS DROPPED, never decayed: a sample stands for the start under the NativeLink release it ran (`pin`, its
-    asset digest), and one under another -- or labelled none, from before the label -- timed a different staging (T414:
-    220 s of copies under fsla.10, a hardlink of each executable input under fsla.11), so no weight of it is right;
-    the kind waits for `boxes.HOLD_SAMPLES` of its own under the pin, then None (the caller's default)."""
-    from fsla_devtools.graph import boxes
-
-    kept = [c for c in samples if not c.get("new_environment") and c.get("kind") == kind
-            and bool(c.get("rebuilt")) == rebuilt and (pin is None or c.get("pin") == pin)]
-    kept = kept[-boxes.COLD_STARTS:]
-    if len(kept) < boxes.HOLD_SAMPLES:
-        return None
-    return (boxes.median([float(c["secs"]) for c in kept]),
-            boxes.median([float(c.get("billed_secs", c["secs"])) for c in kept]))
 
 
 class History:
@@ -1021,7 +978,6 @@ class Placer:
         self.boxes: dict[str, tuple[float, dict | None, bool]] = {}
         self.log_file: Any = None
         self.left = 0
-        self.holds: dict[str, tuple[float, float]] = {}
         self.lock = threading.RLock()
         #: set while the router admits new steps; cleared by a drain (`drain`), when `place` holds a first attempt
         self.admitting = threading.Event()
@@ -1080,10 +1036,9 @@ class Placer:
     def reload(self) -> bool:
         """THE MACHINE CONFIG READ AGAIN where its file changed (`watch`): the executors' settings -- a provider's prices,
         caps and book, BuildBuddy's plan, the desk's slots, the copy rates, the time value -- replaced in place, the
-        steps placed and the starts, faults and history kept; the cached prices of a provider and its hold
-        read again. The executors themselves are the router's NativeLink's: a config that adds or drops one restarts the
-        router (`router.ensure`), and an executor this NativeLink does not route to is never asked about. Whether it
-        read the config again."""
+        steps placed and the starts, faults and history kept; the cached prices of a provider read again. The executors
+        themselves are the router's NativeLink's: a config that adds or drops one restarts the router (`router.ensure`),
+        and an executor this NativeLink does not route to is never asked about. Whether it read the config again."""
         from fsla_devtools.graph import router
 
         held = self.watched
@@ -1107,7 +1062,6 @@ class Placer:
             return False
         self.routing, self.entries = routing, entries
         self._derived(routing)
-        self.holds.clear()
         self.reserved.indexes.clear()
         self.keys.clear()
         self._log("reload", {"config": str(self.watch), "executors": list(entries)})
@@ -1135,30 +1089,18 @@ class Placer:
             self.boxes[name] = held
         return held[1], held[2]
 
-    def _start_estimate(self, entry: dict, provider: object, book: object, state: dict | None) -> tuple[float, float, str]:
-        """THE START THE PLACER WOULD MAKE, its wait and billed part, from the samples of its own kind (`start_medians`)
-        under the worker's present pin: a resume where the box is stopped, else a create from the image; the image
-        REBUILD (`gpu.rebuild_owed`: the image or the box was prepared by another recipe than the one now) priced where
-        it would be triggered -- its own samples, else the plain start's and `IMAGE_REBUILD_SECS`."""
-        from fsla_devtools.graph import gpu
+    @staticmethod
+    def _start_estimate(entry: dict, state: dict | None) -> tuple[float, float, str]:
+        """THE START THE PLACER WOULD MAKE, its wait and billed part, its entry's configured seconds of its kind
+        (`boxes.start_secs`, Blake 2026-12-10: "any constants of the provider is part of its configuration we need to
+        tune properly"): a resume where the box is stopped and the provider resumes, else a create; a rebuild of the
+        image where one is owed (`gpu.rebuild_owed`: the image or the box was prepared by another recipe than the one
+        now) and the provider names one."""
+        from fsla_devtools.graph import boxes, gpu
 
         stopped = bool(state and state.get("state") == "stopped")
-        #: THE KIND IS ITS PROVIDER'S OWN (`start_kinds`: Nebius's a resume and a create from the image, Modal's a sandbox,
-        #: which it never resumes), so each provider's measured starts are the ones that price its start
-        kinds = provider.start_kinds
-        kind = (kinds.get("resume") if stopped else None) or kinds["create"]
-        rebuild = gpu.rebuild_owed(entry, state)
-        pin = gpu.worker_pin()
-        samples = [*book.samples(), *((state or {}).get("cold_starts") or [])]
-        default = float(provider.cold_start_secs)
-        label = kind + (" with an image rebuild" if rebuild else "")
-        if rebuild:
-            own = start_medians(samples, kind, True, pin)
-            if own:
-                return own[0], own[1], label
-        plain = start_medians(samples, kind, False, pin) or (default, default)
-        extra = IMAGE_REBUILD_SECS if rebuild else 0.0
-        return plain[0] + extra, plain[1] + extra, label
+        secs, kind = boxes.start_secs(entry["settings"], stopped, gpu.rebuild_owed(entry, state))
+        return secs, secs, kind
 
     def _starting(self, name: str) -> bool:
         proc = self.starts.get(name)
@@ -1212,20 +1154,12 @@ class Placer:
             return f"unhealthy for {FAULT_SECS} s after a fault {self.now() - fault[0]:.0f} s ago: {fault[1]}"
         return None
 
-    def _hold(self, entry: dict, book: Any, state: dict) -> float:
-        """A warm box's idle hold, seconds (the minder's, `gpu.mind`), read again after `HOLD_SECS`."""
-        name = entry["name"]
-        held = self.holds.get(name)
-        if held is None or self.now() - held[0] >= HOLD_SECS:
-            provider = entry["provider"]
-            try:
-                hold = float(book.hold(provider.cold_start_secs, entry["settings"], provider.avoids, None,
-                                       state.get("cold_starts", [])))
-            except (OSError, SystemExit, ValueError, KeyError):
-                hold = float(provider.cold_start_secs)
-            held = (self.now(), hold)
-            self.holds[name] = held
-        return held[1]
+    @staticmethod
+    def _hold(entry: dict) -> float:
+        """A warm box's idle hold, seconds: its entry's `idle_secs` (the minder's, `gpu.mind`)."""
+        from fsla_devtools.graph import boxes
+
+        return float(boxes.hold(entry["settings"]))
 
     # -- one executor's answer -------------------------------------------------------------------------------------
 
@@ -1427,7 +1361,7 @@ class Placer:
             out.why = "its box is not up: CPU work goes to a box already up, never one started for it"
             return out
         lifetime = settings["minutes"] * 60.0
-        wait, billed, out.start_kind = self._start_estimate(entry, provider, book, state)
+        wait, billed, out.start_kind = self._start_estimate(entry, state)
         #: the steps placed on this box; its provider's book is held by every box's (`max_boxes`)
         held = list(self.reserved.by_scheduler.get(entry["scheduler"], {}).values())
         elsewhere = [r for r in self.reserved.by_kind.get(kind, {}).values() if r.scheduler != entry["scheduler"]]
@@ -1534,7 +1468,7 @@ class Placer:
             busy = max([self.last_end.get(name, state.get("registered_at") or box["created"]),
                         *(r.end for r in held)])
             cap_end = box["created"] + (state.get("minutes") or settings["minutes"]) * 60.0
-            hold = self._hold(entry, book, state)
+            hold = self._hold(entry)
             idle_end = min(max(now, busy + hold), cap_end)
             new_end = min(max(idle_end, begin + out.expected + hold), cap_end)
             out.extends = max(0.0, new_end - idle_end)
@@ -2293,7 +2227,7 @@ __all__ = ["BUILDBUDDY", "COMMAND_HEADER", "CPU_CLASS", "GPU_CLASS", "DEFAULT_ST
            "IDLE_HOLD_HEADER", "MAX_RETRIES", "Option", "PID_HEADER", "PLAN_MAX_SECS", "Placer", "Plan", "Prices", "QUIET",
            "ROUTER_COMMAND",
            "SOCKET", "Step", "DRAIN_SECS", "PLACE_ANSWER_SECS", "ask",
-           "TIME_VALUE_HEADER", "IMAGE_REBUILD_SECS", "cold_medians", "start_medians", "command_flags", "idle_hold_flags",
+           "TIME_VALUE_HEADER", "command_flags", "idle_hold_flags",
            "needs_of", "offers_of", "TEST_PROGRAM",
            "overdue_ends", "pid_alive", "program_class", "queue_wait", "reconcile", "serve", "socket_path", "spawn",
            "step_timeout", "time_value", "urgency_flags"]
