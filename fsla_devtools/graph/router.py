@@ -1043,7 +1043,8 @@ def nativelink_config(router: dict) -> dict:
     bb, bb_name = tier(router), tier_name(router)
     if bb:
         address, headers = bb.get("endpoint", BUILDBUDDY), {HEADER: _key(bb["key_file"])}
-        grpc = {"instance_name": "", "endpoints": [_endpoint(address)], "headers": headers}
+        grpc = {"instance_name": "", "endpoints": [_endpoint(address)], "headers": headers,
+                "connections_per_endpoint": cache_reach.BUILDBUDDY_CONNECTIONS}
         stores.append({"name": cache_reach.tier_store(bb_name),
                        **cache_reach.health(bb_name, {"grpc": {**grpc, "store_type": "cas"}})})
         stores.append({"name": BUILDBUDDY_AC, **cache_reach.health(f"{bb_name} ac", {"completeness_checking": {

@@ -337,10 +337,16 @@ class NativeLinkConfig(Machine):
     def test_bazel_s_cas_is_the_desk_s_tiers_nearest_first_each_behind_its_health_never_writing_buildbuddy(self):
         stores = self.stores(self.routed())
         ssd, hdd, bb = (stores[f"TIER_{n}"]["health"] for n in ("SSD", "HDD", "BUILDBUDDY"))
-        self.assertEqual((ssd["name"], ssd["timeout_s"], ssd["recheck_s"]), ("ssd", 30, 30))
+        self.assertEqual((ssd["name"], ssd["timeout_s"], ssd["recheck_s"]), ("ssd", 120, 30))
         self.assertEqual(ssd["backend"]["filesystem"]["content_path"], f"{self.root / 'ssd'}/cas")
         self.assertEqual(hdd["backend"]["filesystem"]["eviction_policy"]["max_bytes"], 99 * router.GIB)
         self.assertEqual(bb["backend"]["grpc"]["endpoints"][0]["address"], router.BUILDBUDDY)
+        #: the fork lends a connection to one call at a time: BuildBuddy's CAS and AC each hold several, so a burst of
+        #: large existence checks does not queue on one
+        self.assertEqual(bb["backend"]["grpc"]["connections_per_endpoint"], cache_reach.BUILDBUDDY_CONNECTIONS)
+        self.assertGreater(cache_reach.BUILDBUDDY_CONNECTIONS, 1)
+        ac = stores[router.BUILDBUDDY_AC]["health"]["backend"]["completeness_checking"]["backend"]["grpc"]
+        self.assertEqual(ac["connections_per_endpoint"], cache_reach.BUILDBUDDY_CONNECTIONS)
         #: the desk reads ssd, hdd, buildbuddy and writes ssd and hdd: a union, a read filling this machine's tiers
         self.assertEqual(stores["CAS"]["fast_slow_union"], {
             "fast": {"ref_store": {"name": "TIER_SSD"}}, "fast_direction": "both", "slow_direction": "both",

@@ -26,7 +26,7 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config, pinned
-from fsla_devtools.graph import box_nebius, box_sandbox, boxctl, boxes, boxlog, gpu, platforms, router, spend
+from fsla_devtools.graph import box_nebius, box_sandbox, boxctl, boxes, boxlog, cache_reach, gpu, platforms, router, spend
 
 IDENT = "NVIDIA H100 80GB HBM3 / 580"
 SHARED = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [],
@@ -249,6 +249,7 @@ class Configs(_Box):
                           "slow_direction": "read_only"})
         self.assertEqual(last["slow"]["health"]["name"], "buildbuddy")
         direct = last["slow"]["health"]["backend"]["grpc"]
+        self.assertEqual(direct["connections_per_endpoint"], cache_reach.BUILDBUDDY_CONNECTIONS)
         self.assertEqual(direct["endpoints"], [{"address": router.BUILDBUDDY, "tls_config": {"use_native_roots": True}}])
         #: the key's place holds its file's path, never the key
         self.assertEqual(direct["headers"], {router.HEADER: f"@@KEY:{key}@@"})

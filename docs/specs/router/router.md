@@ -117,7 +117,7 @@ era (`FSLA_DEV_CONFIG` naming a folder its devtools reads, e.g. `"remote": "loca
 **The stores** are derived from [the reach table](#the-reach-table) (`fsla_devtools.graph.cache_reach`): Bazel's CAS is
 the desk's tiers nearest first, a union, a read filling this machine's tiers; its AC the local AC tier over
 BuildBuddy's behind a completeness check (a bare grpc AC store answers no size, so it fills no faster tier); every
-tier behind its health state; the BuildBuddy scheduler forwards with the key header of Bazel's own request.
+tier behind its health state; BuildBuddy's CAS and AC stores each hold `cache_reach.BUILDBUDDY_CONNECTIONS` connections, because the fork lends a connection to one call at a time, so a burst of the survey's large existence checks (one FindMissingBlobs over every input of an action) runs that many at once, not queued on one connection past the health timeout; the BuildBuddy scheduler forwards with the key header of Bazel's own request.
 
 **The routes** (Blake, 2026-11-29: a platform-routing scheduler in our own NativeLink fork): the instance's scheduler is
 the fork's `platform_router`, which sends each action by its platform properties to a named child scheduler
@@ -179,11 +179,11 @@ directly where it reads it). Every chain is a union (the fork's `fast_slow_union
 present.
 
 **Health** (Blake, 2026-11-29: best-effort is just health, for every tier and provider): every shared tier sits behind
-its health state (the fork's `health` store, `cache_reach.HEALTH`): a call it fails, or one that moves nothing for 30 s,
+its health state (the fork's `health` store, `cache_reach.HEALTH`): a call it fails, or one that moves nothing for 120 s (`timeout_s`),
 takes it down, and while down it is absent to every call at once -- nothing present in it, a read NotFound, a write
-drained and skipped, never replayed -- while a probe in the background asks it every 30 s; when it answers it rejoins
+drained and skipped, never replayed -- while a probe in the background asks it every `recheck_s` (30 s); when it answers it rejoins
 as it is, with no resync (content addressing: it can only lack blobs). So FindMissingBlobs, GetActionResult, an upload
-and a box's read never fail, and wait at most 30 s once, because BuildBuddy, or any one tier, is unreachable; the router's log says when a tier goes down (`health: the tier is down`) and comes back. A provider whose
+and a box's read never fail, and wait at most 120 s once, because BuildBuddy, or any one tier, is unreachable; the router's log says when a tier goes down (`health: the tier is down`) and comes back. A provider whose
 executors are down is absent from placement ([placement](placement.md#placement): a fault leaves it unhealthy), and BuildBuddy's
 executor down refuses its actions UNAVAILABLE within `child_timeout_s`.
 
@@ -313,6 +313,8 @@ of a Nebius box alone, for a shared and an exclusive H100 platform ([GPU boxes](
 
 ## Why
 
-Blake (2026-12-10): "Can we raise the 10 seconds to 30". A tier's existence check answered nothing within the health timeout eight times in ten minutes, and each time every compile placed while the tier was down went to the desk; the timeout is 30 s.
+Blake (2026-12-10): "Can we raise the 10 seconds to 30". A tier's existence check answered nothing within the health timeout eight times in ten minutes, and each time every compile placed while the tier was down went to the desk; the timeout was raised to 30 s.
 
 Blake (2026-12-10), asked whether the 30 s applies to every tier, in code and in this spec: "Yes". The timeout is one value, `cache_reach.HEALTH`, for every shared tier.
+
+Blake (2026-12-11), on raising the timeout to about 120 s beside BuildBuddy's several connections: "thats fine, if we actually hit a real outage we can adjust". A slow call that answers, a large existence check in a burst, finishes; a hung or unreachable tier is taken out after 120 s, and BuildBuddy stays fail-open on a real outage.

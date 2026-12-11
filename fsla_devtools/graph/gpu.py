@@ -189,7 +189,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
     if missing:
         raise SystemExit(f"the {provider['kind']} entry reads {missing}, which its boxes do not have")
     bb_cas = {"grpc": {"instance_name": "", "endpoints": [router._endpoint(direct["endpoint"])], "store_type": "cas",
-                       "connections_per_endpoint": TUNNEL_CONNECTIONS,
+                       "connections_per_endpoint": cache_reach.BUILDBUDDY_CONNECTIONS,
                        "headers": {router.HEADER: router._key(direct["key_file"])}}} if direct else None
     box_cas = cache_reach.worker_chain(provider["kind"], provider["reach"], own, {"ref_store": {"name": "ROUTER_CAS"}},
                                        bb_cas)
