@@ -514,14 +514,9 @@ class Lifecycle(_Modal):
     def test_start_sets_the_sandbox_up_and_destroy_ends_its_session_and_books_it(self):
         self.assertEqual(gpu.start(15), 0)
         self.assertTrue((self.root / "cache" / "router" / "gpu" / "modal.json").is_file())
-        #: a sandbox's cold start is its own kind, labelled with whether the Volume held the cache
-        start = gpu.read_state("modal")["start"]
-        self.assertEqual((start["kind"], start["volume_warm"]), ("sandbox", True))
-        #: its idle end holds the provider's declared cold start until three of its kind exist
-        self.assertIn(f"echo {box_modal.COLD_START_SECS} > /etc/fsla-box/idle-hold",
+        #: its idle end holds its entry's configured hold, its provider's default where it names none
+        self.assertIn(f"echo {box_modal.IDLE_SECS} > /etc/fsla-box/idle-hold",
                       [s for c, s in self.commands if c == "bash -s"][0])
-        #: its billing begins at the sandbox's creation, as the provider declares
-        self.assertIsNotNone(start["billing_begins"])
         setup = [stdin for command, stdin in self.commands if command == "bash -s"]
         self.assertTrue(setup and "fsla-box-end" in setup[0])
         written = [(c, s) for c, s in self.commands if gpu.BOX_CONFIG in c]
@@ -559,8 +554,6 @@ class Lifecycle(_Modal):
         self.assertEqual(gpu.start(15), 0)
         #: one sandbox, the GPU's: the warm-up is no sandbox of its own
         self.assertEqual([v for v, _ in self.calls() if v != "rates"], ["create"])
-        warm = gpu.read_state("modal")["start"]["warm"]
-        self.assertEqual((warm["fetched"], warm["archives"]), (1, 1))
         #: the archives' blobs go to the Volume's CAS, bounded at its `cache_max_gb`, before the worker's config is written
         (program, worker_before), = warming
         self.assertIn(f"warm_store.py {box_modal.MOUNT}/cas {self.provider().warm_store[1]}", program)

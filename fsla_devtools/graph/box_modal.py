@@ -35,9 +35,13 @@ sandbox, its baked snapshot image and the prefetch were deleted by T435: they em
 saving was nil, T430-progress.md C2.)
 
 THE IDLE END: with no action in flight and none started for the idle hold it is given at start
-(fsla_devtools.graph.gpu.start: the median of the provider's last cold starts of a sandbox on the warm Volume,
-`COLD_START_SECS` (60 s) until three exist, clamped and bounded), the sandbox ends its session itself and stops; its tunnel
-closes, so its platforms stop registering, and `bazel --gpu destroy` books it.
+(fsla_devtools.graph.gpu.start: its entry's `idle_secs`, bounded by its lifetime and the money), the sandbox ends its
+session itself and stops; its tunnel closes, so its platforms stop registering, and `bazel --gpu destroy` books it.
+
+ITS CONSTANTS (`boxes.hold_settings`), each tuned in its entry: the idle hold `IDLE_SECS` and its one start, a create
+(`START_SECS`), measured under the worker of 2026-12-10 (NativeLink's release of digest 9baf1eaabe3e): a sandbox on the
+warm Volume 130 s from the ask to its first step, the median of its last five; the idle hold the same, the start it
+avoids. A sandbox is never stopped, so it has no resume, and it saves no image, so no rebuild.
 
 THE MONEY: the book counts ACTUAL DOLLARS (Blake, 2026-12-02): every running minute at Modal's own rates (as `price`
 last read them; the settings' `gpu_dph`, `cpu_dph` a core, `mem_dph` a GiB where its rates do not answer), against the
@@ -70,8 +74,13 @@ from fsla_devtools.graph.boxes import (
     arm_watchdog,
     box_name,
     deadline_script,
+    hold_settings,
     idle_guard,
 )
+
+#: ITS CONSTANTS' DEFAULTS (the module's docstring): its idle hold and its one start's seconds
+IDLE_SECS = 130
+START_SECS = {"create": 130}
 
 SETTINGS = {
     "key_file": Setting("path", None, "Modal's own token file (its client's config: checked by existence and mode, "
@@ -97,6 +106,7 @@ SETTINGS = {
     "month_usd": Setting("float", 30.0, "the calendar month's booked sessions plus a start's worst case are refused "
                          "above this (the account's monthly credits)"),
     "python": Setting("path", "~/.local/share/uv/tools/modal/bin/python", "the interpreter of Modal's own client"),
+    **hold_settings(IDLE_SECS, START_SECS),
 }
 
 #: MODAL'S SANDBOX MAXIMUM: a sandbox lives at most 24 hours (Modal's limit on a Sandbox's `timeout`); a start's
@@ -110,10 +120,6 @@ MAX_MINUTES = 24 * 60
 #: by its GPU-hour, core-hour and GiB-hour, each in dollars an hour, its GPU's key named from the settings' `gpu`
 #: (`rate_keys`)
 GPU_RATE, CPU_RATE, MEM_RATE = "gpu_hour_cost_{gpu}", "cpu_hour_cost_sandbox", "mem_gib_hour_cost_sandbox"
-#: THE MEASURED COLD START (T416, 2026-12-03; was T79's 175 s): a cold session took 94.0 s from the ask to the step done
-#: (queue 24.0, staging 60.4, torch 4.1, CUDA 1.3; fsla-scratch workflows/c7074ef4/T416-progress.md) -- the idle hold
-#: and the placer's prior until three pinned samples of the book's own exist (`placement.cold_medians`, `boxes.hold`)
-COLD_START_SECS = 94
 #: where the Volume is mounted in the sandbox (the worker's middle CAS tier is under it)
 MOUNT = "/vol"
 #: the sandbox's own scripts (`setup_script`) and its worker's log
@@ -296,7 +302,7 @@ def setup_script(settings: dict, root: str) -> str:
     """What goes into a fresh sandbox over ssh before its worker starts: the action's entrypoint and the step's
     deadline at the sandbox's end (`boxes.DEADLINE`), the worker's launcher, the idle watcher and the session's end."""
     worker = f"{BIN}/fsla-box-worker"
-    hold = int(settings.get("idle_hold_secs", COLD_START_SECS))
+    hold = int(settings.get("idle_hold_secs", settings.get("idle_secs", IDLE_SECS)))
     from fsla_devtools import agent
 
     return ("#!/bin/bash\nset -euo pipefail\nmkdir -p /etc/fsla-box /run/fsla-box\n"
@@ -350,11 +356,6 @@ class Modal:
     #: its own tier `volume` (fsla_devtools.graph.cache_reach.OWN), the worker's where the entry reads it
     volume = MOUNT
     worker = WORKER
-    cold_start_secs = COLD_START_SECS
-    #: its idle hold avoids a new sandbox on the warm Volume: an idle sandbox ends, and the next start makes one
-    avoids = {"kind": "sandbox", "volume_warm": True}
-    #: the kinds its starts take (`boxes.START_KINDS`): a sandbox, made new each time (it is never stopped: no resume)
-    start_kinds = {"create": "sandbox", "resume": None}
     #: no clock lock (gVisor: no host control; VM runtime: no GPU) and no counters (gVisor delivers no activity records)
     withholds = ("gpu_clock_lock", "gpu_counters")
     #: THE SANDBOX FEATURES ITS ACTIONS CAN HOLD (amendment 6), none: under gVisor linux-sandbox's read-only binds of the
@@ -475,9 +476,10 @@ class Modal:
         """The start's own cap and the calendar month's (fsla_devtools.graph.boxes.Book.refuse)."""
         return {"run": self.s["run_usd"], "month": self.s["month_usd"]}
 
-    def setup(self, root: str, hold: int = COLD_START_SECS) -> str:
-        """The sandbox's scripts, its idle end at the idle hold it is given (fsla_devtools.graph.gpu.start)."""
-        return setup_script({**self.s, "idle_hold_secs": hold}, root)
+    def setup(self, root: str, hold: int | None = None) -> str:
+        """The sandbox's scripts, its idle end at the idle hold it is given (fsla_devtools.graph.gpu.start), else its
+        entry's."""
+        return setup_script({**self.s, **({"idle_hold_secs": hold} if hold is not None else {})}, root)
 
     def watchdog_script(self, box: Box) -> str:
         argv = [self.s["python"], "-I", str(SDK), "terminate", json.dumps({"id": box.id})]
@@ -499,10 +501,9 @@ class Modal:
                                "env": KEY_ENV}} if self.direct else {})})
         if code != 0 or not reply.get("id"):
             raise SystemExit(f"modal: the sandbox was not created (exit {code}): {err[-800:]}")
-        #: a sandbox is billed from its creation: the cold start's billing_begins
+        #: a sandbox is billed from its creation
         box = Box(kind=self.kind, id=reply["id"], name=name, address=f"{reply['host']}:{reply['port']}", created=now,
-                  running_since=now, phases={"created": round(time.time() - now, 1)}, start_kind="sandbox",
-                  billing_began=time.time())
+                  running_since=now, phases={"created": round(time.time() - now, 1)})
         #: Modal ends the sandbox at `minutes`; this machine's watchdog terminates it a minute after, never disarmed
         box.phases["watchdog pid"] = arm_watchdog(self.watchdog_script(box), minutes * 60 + 60,
                                                   Path(self.s["log"]).with_suffix(".watchdog.log"))
@@ -569,5 +570,5 @@ class Modal:
         return seen.state == "GONE" and seen.verified
 
 
-__all__ = ["COLD_START_SECS", "MAX_MINUTES", "MOUNT", "Modal", "SETTINGS", "WORKER", "end_script", "image_spec",
+__all__ = ["IDLE_SECS", "MAX_MINUTES", "START_SECS", "MOUNT", "Modal", "SETTINGS", "WORKER", "end_script", "image_spec",
            "setup_script"]

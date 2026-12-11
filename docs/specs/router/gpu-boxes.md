@@ -33,7 +33,7 @@ which the router holds to the provider's schema (`box_nebius.SETTINGS`; `samples
 | `key_file`, `profile` | the CLI profile's credentials file (checked by existence and mode, never read) and the profile the calls act as |
 | `image`, `policy`, `project`, `subnet` | the image family the box boots from (the project's own: the prepared image), the spot pricing policy, where the box lives |
 | `book`, `ceiling`, `log` | the spend book (`{"ceiling", "billed"?, "sessions"}`, every session in actual dollars: [the budget](#budget); by default `books/nebius.json` in the dev config's directory, made with `ceiling`: the spend book, below) and the API log |
-| `idle_secs`, `idle_max_secs` | every provider's: the idle hold in place of its cold starts' median, and its most (600 s): the idle hold, below |
+| `idle_secs`, `start_secs` | every provider's constants, tuned in its entry: the idle hold (a Nebius box's 122 s by default) and the seconds each kind of its start takes from the ask to its first step (`{"create": 133, "resume": 122, "rebuild": 374}` by default, a kind it names replacing the default's): the idle hold, below |
 | `stopped_keep_secs` | every provider's: how long its last box stays stopped before the router ends it (21600 s): [the scaler's down](#stopped-lifetime) |
 | `ssh_key` | the key root on the box takes (its `.pub` goes into cloud-init) |
 | `platform`, `preset`, `disk_gib`, `max_dph`, `disk_dph`, `minutes`, `cli` | the box's shape (`gpu-h100-sxm`, `1gpu-16vcpu-200gb`, 100 GiB), its cap price ($2.50 a GPU-hour, the most a running hour is counted at; $0.02 the disk), a start's cap, its absolute end (720 min, 12 hours: both idle guards proven on a real box, 2026-11-29 -- the minder stopping the idle box at its hold, and, the desk gone mid-session, the box powering itself off at its own; a start by hand books its whole cap as its worst case, so a book under $30 of headroom names a shorter `minutes`), the CLI |
@@ -48,11 +48,11 @@ port (`NEBIUS_<n>`), `own_port`, tunnels and minder, and its own platform regist
 box starts while the first does. They share the entry's settings, its book and its budget: every box's minutes are counted in the one
 book, and the steps placed on every box hold the one ceiling, the month's cap and the start's cap (`Placer._assess_box`); the
 price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
-of a cold box already weighs its start (the cold starts' median, ~5 min resumed, longer created) against the queue a busy box
+of a cold box already weighs its start (its entry's `start_secs` of the start it would make: about 2 min resumed or created) against the queue a busy box
 has (`Placer._queue`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, detached, for a GPU step alone), and a step whose wait is shorter queues; a
 box already starting is waited for and never started again, and no more than `max_boxes` exist. A step whose only wait on a starting box is its queue behind the steps placed on that box starts no second box of its provider unless that queue is longer than a box's start (the start's own estimate): two cold boxes started together save no start (`Placer._assess_box`). Each box stops by the same idle
-hold, its own minder's (`gpu.mind`: the hold from the cold starts, an idle box stopped, a box that ends itself booked). THE BOX
+hold, its own minder's (`gpu.mind`: its entry's `idle_secs`, an idle box stopped, a box that ends itself booked). THE BOX
 AFFINITY binds a group to one executor and its box id: a group on the second box stays there, and is lost only with that
 box. `bazel --gpu status` lists each box, `--provider <kind>-2` names one, `bazel --gpu boxes` and the box watch list every
 box by its provider's id and name. Modal's entry takes the same key (each sandbox a box: a sandbox's start is the box's); the
@@ -152,8 +152,7 @@ nothing measured). It is idempotent (an archive whose
 marker is there and whose blobs the store holds is not fetched; a held blob is never written again), bounded (no
 archive is fetched once the store holds its bound: the box's `gpu.BOX_CAS_GB`, the Volume's `cache_max_gb`, whose sweep
 drops the marker of an archive it evicted a blob of) and never fails a start (a failed archive comes over the link as
-before). Its window is the start's `warm` (`began`, `ended`, what it fetched and stored), taken out of the cold start's
-wait and billed start (`gpu.cold_start`'s `warm_secs`), so the idle hold never learns it. What no lock names crosses the link as before: the workspace's own files and what it
+before). What no lock names crosses the link as before: the workspace's own files and what it
 builds, and rules_python's interpreter (its URL is in rules_python's source). Measured on the desk with a stand-in
 box's worker (2026-11-29): a cold start of fsla's
 sm_90a tiers read 6,563 MB from the router with an empty store and 115 MB after the warm-up (111 archives, 3,391 MB
@@ -184,7 +183,7 @@ client's interpreter (`box_modal_sdk`), which reads its token from its own confi
   used until the Volume's CAS is under the cap, and syncs. No in-flight read loses a blob: the worker is stopped
   first, and another sandbox sees no delete until a reload, which Modal refuses while a file is open;
 - **its end**: Modal ends it at the start's cap (`minutes`); it ends itself after the idle hold with no action
-  (the idle hold, below: its cold starts' median, 94 s until it has one); it is never stopped (`bazel --gpu destroy` ends it); `gpu` `"none"` makes a sandbox of cores alone, which fills the Volume
+  (the idle hold, below: its entry's `idle_secs`, 130 s by default); it is never stopped (`bazel --gpu destroy` ends it); `gpu` `"none"` makes a sandbox of cores alone, which fills the Volume
   at a GPU's fraction of the price;
 - **the money**: every running minute at Modal's own rates (`Workspace.billing.rates`; the settings' `gpu_dph`,
   `cpu_dph` a core, `mem_dph` a GiB where they do not answer), in actual dollars ([the budget](#budget)), refused past the book's ceiling, a start's `run_usd` or the calendar month's `month_usd`.
@@ -193,7 +192,7 @@ client's interpreter (`box_modal_sdk`), which reads its token from its own confi
 |---|---|
 | `key_file` | Modal's token file (its client's config; checked by existence and mode, never read) |
 | `book` or `ceiling`, `log`, `ssh_key` | the spend book (its path, or the ceiling of the default one), the call log, the key root in the sandbox takes |
-| `idle_secs`, `idle_max_secs` | the idle hold in place of its cold starts' median, its most (600 s) |
+| `idle_secs`, `start_secs` | its constants: the idle hold (130 s by default) and its one start's seconds, a create (`{"create": 130}`: a sandbox is never stopped, so never resumed, and saves no image) |
 | `app`, `volume`, `cache_max_gb` | the Modal app the sandboxes belong to (`fsla-box`), the Volume (`fsla-box-cas`), its bound |
 | `gpu`, `cpu`, `memory_gib` | the sandbox's shape (`H100!`, 4, 32) |
 | `gpu_dph`, `cpu_dph`, `mem_dph` | the fallback rates ($3.95, $0.1419, $0.024 an hour), counted only where Modal's own rates do not answer |
@@ -225,56 +224,39 @@ actually charges, never minutes booked at a cap price (which ran about three tim
   `billed` record keeps the bill's total as of its date and its months (`by_month`).
 - **spent** is the bill's total as of its date plus every session since; **the month** is the bill's own month (by its
   parts) plus the month's sessions since, else the month's sessions; **the ceiling** refuses a start whose worst case --
-  the start's cap minutes (a start on demand's: its cold start, the step and the hold) at the real price -- passes the spend.
+  the start's cap minutes (a start on demand's: its start's configured seconds, the step and the hold) at the real price -- passes the spend.
 - **the session still running** counts its minutes so far at the real price (`bazel --gpu status`, the idle hold's bound),
   though it is booked only when it ends.
 The price a start's worst case counts is read at the start; a spot price that rises under the policy's cap during a long
 session is caught by the bill, which replaces the session's figure at the next reconcile.
 
-**The idle hold** (Blake, 2026-11-29: a box holds idle about its measured cold start, and as that start comes down the
-hold comes down too). A start is COLD exactly when the provider's `start` or `resume` runs (a live worker reused, a
-tunnel reopened, records nothing), and its cold start is the time from the start's request to its first action
-beginning its command: its boot, its worker registered, then the time that action's inputs took to stage (the age of
-its directory when the action's entrypoint began, marked on the box under `/run/fsla-box`) -- never the action's own
-run, nor the wait for work after a start by hand. Each is labelled by its kind, which the provider's `start` and
-`resume` return (`Box.start_kind`, `boxes.START_KINDS`: a Nebius box `from_image`, `fresh` where this recipe had not
-prepared its image, `resume_stopped`; a Modal `sandbox`, with whether its Volume held the cache, `volume_warm`), and by
-the digest of the locks of the workspace it ran in (`gpu.environment_digest`): one whose digest differs from its
-provider's previous one is `new_environment` and never counted. Each sample holds four times -- `asked` (the start's
-request), `billing_begins` (when its provider began billing it, as the provider declares: a Nebius VM's RUNNING, a
-Modal sandbox created), `worker_ready` (its worker registered) and `first_step` -- its wait (`secs`, asked to first
-step: the time value's, [placement](placement.md#placement)) and its billed start (`billed_secs`, billing's start to first step:
-the money's); a sample from before the split is its wait. The minder (`gpu.mind`, armed by every start, logged
-beside the box's state) records it in the box's state, and its session's record in the book carries it
-(`cold_starts`), with the time the box was held idle (`idle_minutes`, booked as running time). The hold is the median
-of the last five cold starts of the kind it avoids (the provider's `avoids`: a Nebius box's is a resume, since an idle
-one is stopped; Modal's a sandbox on the warm Volume), its provider's declared cold start until three exist
-(`cold_start_secs`: Modal 94 s, a measured cold session (24 s queue, 60 s of staging from the Volume); a Nebius box
-320 s, a resume's 75 s and a first run's 245 s over a warm one), clamped to [30 s, `idle_max_secs`, 600 by default];
-the entry's `idle_secs` replaces it; and no hold passes what is left of the box's lifetime (its start's `minutes`) or
+**The idle hold** and **a start's time** are the provider's CONSTANTS, part of its configuration (Blake, 2026-12-10:
+"any constants of the provider is part of its configuration we need to tune properly"; "why measure things"): nothing
+is sampled. The hold is the entry's `idle_secs` (`boxes.hold`), its provider's default where it names none -- the start
+the hold avoids, as measured on 2026-12-10 under the worker of NativeLink's release 9baf1eaabe3e, each the median of the
+last five of its kind (`box_nebius.IDLE_SECS`, a resume's 122 s, since an idle box is stopped; `box_modal.IDLE_SECS`, a
+sandbox's on the warm Volume, 130 s) -- and no hold passes what is left of the box's lifetime (its start's `minutes`) or
 of the money (the book's ceiling and a start's own cap, less the session so far, at the provider's price of a running
 second: `gpu.hold_bound`). The minder stops a box that does not end itself -- its disk kept -- once no action is in
-flight and none began for the hold -- a step the router placed on the box and that has not begun there yet (its inputs'
+flight and none began for the hold (the last action's start, marked on the box under `/run/fsla-box`, `boxes.MARKS`) -- a
+step the router placed on the box and that has not begun there yet (its inputs'
 survey, its scheduler's queue) is in flight, for `boxlog.PLACED_SECS` after its place (a box stopped 25 s after a
-step was placed on it sent the step to a second, new box and a cold staging); a Modal sandbox is given its hold at its start and ends itself at it.
+step was placed on it sent the step to a second, new box and a cold staging); a Modal sandbox is given its hold at its
+start and ends itself at it.
 NO BOX IS ENDED BY ITS HOLD WHILE A LIVING COMMAND THAT USED IT HAS PLANNED GPU STEPS STILL TO RUN that this box can
 serve ([the machine scheduler](scheduler.md#the-machine-scheduler), `boxlog.HoldWatch.pending`): its minder keeps it while what is
 left of its life and money covers one more hold, the box's own guard -- a sandbox's too -- a lease one hold past its
 idle time, renewed by the minder; once none is left to run, or the command ends, the keep ends at once and the hold
 after the box's last step is the one asked, as above.
-**What the placer prices a start at** (a new VM placed at 261 s on a mixed median took 535 s to start,
-245 s of it re-preparing the image a pin had changed). Each start is priced from the samples of its own provider's kind alone
-(`placement.start_medians`, the kind its provider's `start_kinds` names: Nebius's create `from_image` and resume `resume_stopped`, Modal's create `sandbox` and no resume): a resume of a stopped box (`resume_stopped`), a create from the image (`from_image`), and a
-create or resume that REBUILDS the image (a sample the start labelled `rebuilt`: `gpu.refreshed` re-prepared and saved
-it), each the median of its last five and the provider's declared start until three exist. Every sample carries the
-NativeLink release the worker ran (`pin`, `gpu.worker_pin`: the first 12 of the pinned asset's digest), and a sample
-under another release, or from before the label, is DROPPED, not decayed: the staging it timed (220 s of copies under
-fsla.10, hardlinks under fsla.11) is not the staging after, so no fraction of it is right, and the kind waits for three of
-its own. The rebuild is priced where the placer's choice would trigger it (`gpu.rebuild_owed`): the recipe now
+**What the placer prices a start at**: its entry's `start_secs` of the start it would make (`boxes.start_secs`,
+`placement.Placer._start_estimate`), both its wait and its billed part -- a resume of a stopped box (`resume`), a create
+(`create`), and a create or resume that REBUILDS the image first (`rebuild`: `gpu.refreshed` re-prepares and saves it),
+each its provider's default where the entry names none (`box_nebius.START_SECS`: a create 133 s, a resume 122 s, a
+rebuild 374 s; `box_modal.START_SECS`: a sandbox's create 130 s; measured on 2026-12-10 as the idle hold's defaults
+were). The rebuild is priced where the placer's choice would trigger it (`gpu.rebuild_owed`): the recipe now
 (`recipe_digest_of` the platforms' grants) is not the one recorded for what the start boots -- a stopped box's own
 (`state["recipe"]`, set where a start or `prepare` prepared it), else the newest saved image's (`gpu.note_image`, written
-where an image is saved) -- and a start with no rebuild sample of its own is priced at the plain start's plus
-`placement.IMAGE_REBUILD_SECS` (245 s). Unknown is not priced. The idle hold above is unchanged.
+where an image is saved). Unknown is not priced.
 
 <a id="a-commands-idle-hold"></a>A COMMAND MAY NAME ITS OWN HOLD: the front door's `--gpu_idle_hold_min=<minutes>` (0: none) reaches
 the router as a header of each of the command's actions (`x-fsla-idle-hold`, in seconds), and a box those steps ran on is held that long after its last
@@ -306,14 +288,14 @@ bazel --gpu image FAMILY          # stop the box and save its disk as an image o
 bazel --gpu stop                  # close the tunnel, stop the box (its disk kept); `start` resumes it
 bazel --gpu destroy               # end its session, close the tunnel, destroy the box and its disk, book it
 bazel --gpu ssh COMMAND           # a command on the box as root
-bazel --gpu mind                  # (armed by start) record the cold start, stop the box after its idle hold
+bazel --gpu mind                  # (armed by start) stop the box after its idle hold
 bazel --gpu price                 # the provider's price: its source of truth's, else its estimate
 bazel --gpu reconcile             # the book against the provider's billed total, where its API gives one
 ```
 
 A start is refused when the book plus its worst case passes the ceiling, or a provider's own caps (`limits`): a start
-by hand's is the cap's minutes at the cap price; a start on demand's (`--for-secs`, one step's timeout) its cold start,
-the step and the idle hold after it (`gpu.worst_minutes`), never past the cap. <a id="no-task-owns-a-box"></a>NO TASK OR AGENT OWNS A BOX (Blake,
+by hand's is the cap's minutes at the cap price; a start on demand's (`--for-secs`, one step's timeout) its start (its
+entry's `start_secs` of its kind), the step and the idle hold after it (`gpu.worst_minutes`), never past the cap. <a id="no-task-owns-a-box"></a>NO TASK OR AGENT OWNS A BOX (Blake,
 2026-12-01: the router knows Bazel, not our tasks; boxes are the router's resource, shared as it decides): a box is named
 for its provider, its start time, the id of the command that started it and, past its provider's first box, its instance's
 number (`fsla-box-<provider>-<time>-<command>[-<n>]`, `boxes.box_name`: two boxes of one command started in one second
@@ -350,7 +332,7 @@ hold, never past the box's lifetime or the money left; a hold of 0 is 30 s (`ZER
 a command's steps) and waits for an action that began after the ask. The minder (and a Modal sandbox, given its hold at
 its start by `--idle-hold`, in seconds) ends the box itself, so no recipe starts or destroys one by hand.
 The old spelling `--gpu_idle_hold` is refused, naming the new one. THE FRONT DOOR SAYS WHAT IT UNDERSTOOD on the command's stderr before
-the build's output (`placement.understood`): the hold in minutes and seconds, and a hold past the provider's `idle_max_secs` says so;
+the build's output (`placement.understood`): the hold in minutes and seconds;
 and, for a provider its steps were placed on, the hold the minder logs in force (`placement.hold_in_force`, the `Announcer`), with
 why it differs from the ask: cut by the box's lifetime or the money left, or a longer hold another command asked within the hour.
 The provider's watchdog deletes the box
@@ -374,6 +356,11 @@ placer records no fault for it (the provider stays healthy; the step's retry pla
 for real faults. No preemption rate is priced into the router's cost.
 
 ## Why
+
+Blake (2026-12-10), after a box's state file outlived its box: "I feel like much cleaner is anything that is related to
+life state is live queried, potentially with in memory cache, and any constants of the provider is part of its
+configuration we need to tune properly"; and "why measure things". The idle hold and a start's seconds are each
+provider's configured constants.
 
 Blake (2026-12-10), on three fixes to the router after two boxes of one command shared a name and one VM, Modal's start was priced at its declared 94 s against 127 s measured, and a second box started to save 14.9 s of queue: "Your your fixes seem fine".
 

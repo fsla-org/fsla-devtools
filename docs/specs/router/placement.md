@@ -50,7 +50,7 @@ candidate the blobs and bytes its reads lack, `absent` in the place request, and
    a step asking the card to itself -- and on the desk's worker its memory, CPU and GPU steps alike, counted like slots
    in 256 MiB units of its one part, by the expected ends of the steps placed
    there; 0 where they are free; a step placed and not ended past its expected end still holds its slots, queued
-   again for its run behind the others), the start's wait (0 on a warm worker, else the median of the waits of the start's own kind of its own provider -- a Nebius resume, a create from the image, one that rebuilds it, a Modal sandbox -- under the worker's present release, [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
+   again for its run behind the others), the start's wait (0 on a warm worker, else its provider entry's configured seconds of the start it would make -- a Nebius resume, a create, one that rebuilds the image, a Modal sandbox's create: `start_secs`, [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
    **the data movement** (the bytes its reads lack, which the presence rule copies first, at `cache_reach.copy_rate`)
    and the expected run (the step's recorded durations' median, by its command's digest, else for CPU work the recent
    CPU steps' median of its program on that executor (a test's `test-setup.sh`, `python3`, `gcc`), else of every
@@ -61,7 +61,7 @@ candidate the blobs and bytes its reads lack, `absent` in the place request, and
    idle end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
    ends, else its last step's end, plus its idle hold, never before now), each within its cap: a step inside the idle
    window still moves the end, since the minder restarts the hold after it -- at its price; a cold
-   one its start's billed part (the median from billing's start to the first step) and the run, at its price
+   one its start (its configured seconds) and the run, at its price
    (`price()`, each provider's own, Modal's included: its monthly credits are spend like any other); the smallest wins,
    ties to the routes' order (the desk, BuildBuddy, then the machine config's). A provider that must start is started
    on demand for a GPU step (`bazel --gpu --provider KIND start --for-secs <timeout>`, detached; its log
@@ -90,7 +90,7 @@ route's first candidate), else on a box already up, never starting one; an execu
 **Fast enough for every action** (the budget, before the code: the placer's answer at most 2 ms at the median and 10 ms
 at the 99th percentile, the survey beyond the presence check at most 5 ms and 50 ms): the placer reads no file on
 the dispatch path that did not change (the books and boxes' states by their mtimes, a key file's row every 10 s), keeps
-the steps' durations in memory (`router/steps.json` written at most every 5 s) and an idle hold a minute; the fork
+the steps' durations in memory (`router/steps.json` written at most every 5 s); the fork
 logs each placement's `survey_us` and `placer_us`.
 
 One command's time value is the front door's `--gpu_urgency_dph=batch` (0: the cheapest money alone) or
@@ -156,6 +156,9 @@ contract's FOCUS export (`billing v1alpha1 one-time-export`, where its entry nam
 (so a start whose billing begins before its provider declares shows as a session billed above its booking).
 
 ## Why
+
+Blake (2026-12-10): "any constants of the provider is part of its configuration we need to tune properly"; "why
+measure things". A start is priced at its provider entry's configured seconds.
 
 Blake (2026-12-10), on the fixes to the router's box names, each provider's start priced from its own kind and no second box for a short queue behind a starting box: "Your your fixes seem fine".
 
