@@ -62,8 +62,16 @@ OWN = {"desk": ("disk",), "buildbuddy": (), "nebius": ("disk",), "modal": ("disk
 DESK = "desk"
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: every shared tier's health in every chain (the fork's `health` store): down after `timeout_s` with no answer or
-#: no byte moved, then absent at once to every call while a probe in the background asks it every `recheck_s`
-HEALTH = {"timeout_s": 30, "recheck_s": 30}
+#: no byte moved (120 s: a slow call that answers finishes, a hung tier still goes down), then absent at once to every
+#: call while a probe in the background asks it every `recheck_s`
+HEALTH = {"timeout_s": 120, "recheck_s": 30}
+#: the connections the router holds to BuildBuddy for each of its grpc stores (the fork's `connections_per_endpoint`).
+#: The fork's connection manager lends a connection to ONE call at a time, so the count is the calls in flight to
+#: BuildBuddy: with one, every existence check, read and action-result lookup queues behind the one before it, and a
+#: burst of about 20 `Execute` calls, each surveying thousands of inputs in one FindMissingBlobs, waits past `HEALTH`.
+#: 16 is the count a box's worker holds to the router (`gpu.TUNNEL_CONNECTIONS`, measured: sixteen flows moved
+#: ~18 MB/s where one moved ~10 over a long round trip) and leaves a burst of 20 four calls deep, not twenty.
+BUILDBUDDY_CONNECTIONS = 16
 #: the store every live copy the router reaches is read from: the presence rule's source
 SOURCE = "REACH_SOURCE"
 #: a directory whose whole tree was in an entry's reach is taken as still there this long (the fork's
@@ -304,7 +312,8 @@ def worker_chain(entry: str, reach: dict, own: dict[str, dict], router_cas: dict
     return chain(tiers)
 
 
-__all__ = ["BUILDBUDDY", "COPY_MB_S", "DESK", "HEALTH", "LOCAL", "OWN", "SOURCE", "VERIFIED_TTL_SECS", "chain",
+__all__ = ["BUILDBUDDY", "BUILDBUDDY_CONNECTIONS",
+           "COPY_MB_S", "DESK", "HEALTH", "LOCAL", "OWN", "SOURCE", "VERIFIED_TTL_SECS", "chain",
            "copy_rate", "entry_name",
            "entry_reach", "health", "invalid", "presence", "reads_buildbuddy", "router_chain", "source", "table",
            "tier_store", "worker_chain"]
