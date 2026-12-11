@@ -212,8 +212,17 @@ budget should be actual dollars"):
   (`box_nebius.BILLING_FROM`) to this one, the project's rows BEFORE TAX (Blake, 2026-12-10: "Before tax"; the monthly
   tax is no row of the project), as of the latest end among them; Modal's cost report of the workspace
   (`Workspace.billing.report`, every object's rows) BEFORE ITS CREDITS (Blake, 2026-12-10: "Ok"), daily from a year back
-  -- the farthest Modal reports, so spend older than a year falls out of it -- to today, then hourly to the last whole
-  hour. A report that fails after one that answered leaves the one that answered.
+  -- the farthest Modal reports -- to today, then hourly to the last whole hour. THE HISTORY BEFORE THE CURRENT MONTH IS
+  READ ONCE AND KEPT (`box_modal.SpendBook`: its whole days' dollars through the first of this month, in the router's
+  memory and in a file beside the provider's API log, so a restart of the router reads no year again; a day older than a
+  year, which Modal stops reporting, stays counted, so the spend ever only grows), and each later read asks Modal for
+  this month's days and today's hours alone: two calls, where a cold read is fourteen. Modal documents no limit on its
+  billing report; a refusal by one (`ResourceExhaustedError`) was met on the thirteen unpaced calls of the first
+  design's read. So each call is `box_modal.REPORT_PAUSE_SECS` (6 s) after the one before, and a refusal ends the read
+  at that call: the windows read before it stay kept, the report counts as failed, and no call is made for
+  `box_modal.BACKOFF_SECS` (30 minutes, doubled at each refusal in a row to 4 hours, kept in the same file so a restart
+  does not ask sooner), the report's reason saying when the next read is. A report that fails after one that answered
+  leaves the one that answered.
 - **unreported** is what the router's SESSION LOG (`router/sessions.jsonl`, `spend.SessionLog`; Blake's amendment of
   2026-12-10) counts that the report may not hold yet: each session's dollars an hour over its overlap with the time
   since the report's read less the entry's `report_lag_secs` (or since the report's own end, where earlier). The overlap

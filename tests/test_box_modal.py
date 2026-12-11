@@ -2,8 +2,8 @@
 (fsla_devtools.graph.gpu, boxes, platforms): the router takes a Modal entry by its schema; its sandbox is the thin
 image, its outbound network cut and its ssh open; a sandbox counts as running or gone only when its record and the
 app's listing agree, and a terminate is repeated until they do; a start is refused past its spend cap, and its report
-of its spend ever is the workspace's, before credits, a year back; the box's worker reads a three-tier CAS (its disk,
-the Volume, the router); the session's end
+of its spend ever is the workspace's, before credits, its history read once and kept and a rate-limit refusal
+backed off; the box's worker reads a three-tier CAS (its disk, the Volume, the router); the session's end
 records the Volume's last use and evicts the least recently used to the cap, never a blob the session used; each
 provider entry has a box of its own, the old single state read as its kind's; Modal's platforms register before a
 rented box's. No test reaches Modal: its client is a fake script, and the SDK's `modal` a fake module."""
@@ -675,29 +675,172 @@ class Boot(unittest.TestCase):
 
 class SpendReport(unittest.TestCase):
     """The workspace's spend ever, before credits (`box_modal_sdk.spend`): Modal reports a day at most 31 days at a time
-    and a year back, an hour at most 7 days at a time (2026-12-11, live)."""
+    and a year back, an hour at most 7 days at a time (2026-12-11, live); a refusal by its rate limit stops the reading
+    and is told, with the windows read before it."""
 
-    def test_a_year_is_asked_in_months_of_days_then_today_s_hours_and_every_object_counts(self):
-        from fsla_devtools.graph import box_modal_sdk
-
-        spans = []
+    def fake_modal(self, spans, refuse_at=None):
+        class Limited(Exception):
+            pass
 
         class Billing:
             def report(self, start, end, resolution):
+                if refuse_at is not None and len(spans) >= refuse_at:
+                    raise Limited("Rate limit exceeded for workspace billing report requests.")
                 spans.append((start, end, resolution))
-                limit = {"d": dt.timedelta(days=31), "h": dt.timedelta(days=7)}[resolution]
-                if end - start > limit or start < dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=366):
-                    raise AssertionError("Billing report range limit exceeded")
                 return [types.SimpleNamespace(object_id="ap-1", description="fsla-box", interval_start=start, cost=1),
                         types.SimpleNamespace(object_id="ap-2", description="other", interval_start=start, cost=0.5)]
 
-        fake = types.SimpleNamespace(
-            Workspace=types.SimpleNamespace(from_context=lambda: types.SimpleNamespace(billing=Billing())))
-        with mock.patch.dict(sys.modules, {"modal": fake}):
-            reply = box_modal_sdk.spend({})
-        days = [s for s in spans if s[2] == "d"]
-        self.assertEqual(len(days), 12)
-        self.assertEqual([s for s, _, _ in spans[1:]], [e for _, e, _ in spans[:-1]])
-        #: every object's rows, each 1.5 a span
-        self.assertEqual(float(reply["dollars"]), 1.5 * len(spans))
-        self.assertEqual(reply["end"], spans[-1][1].isoformat() if spans[-1][2] == "h" else reply["end"])
+        return types.SimpleNamespace(
+            Workspace=types.SimpleNamespace(from_context=lambda: types.SimpleNamespace(billing=Billing())),
+            exception=types.SimpleNamespace(ResourceExhaustedError=Limited))
+
+    WINDOWS = [{"start": "2026-01-01T00:00:00+00:00", "end": "2026-02-01T00:00:00+00:00", "resolution": "d"},
+               {"start": "2026-02-01T00:00:00+00:00", "end": "2026-03-01T00:00:00+00:00", "resolution": "d"},
+               {"start": "2026-03-01T00:00:00+00:00", "end": "2026-03-05T00:00:00+00:00", "resolution": "h"}]
+
+    def test_each_window_is_read_in_order_with_every_object_s_rows_and_a_pause_between(self):
+        spans, slept = [], []
+        with mock.patch.dict(sys.modules, {"modal": self.fake_modal(spans)}), \
+                mock.patch("time.sleep", slept.append):
+            reply = box_modal_sdk.spend({"windows": self.WINDOWS, "pause_secs": 6})
+        self.assertEqual([(s.isoformat(), e.isoformat(), r) for s, e, r in spans],
+                         [(w["start"], w["end"], w["resolution"]) for w in self.WINDOWS])
+        self.assertEqual(slept, [6.0, 6.0])
+        self.assertIsNone(reply["refused"])
+        self.assertEqual([(w["dollars"], w["rows"]) for w in reply["done"]], [("1.5", 2)] * 3)
+
+    def test_the_first_window_modal_s_rate_limit_refuses_stops_the_reading_and_the_windows_before_it_stay(self):
+        spans = []
+        with mock.patch.dict(sys.modules, {"modal": self.fake_modal(spans, refuse_at=1)}), \
+                mock.patch("time.sleep"):
+            reply = box_modal_sdk.spend({"windows": self.WINDOWS, "pause_secs": 1})
+        self.assertEqual(len(reply["done"]), 1)
+        self.assertEqual(len(spans), 1)
+        self.assertIn("Rate limit exceeded", reply["refused"])
+
+
+class Reading(_Modal):
+    """`Modal.reported`: the history before this month read once and kept, later reads asking this month's days and
+    today's hours only, a refusal backing off with the last good total kept."""
+
+    NOW = dt.datetime(2026, 12, 10, 15, 30, tzinfo=dt.timezone.utc).timestamp()
+
+    def reader(self, refuse_after=None, **more):
+        """A provider whose client is a fake: a day costs 1, an hour 0.01; `refuse_after` windows answer, then Modal's
+        limit refuses; every window asked is in `self.asked`."""
+        provider = self.provider(**more)
+        provider.now = lambda: self.clock[0]
+        self.asked = getattr(self, "asked", [])
+        budget = [refuse_after]
+
+        def call(verb, arg, timeout=0):
+            self.assertEqual(verb, "spend")
+            done = []
+            for window in arg["windows"]:
+                if budget[0] is not None and budget[0] <= 0:
+                    return 0, {"done": done, "refused": "Rate limit exceeded for workspace billing report requests."}, ""
+                budget[0] = None if budget[0] is None else budget[0] - 1
+                self.asked.append(window)
+                span = dt.datetime.fromisoformat(window["end"]) - dt.datetime.fromisoformat(window["start"])
+                cost = span.days if window["resolution"] == "d" else span.total_seconds() / 3600 * 0.01
+                done.append({**window, "dollars": str(round(cost, 4)), "rows": 1})
+            return 0, {"done": done, "refused": None}, ""
+
+        provider.call = call
+        return provider
+
+    def setUp(self):
+        super().setUp()
+        self.clock = [self.NOW]
+
+    def test_a_cold_read_asks_a_year_in_months_of_days_then_this_month_s_days_and_today_s_hours(self):
+        got = self.reader().reported()
+        days = [w for w in self.asked if w["resolution"] == "d"]
+        self.assertEqual(len(days), 12 + 1)
+        self.assertEqual(self.asked[-1]["resolution"], "h")
+        self.assertEqual(self.asked[-1]["end"], "2026-12-10T15:00:00+00:00")
+        #: 365 days back to today's midnight, and 15 hours
+        self.assertAlmostEqual(got.dollars, 365 + 0.15, places=3)
+        self.assertEqual(got.as_of, dt.datetime(2026, 12, 10, 15, tzinfo=dt.timezone.utc).timestamp())
+        book = json.loads((self.root / "api.spend.json").read_text())
+        self.assertEqual(book["through"], "2026-12-01")
+
+    def test_a_later_read_asks_this_month_s_days_and_today_s_hours_alone(self):
+        provider = self.reader()
+        first = provider.reported()
+        self.asked.clear()
+        self.clock[0] += 900
+        again = provider.reported()
+        self.assertEqual([w["resolution"] for w in self.asked], ["d", "h"])
+        self.assertEqual(self.asked[0]["start"], "2026-12-01T00:00:00+00:00")
+        self.assertAlmostEqual(again.dollars, first.dollars, places=3)
+
+    def test_a_restart_reads_the_kept_history_and_not_a_year_again(self):
+        self.reader().reported()
+        self.asked.clear()
+        got = self.reader().reported()
+        self.assertEqual(len(self.asked), 2)
+        self.assertAlmostEqual(got.dollars, 365.15, places=3)
+
+    def test_a_month_that_ends_adds_its_days_to_the_history_once(self):
+        provider = self.reader()
+        provider.reported()
+        self.asked.clear()
+        self.clock[0] = dt.datetime(2027, 1, 3, 4, 10, tzinfo=dt.timezone.utc).timestamp()
+        got = provider.reported()
+        kept = [w for w in self.asked if w.get("keep")]
+        self.assertEqual([(w["start"], w["end"]) for w in kept],
+                         [("2026-12-01T00:00:00+00:00", "2027-01-01T00:00:00+00:00")])
+        self.assertAlmostEqual(got.dollars, 365 + 22 + 2 + 0.04, places=3)
+        self.assertEqual(json.loads((self.root / "api.spend.json").read_text())["through"], "2027-01-01")
+
+    def test_a_refusal_backs_off_keeps_what_was_read_and_asks_nothing_until_its_time(self):
+        provider = self.reader(refuse_after=5)
+        got = provider.reported()
+        self.assertIsNone(got.dollars)
+        self.assertIn("rate limit refused", got.why)
+        self.assertIn("2026-12-10T16:00Z", got.why)
+        self.assertEqual(len(self.asked), 5)
+        #: the five windows read are kept, and the next read does not ask for them again
+        self.assertEqual(json.loads((self.root / "api.spend.json").read_text())["retry_at"], self.NOW + 1800)
+        self.asked.clear()
+        self.clock[0] += 900
+        self.assertIsNone(provider.reported().dollars)
+        self.assertEqual(self.asked, [])
+        #: a restart keeps the back-off too
+        self.assertEqual(self.reader().reported().dollars, None)
+        self.assertEqual(self.asked, [])
+        self.clock[0] = self.NOW + 1801
+        later = self.reader().reported()
+        self.assertIsNotNone(later.dollars)
+        self.assertEqual(len([w for w in self.asked if w.get("keep")]), 12 - 5)
+        self.assertAlmostEqual(later.dollars, 365.16, places=3)
+
+    def test_the_back_off_doubles_at_each_refusal_in_a_row_to_its_bound_and_a_read_that_answers_resets_it(self):
+        provider = self.reader(refuse_after=0)
+        for want in (1800, 3600, 7200, 14400, 14400):
+            provider.reported()
+            self.assertEqual(json.loads((self.root / "api.spend.json").read_text())["backoff"], want)
+            self.clock[0] += want + 1
+        provider = self.reader()
+        self.assertIsNotNone(provider.reported().dollars)
+        self.assertEqual(json.loads((self.root / "api.spend.json").read_text())["backoff"], 0)
+
+    def test_the_router_keeps_the_last_good_total_where_a_read_is_refused(self):
+        self.addCleanup(spend.FAILED.clear)
+        provider = self.reader()
+        spend.read("modal", provider, self.NOW)
+        good = spend.REPORTS["modal"].dollars
+        self.clock[0] += 900
+        self.asked.clear()
+        refusing = self.reader(refuse_after=0)
+        refusing.call = lambda *a, **k: (0, {"done": [], "refused": "Rate limit exceeded"}, "")
+        got = spend.read("modal", refusing, self.NOW + 900)
+        self.assertIsNone(got.dollars)
+        self.assertEqual(spend.REPORTS["modal"].dollars, good)
+        self.assertIn("modal", spend.FAILED)
+
+    def test_a_book_that_does_not_parse_is_read_again_from_a_year_back(self):
+        (self.root / "api.spend.json").write_text("{not json")
+        self.reader().reported()
+        self.assertEqual(len([w for w in self.asked if w.get("keep")]), 12)

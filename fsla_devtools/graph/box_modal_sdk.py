@@ -19,9 +19,11 @@ its own config; nothing in devtools does. Each call prints one JSON object on st
 - `stop_app {name}` -> `{stopped}`: the app by its name stopped, its sandboxes with it;
 - `rates {}` -> `{rates}`: the workspace's current rates (`Workspace.billing.rates()`), each a decimal string by its
   key;
-- `spend {}` -> `{dollars, end, rows}`: THE WORKSPACE'S SPEND EVER, before its credits (`Workspace.billing.report`, every
-  object's rows): daily from a year back, the farthest Modal reports, to today's start, then hourly to the last whole
-  hour (`end`, ISO; a partial interval is excluded), each a decimal string summed;
+- `spend {windows, pause_secs}` -> `{done, refused}`: the workspace's cost report (`Workspace.billing.report`, every
+  object's rows, before its credits) over each window `{start, end, resolution}` (ISO times; `d` a day at most 31 days
+  at a time and a year back, `h` an hour at most 7 days), read in order `pause_secs` apart: `done` holds each window
+  read with its `dollars` (a decimal string) and `rows`; reading stops at the first window Modal's rate limit refuses
+  (`ResourceExhaustedError`), its message `refused` (else null);
 """
 from __future__ import annotations
 
@@ -148,29 +150,32 @@ def rates(a: dict) -> dict:
 
 
 #: THE SPANS MODAL'S REPORT ANSWERS (2026-12-11, live): a daily report spans at most 31 days and starts at most a year
-#: back (365 days is inside it); an hourly one spans at most 7 days
-DAILY_DAYS, BACK_DAYS = 31, 365
-
-
+#: back (365 days is inside it); an hourly one spans at most 7 days. The caller (`box_modal.Modal.reported`) plans the
+#: windows within them
 def spend(a: dict) -> dict:
+    """`spend {windows, pause_secs}`: each window `{start, end, resolution}` (ISO times, `d` or `h`) read in order,
+    `pause_secs` apart, and its cost summed over every object's rows; reading STOPS at the first window Modal's rate
+    limit refuses (`ResourceExhaustedError`), which is `refused` (its message): the windows read before it are `done`."""
     import datetime as dt
+    import time
     from decimal import Decimal
 
     import modal
 
     report = modal.Workspace.from_context().billing.report
-    now = dt.datetime.now(dt.timezone.utc)
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    hour = now.replace(minute=0, second=0, microsecond=0)
-    items, at = [], today - dt.timedelta(days=BACK_DAYS)
-    while at < today:
-        upto = min(today, at + dt.timedelta(days=DAILY_DAYS))
-        items += report(start=at, end=upto, resolution="d")
-        at = upto
-    if hour > today:
-        items += report(start=today, end=hour, resolution="h")
-    return {"dollars": str(sum((Decimal(str(i.cost)) for i in items), Decimal(0))), "end": hour.isoformat(),
-            "rows": len(items)}
+    done, refused = [], None
+    for at, window in enumerate(a["windows"]):
+        if at:
+            time.sleep(float(a.get("pause_secs") or 0))
+        try:
+            items = list(report(start=dt.datetime.fromisoformat(window["start"]),
+                                end=dt.datetime.fromisoformat(window["end"]), resolution=window["resolution"]))
+        except modal.exception.ResourceExhaustedError as limited:
+            refused = str(limited) or "resource exhausted"
+            break
+        done.append({**window, "dollars": str(sum((Decimal(str(i.cost)) for i in items), Decimal(0))),
+                     "rows": len(items)})
+    return {"done": done, "refused": refused}
 
 
 def main(argv: list[str]) -> int:
