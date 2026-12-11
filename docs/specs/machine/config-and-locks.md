@@ -78,7 +78,7 @@ when the last holder's connection closes holding it, so no step runs on a clock 
 its clock locked between actions. How much CPU and memory the builds take is the build's limit
 ([below](../../guides/build-limit.md#the-builds-limit)). The named file locks are the agent's too: one exclusive holder of a name at a time, the
 machine's own tools' mutual exclusion over one shared file each (`fsla_devtools.locks.host.file_lock(name)`: the
-router's and a box's state, the worktree census, a Bazel server's start), which starts the agent where none answers.
+router's state, the worktree census, a Bazel server's start), which starts the agent where none answers.
 `python -m fsla_devtools.locks.host [--exclusive] -- <command...>` (the front door's form: `bazel --heavy [-C DIR] --
 <command...>`, the one runner) runs a CPU-heavy command that is not a Bazel action
 (a census compile, a clang-tidy translation unit) as an action runs: the quiet lock shared, niced, inside the slice

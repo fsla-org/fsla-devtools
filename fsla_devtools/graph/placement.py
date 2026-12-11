@@ -798,20 +798,17 @@ def _secs(value: Any) -> int | None:
 
 def _start_command(kind: str, timeout: float, replace: str | None, command: str = "", pid: str = "",
                    idle_hold: int | None = None) -> list[str]:
-    """The detached start of a provider's box for a step of `timeout` (`bazel --gpu start --for-secs`), for the
-    requesting command `command` (its id and process, for the box's name and the router's log), after ending a box too
-    short-lived (`replace`: its stop or destroy)."""
-    gpu = [sys.executable, "-m", "fsla_devtools.graph.gpu", "--provider", kind]
+    """The start of a provider's box for a step of `timeout` (`bazel --gpu start --for-secs`'s words, which the router
+    runs in its own process: `boxctl.run_op`), for the requesting command `command` (its id and process, for the box's
+    name and the router's log), after ending a box too short-lived (`replace`: its stop or destroy; the two joined by
+    `&&`, the start only where it succeeded)."""
+    gpu = ["--provider", kind]
     #: a step that came with no command id (a client that is no front door's command) is the router's own start, named so
     #: (`ROUTER_COMMAND`), never `hand`: no hand started it
     start = [*gpu, "start", "--for-secs", str(int(timeout)), "--command", command or ROUTER_COMMAND,
              *(["--pid", pid] if pid.isdigit() else []),
              *(["--idle-hold", str(idle_hold)] if idle_hold is not None else [])]
-    if not replace:
-        return start
-    import shlex
-
-    return ["bash", "-c", f"{shlex.join([*gpu, replace])} && {shlex.join(start)}"]
+    return start if not replace else [*gpu, replace, "&&", *start]
 
 
 @dataclass
@@ -1084,7 +1081,7 @@ class Placer:
         held = self.boxes.get(name)
         now = time.monotonic()
         if held is None or now - held[0] >= _Cached.LOOK_SECS:
-            state = self.cache.read(gpu.state_path(name), lambda: gpu.read_state(name))
+            state = gpu.read_state(name)
             held = (now, state, gpu.up(state))
             self.boxes[name] = held
         return held[1], held[2]
@@ -1111,7 +1108,7 @@ class Placer:
         proc = self.starts.get(name)
         if proc is None or proc.poll() in (None, 0):
             return None
-        log = self.folder / f"start-{name}.log"
+        log = self.folder / f"box-{name}.log"
         tail = log.read_text(errors="replace").strip().splitlines()[-3:] if log.exists() else []
         why = f"its start failed (exit {proc.returncode}): {' / '.join(tail)[-300:]}"
         from fsla_devtools.graph import boxes
@@ -1486,7 +1483,8 @@ class Placer:
         op = request.get("op")
         handler = {"place": self.place, "check": self.check, "done": self.done, "drain": self.drain,
                    "reap": self.reap, "schedule": self.schedule, "settle": self.settle,
-                   "unschedule": self.unschedule, "box_extra": self.box_extra}.get(op)
+                   "unschedule": self.unschedule, "box_run": self.box_run, "box_op": self.box_op,
+                   "box_state": self.box_state}.get(op)
         if handler is None:
             return {"refused": f"the placer has no op {op!r}"}
         if op == "place" and not int(request.get("attempt") or 0):
@@ -1497,12 +1495,40 @@ class Placer:
             self.waited_us = round((time.perf_counter() - asked) * 1e6)
             return handler(request)
 
-    def box_extra(self, request: dict) -> dict:
-        """`{"op": "box_extra", "name"}`: whether the box of instance `name` is extra by the spare rule
-        (`boxctl.Controller.extra`, its provider's listing; None where the listing names no box of this router for it
-        or no controller runs)."""
-        controller = getattr(self, "controller", None)
-        return {"extra": controller.extra(str(request.get("name") or "")) if controller is not None else None}
+    def box_run(self, request: dict) -> dict:
+        """`{"op": "box_run", "argv"}`: an action of `bazel --gpu` (`gpu.ROUTED`) run in this process
+        (`boxctl.run_op`), its output its instance's log (`box-<instance>.log`); answers at once with its id, the log
+        and where the action's output starts in it (`bazel --gpu` follows it: `box_op`)."""
+        from fsla_devtools.graph import boxctl, gpu
+
+        argv = [str(w) for w in request.get("argv") or []]
+        try:
+            action = gpu._parser().parse_args(argv).action
+            _, _, _, entry = gpu._served(argv[argv.index("--provider") + 1] if "--provider" in argv[:-1] else None)
+        except (SystemExit, ValueError) as refused:
+            return {"refused": f"bazel --gpu {' '.join(argv)}: {refused}"}
+        if action not in gpu.ROUTED:
+            return {"refused": f"bazel --gpu {action} is no action the router runs"}
+        log = self.folder / f"box-{entry['name']}.log"
+        offset = log.stat().st_size if log.exists() else 0
+        op = boxctl.run_op(entry["name"], [argv], log)
+        if action == "start":
+            self.starts[entry["name"]] = op
+        return {"id": op.id, "log": str(log), "offset": offset}
+
+    def box_op(self, request: dict) -> dict:
+        """`{"op": "box_op", "id"}`: whether the action `id` (`box_run`) still runs, else its exit; `unknown` where this
+        process ran none of that id (a router restarted since)."""
+        from fsla_devtools.graph import boxctl
+
+        op = boxctl.OPS.get(int(request.get("id") or 0))
+        return {"unknown": True} if op is None else {"exit": op.poll()}
+
+    def box_state(self, request: dict) -> dict:
+        """`{"op": "box_state", "name"}`: instance `name`'s box as the router's memory holds it (`boxctl.MEMORY`)."""
+        from fsla_devtools.graph import gpu
+
+        return {"state": gpu.read_state(str(request.get("name") or ""))}
 
     def _admit(self) -> None:
         """A new step's `place` held while the router drains for a restart (`drain`): its stream stays open, so Bazel
@@ -1859,7 +1885,7 @@ class Placer:
             #: life and every step after would replace it again (live, T143 2026-11-29: four resumes of one box)
             replace = "destroy" if chosen.replace else None
             self.starts[name] = self.starter(name, _start_command(name, s.timeout, replace, s.command, s.pid, s.idle_hold),
-                                             self.folder / f"start-{name}.log")
+                                             self.folder / f"box-{name}.log")
             self.ready[name] = self.now() + chosen.start_wait
             from fsla_devtools.graph import boxes
 
@@ -2051,14 +2077,19 @@ class Placer:
             said.append(f"{kind}: {reconcile(kind, settings, provider)}")
         return said
 
-    def _spawn(self, kind: str, argv: list[str], log: Path) -> subprocess.Popen:
-        from fsla_devtools.graph import front_door, router
+    def _spawn(self, kind: str, argv: list[str], log: Path) -> Any:
+        """A start on demand, run in this process (`boxctl.run_op`): the words of each `bazel --gpu` action, `&&` between
+        them."""
+        from fsla_devtools.graph import boxctl
 
-        env = router.service_env(front_door.CHECKOUT)
         print(f"placer: starting the {kind} box on demand: {' '.join(argv)}", file=sys.stderr, flush=True)
-        with open(log, "ab") as out:
-            return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env,
-                                    start_new_session=True)
+        argvs: list[list[str]] = [[]]
+        for word in argv:
+            if word == "&&":
+                argvs.append([])
+            else:
+                argvs[-1].append(word)
+        return boxctl.run_op(kind, argvs, log)
 
     def client_left(self) -> None:
         """A client gone before its answer (NativeLink's scheduler gave up on its deadline, or a probe closed): counted,
@@ -2221,6 +2252,7 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
     from fsla_devtools.graph import boxctl, router
 
     if routing and router.providers(routing):
+        boxctl.route_output()
         placer.controller = boxctl.Controller(placer)
         placer.controller.start()
 

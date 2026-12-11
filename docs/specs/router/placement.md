@@ -64,8 +64,8 @@ candidate the blobs and bytes its reads lack, `absent` in the place request, and
    one its start (its configured seconds) and the run, at its price
    (`price()`, each provider's own, Modal's included: its monthly credits are spend like any other); the smallest wins,
    ties to the routes' order (the desk, BuildBuddy, then the machine config's). A provider that must start is started
-   on demand for a GPU step (`bazel --gpu --provider KIND start --for-secs <timeout>`, detached; its log
-   `router/start-<kind>.log`), never for CPU work;
+   on demand for a GPU step (`bazel --gpu --provider KIND start --for-secs <timeout>`, in the router's process; its log
+   `router/box-<kind>.log`), never for CPU work;
 3. **nothing left**: the router refuses the step at dispatch, naming each executor's reason, and Bazel reports it.
 
 **A quiet host** (Blake, 2026-11-29: a declared need, result-changing, in the cache key): `host_quiet` is a need and a
@@ -80,7 +80,7 @@ entrypoint holds the quiet lock (`fsla-host-agent hold`, `boxes.QUIET_HOLD`), ex
 **The settings follow the machine config**: the placer looks at the router's file (`readers/router.json`) at most every half second and, where it
 changed, reads it again (`Placer.reload`: whole first, a config it refuses leaving the one in use) -- a provider's
 prices, caps and book, BuildBuddy's plan, the desk's slots, the time value -- with no restart of the router; an
-executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`), and `schedule`, `settle` and `unschedule`, a command's plan of its GPU steps ([the machine scheduler](scheduler.md#the-machine-scheduler)), and `box_extra`, whether a box is extra by the spare rule ([the scaler's down](gpu-boxes.md#stopped-lifetime)).
+executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`), and `schedule`, `settle` and `unschedule`, a command's plan of its GPU steps ([the machine scheduler](scheduler.md#the-machine-scheduler)), and `box_run`, `box_op` and `box_state`, an action on a box run in the router's process, its end, and a box as the router's memory holds it ([the router's memory](gpu-boxes.md#the-routers-memory)).
 
 **A test's XML spawn** (Bazel's `generate-xml.sh`, run on the test's own platform with no timeout) is CPU
 work: its program, which the fork names in the place request, places it on the desk's worker as CPU work (every GPU

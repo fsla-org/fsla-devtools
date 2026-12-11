@@ -26,7 +26,7 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_modal, box_modal_sdk, boxes, gpu, platforms, router
+from fsla_devtools.graph import box_modal, box_modal_sdk, boxctl, boxes, gpu, platforms, router
 
 IDENT = "NVIDIA H100 80GB HBM3 / 620"
 SHARED = {"name": "modal_h100", "arch": "sm_90a", "backend": "executor", "grants": [],
@@ -83,6 +83,7 @@ class _Modal(unittest.TestCase):
     """A dev config of its own whose router serves a Modal entry for two H100 platforms."""
 
     def setUp(self):
+        boxctl.MEMORY.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "tier").mkdir()
@@ -514,6 +515,7 @@ class Worker(_Modal):
 
 class Lifecycle(_Modal):
     def setUp(self):
+        boxctl.MEMORY.clear()
         super().setUp()
         self.commands = []
 
@@ -534,7 +536,8 @@ class Lifecycle(_Modal):
 
     def test_start_sets_the_sandbox_up_and_destroy_ends_its_session_and_books_it(self):
         self.assertEqual(gpu.start(15), 0)
-        self.assertTrue((self.root / "cache" / "router" / "gpu" / "modal.json").is_file())
+        self.assertIsNotNone(gpu.read_state("modal"))
+        self.assertFalse((self.root / "cache" / "router" / "gpu" / "modal.json").exists())
         #: its idle end holds its entry's configured hold, its provider's default where it names none
         self.assertIn(f"echo {box_modal.IDLE_SECS} > /etc/fsla-box/idle-hold",
                       [s for c, s in self.commands if c == "bash -s"][0])
@@ -654,16 +657,6 @@ class Providers(_Modal):
         state = gpu.read_state("nebius")
         gpu.write_state({**state, "agent": {"ok": True, "offers": ["gpu_lock"]}}, "nebius")
         self.assertEqual([p["name"] for p in platforms.remote() if "gpu_clock_lock" in p["grants"]], ["h100"])
-
-    def test_the_single_state_of_before_is_an_older_record_of_its_kind_s_alone(self):
-        self.host([{"nebius": self.nebius(), "platforms": ["h100"]},
-                   {"modal": self.settings(), "platforms": ["modal_h100"]}], [BOX, SHARED])
-        legacy = self.root / "cache" / "gpu" / gpu.LEGACY
-        legacy.parent.mkdir(parents=True)
-        legacy.write_text(json.dumps({"kind": "nebius", "state": "running", "box": {"id": "vm-1"}}))
-        self.assertIsNone(gpu.read_state("nebius"))
-        self.assertEqual(gpu.legacy_record("nebius"), legacy)
-        self.assertIsNone(gpu.legacy_record("modal"))
 
 
 if __name__ == "__main__":
