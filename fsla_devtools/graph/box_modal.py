@@ -49,8 +49,12 @@ is Modal's own rates (`Workspace.billing.rates()`: a sandbox's GPU-hour, core-ho
 `rate_keys`), a key its rates lack the settings' rate, and the settings' estimate where its rates do not answer; Modal's
 monthly credits are spend like any other (Blake, 2026-12-10), so a step is priced at that price. ITS REPORT OF ITS SPEND
 EVER (`reported`) is the workspace's cost report (`billing.report`, every object's rows), BEFORE ITS CREDITS (Blake,
-2026-12-10: "Ok"): daily from a year back -- the farthest Modal reports, so spend older than a year falls out of it --
-to today, then hourly to the last whole hour, its end; its data lands within minutes, the entry's `report_lag_secs`.
+2026-12-10: "Ok"): daily from a year back -- the farthest Modal reports -- to today, then hourly to the last whole
+hour, its end; its data lands within minutes, the entry's `report_lag_secs`. THE HISTORY BEFORE THE CURRENT MONTH IS READ
+ONCE AND KEPT (`SpendBook`: in the provider's file beside its API log, so a restart of the router does not read a year
+again; spend older than a year, which Modal stops reporting, stays counted) and each read asks Modal for this month's days
+and today's hours alone, its calls paced and backed off where Modal's rate limit refuses (`REPORT_PAUSE_SECS`,
+`BACKOFF_SECS`).
 """
 from __future__ import annotations
 
@@ -61,6 +65,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Collection
+from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 from fsla_devtools.graph.boxes import (
@@ -350,6 +356,85 @@ def stale_app(name: str, current: str) -> bool:
     return name != current and (name.startswith(current + "-") or re.fullmatch(r"fsla-t\d+", name) is not None)
 
 
+#: THE REPORT'S READS ARE PACED AND BACKED OFF. Modal documents no limit on its billing report (2026-12-11: its guide and
+#: client reference name none; its refusal is `ResourceExhaustedError`, "Rate limit exceeded for workspace billing report
+#: requests", which the router met on the thirteen calls of its first read), so the reader stays far under any plausible
+#: one: a year's history is read once (twelve calls, then kept: `SpendBook`), a read after it asks two calls (this month's
+#: days, today's hours), each call `REPORT_PAUSE_SECS` after the one before (at most ten a minute), and a refusal stops
+#: every call for `BACKOFF_SECS`, doubled at each refusal in a row to `BACKOFF_MAX_SECS`
+REPORT_PAUSE_SECS = 6
+BACKOFF_SECS = 1800
+BACKOFF_MAX_SECS = 4 * 3600
+#: a daily window spans at most 31 days, a year back (Modal's, measured 2026-12-11); an hourly one at most 7
+DAILY_DAYS, BACK_DAYS = 31, 365
+
+
+@dataclass
+class SpendBook:
+    """THE WORKSPACE'S SPEND THAT NO LATER READ CHANGES, kept: the cost of every whole day from `BACK_DAYS` back to
+    `through` (the first of a month, ISO date; `dollars`, a decimal string), read once and added to when a month ends,
+    so a read asks only for this month's days and today's hours. Kept in the router's memory by the provider and in a
+    file beside its API log (`Modal.book_path`) so a restart of the router reads no year again; the refusal's
+    back-off (`retry_at`, epoch seconds; `backoff`, its length) is kept there too, so a restart does not ask
+    sooner. A day older than a year, which Modal no longer reports, stays counted: the spend ever only grows."""
+
+    through: str | None = None
+    dollars: str = "0"
+    retry_at: float = 0.0
+    backoff: int = 0
+
+    @classmethod
+    def load(cls, path: Path) -> SpendBook:
+        try:
+            raw = json.loads(path.read_text())
+            return cls(raw.get("through"), str(Decimal(str(raw.get("dollars", "0")))), float(raw.get("retry_at", 0.0)),
+                       int(raw.get("backoff", 0)))
+        except (OSError, ValueError, ArithmeticError, AttributeError):
+            return cls()
+
+    def save(self, path: Path) -> None:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"through": self.through, "dollars": self.dollars, "retry_at": self.retry_at,
+                                   "backoff": self.backoff}))
+        tmp.replace(path)
+
+    def windows(self, today: dt.datetime, hour: dt.datetime, month: dt.datetime) -> list[dict]:
+        """The windows a read asks, in order: the history from where it is kept to the first of this month, in daily
+        windows of at most 31 days; then this month's days to today and today's hours to the last whole hour."""
+        out = []
+        at = dt.datetime.fromisoformat(self.through) if self.through else today - dt.timedelta(days=BACK_DAYS)
+        at = at.replace(tzinfo=dt.timezone.utc)
+        while at < month:
+            upto = min(month, at + dt.timedelta(days=DAILY_DAYS))
+            out.append({"start": at.isoformat(), "end": upto.isoformat(), "resolution": "d", "keep": True})
+            at = upto
+        if month < today:
+            out.append({"start": month.isoformat(), "end": today.isoformat(), "resolution": "d"})
+        if hour > today:
+            out.append({"start": today.isoformat(), "end": hour.isoformat(), "resolution": "h"})
+        return out
+
+    def take(self, done: list[dict]) -> Decimal:
+        """The history extended by the windows read (those kept, in order: `through` moves to each one's end), and the
+        total they and the rest of the windows read come to."""
+        rest = Decimal(0)
+        for window in done:
+            cost = Decimal(window["dollars"])
+            if window.get("keep"):
+                self.dollars = str(Decimal(self.dollars) + cost)
+                self.through = dt.datetime.fromisoformat(window["end"]).date().isoformat()
+            else:
+                rest += cost
+        return Decimal(self.dollars) + rest
+
+    def refuse(self, now: float) -> None:
+        self.backoff = min(max(self.backoff * 2, BACKOFF_SECS), BACKOFF_MAX_SECS)
+        self.retry_at = now + self.backoff
+
+    def settle(self) -> None:
+        self.backoff, self.retry_at = 0, 0.0
+
+
 class Modal:
     kind = "modal"
     stops = False
@@ -379,6 +464,8 @@ class Modal:
         self.rate: float | None = None
         #: the real price `price` last read (None until it reads one, and where it only estimates)
         self.price_read: Price | None = None
+        #: the time its report reads against (a test's clock)
+        self.now = time.time
 
     # -- the calls -------------------------------------------------------------------------------------------------
 
@@ -453,13 +540,39 @@ class Modal:
         return self.price_read
 
     def reported(self) -> Reported:
-        """ITS SPEND EVER, BEFORE ITS CREDITS (the module's docstring): the workspace's report, every object's rows, a
-        year back to the last whole hour."""
-        source = "Modal's cost report of the workspace (billing.report), before credits, a year back"
-        code, reply, err = self.call("spend", {}, timeout=300)
-        if code != 0 or "dollars" not in reply:
+        """ITS SPEND EVER, BEFORE ITS CREDITS (the module's docstring): the history before this month read once and
+        kept (`SpendBook`), then only this month's days and today's hours each read; no call at all while a refusal's
+        back-off runs."""
+        source = "Modal's cost report of the workspace (billing.report), before credits"
+        now = dt.datetime.fromtimestamp(self.now(), dt.timezone.utc)
+        book = SpendBook.load(self.book_path)
+        if book.retry_at > now.timestamp():
+            return Reported(None, None, source, f"Modal's rate limit refused the report; the next read is at "
+                            f"{dt.datetime.fromtimestamp(book.retry_at, dt.timezone.utc):%Y-%m-%dT%H:%MZ}")
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        month = today.replace(day=1)
+        mine = book.windows(today, hour, month)
+        code, reply, err = self.call("spend", {"windows": mine, "pause_secs": REPORT_PAUSE_SECS},
+                                     timeout=120 + len(mine) * (REPORT_PAUSE_SECS + 60))
+        if code != 0 or "done" not in reply:
             return Reported(None, None, source, f"it did not answer (exit {code}): {err.strip()[-200:]}")
-        return Reported(round(float(reply["dollars"]), 4), dt.datetime.fromisoformat(reply["end"]).timestamp(), source)
+        total = book.take(reply["done"])
+        if reply.get("refused"):
+            book.refuse(self.now())
+            book.save(self.book_path)
+            return Reported(None, None, source, f"Modal's rate limit refused the report ({reply['refused']}); "
+                            f"{len(reply['done'])} of its {len(mine)} windows were read and the history through "
+                            f"{book.through} is kept; the next read is at "
+                            f"{dt.datetime.fromtimestamp(book.retry_at, dt.timezone.utc):%Y-%m-%dT%H:%MZ}")
+        book.settle()
+        book.save(self.book_path)
+        return Reported(round(float(total), 4), hour.timestamp(), source)
+
+    @property
+    def book_path(self) -> Path:
+        """Where its kept history lives: beside its API log."""
+        return Path(self.s["log"]).with_suffix(".spend.json")
 
     @property
     def warm_store(self) -> tuple[str, int]:
