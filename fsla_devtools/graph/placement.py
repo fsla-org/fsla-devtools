@@ -1486,7 +1486,7 @@ class Placer:
         op = request.get("op")
         handler = {"place": self.place, "check": self.check, "done": self.done, "drain": self.drain,
                    "reap": self.reap, "schedule": self.schedule, "settle": self.settle,
-                   "unschedule": self.unschedule}.get(op)
+                   "unschedule": self.unschedule, "box_extra": self.box_extra}.get(op)
         if handler is None:
             return {"refused": f"the placer has no op {op!r}"}
         if op == "place" and not int(request.get("attempt") or 0):
@@ -1496,6 +1496,13 @@ class Placer:
         with self.lock:
             self.waited_us = round((time.perf_counter() - asked) * 1e6)
             return handler(request)
+
+    def box_extra(self, request: dict) -> dict:
+        """`{"op": "box_extra", "name"}`: whether the box of instance `name` is extra by the spare rule
+        (`boxctl.Controller.extra`, its provider's listing; None where the listing names no box of this router for it
+        or no controller runs)."""
+        controller = getattr(self, "controller", None)
+        return {"extra": controller.extra(str(request.get("name") or "")) if controller is not None else None}
 
     def _admit(self) -> None:
         """A new step's `place` held while the router drains for a restart (`drain`): its stream stays open, so Bazel
@@ -2209,6 +2216,13 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
             time.sleep(refresh_secs)
 
     threading.Thread(target=refresh, daemon=True, name="placer refresh").start()
+    #: THE BOX CONTROLLER (fsla_devtools.graph.boxctl): its providers' listings in this process's memory, the spare rule
+    #: over them and the poll that keeps them
+    from fsla_devtools.graph import boxctl, router
+
+    if routing and router.providers(routing):
+        placer.controller = boxctl.Controller(placer)
+        placer.controller.start()
 
     def upkeep() -> None:
         """What a request never waits on: the history, written every `HISTORY_WRITE_SECS`."""

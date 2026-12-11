@@ -1167,41 +1167,22 @@ def mind(kind: str | None = None) -> int:
                 state = read_state(name)
                 if not up(state) or state["box"]["id"] != box:
                     return 0
-                #: the box's last use (the scaler keeps the most recently used box: `is_extra`)
+                #: the box's last use, which its stop writes on it (`boxes.LAST_USED_LABEL`)
                 state["last_used"] = round(time.time() - idle, 1)
                 write_state(state, name)
             #: THE SCALER'S DOWN (T415): an extra box is destroyed at its idle hold's end, the provider's last is stopped
-            return stop(name) if provider.stops and not is_extra(name) else destroy(name)
+            return stop(name) if provider.stops and not extra(name) else destroy(name)
 
 
-def last_used(state: dict | None) -> float:
-    """WHEN A BOX WAS LAST USED, for the scaler's down: its recorded `last_used` (the minder writes it where it stops or
-    destroys the box: the box's last action's begin), else its worker's registration, its creation. A box RUNNING is in
-    use: now."""
-    if not state:
-        return 0.0
-    if state.get("state") == "running":
-        return time.time()
-    return float(state.get("last_used") or state.get("registered_at") or (state.get("box") or {}).get("created") or 0.0)
+def extra(name: str) -> bool:
+    """Whether box `name` (`router.instance_name`) is an EXTRA box of its provider, as the router's controller reads its
+    provider's listing (`boxctl.Controller.extra`, asked over the placer's socket: `box_extra`): another box of the
+    router's was used more recently. False where the controller does not answer or lists no box of this router for it:
+    the box is then stopped, its disk kept."""
+    from fsla_devtools.graph import placement, router
 
-
-def is_extra(name: str) -> bool:
-    """Whether box `name` (`router.instance_name`) is an EXTRA box of its provider (T427, Blake 2026-12-03): another box of
-    the entry's kind holding a state was USED MORE RECENTLY (`last_used`; a tie goes to the newer-created box), so the
-    provider keeps that one -- the one holding the freshest copies of the staged inputs -- and ends this. The most
-    recently used box is never extra (it is stopped, the provider's last)."""
-    from fsla_devtools.graph import router
-
-    routing = router.settings()
-    kind = router.kind_of_name(name)
-    names = [e["name"] for e in (router.providers(routing) if routing else []) if e["kind"] == kind]
-    mine = read_state(name)
-
-    def rank(state: dict | None) -> tuple[float, float]:
-        return last_used(state), float(((state or {}).get("box") or {}).get("created") or 0.0)
-
-    ours = rank(mine)
-    return any(n != name and (other := read_state(n)) and rank(other) > ours for n in names)
+    answer = placement.ask(router.state_dir(), {"op": "box_extra", "name": name}, timeout=30)
+    return bool(answer.get("extra"))
 
 
 def commanded(hold: int, asked: tuple[int, float] | None, bound: float | None = None) -> int:
@@ -1290,6 +1271,54 @@ def start(minutes: int | None, kind: str | None = None, for_secs: int | None = N
     return 1
 
 
+def listed_box(provider: object, kind: str, settings: dict, name: str, names: list[str],
+               state: dict | None) -> dict | None:
+    """THE START FINDS ITS BOX BY ITS LABELS (Blake, 2026-12-10: "anything that is related to life state is live
+    queried"): the provider's listing, not the state file, says which box is this instance's. A state naming a box the
+    listing lacks, which the provider's own status read confirms gone, is booked and dropped; with no state, the listed
+    box of this router labelled with this instance (`boxes.INSTANCE_LABEL`; the newest where several) is taken, its
+    state made from the listing. A listing that does not answer leaves the state as it is."""
+    from fsla_devtools.graph import boxctl, router
+
+    try:
+        listed = provider.listing() if hasattr(provider, "listing") else None
+    except (OSError, SystemExit, ValueError, subprocess.SubprocessError):
+        listed = None
+    if listed is None:
+        return state
+    if state and state.get("box") and state["box"].get("id") not in {i["id"] for i in listed}:
+        gone = boxes.Box.from_json(state["box"])
+        seen = provider.status(gone)
+        if seen.state == "GONE" and seen.verified:
+            close_tunnel(state)
+            if gone.running_since:
+                gone.running_secs += max(0.0, time.time() - gone.running_since)
+                gone.running_since = None
+            _book_session(kind, settings, provider, state, gone, True)
+            write_state(None, name)
+            print(f"gpu: the {name} state names box {gone.id}, which {kind} no longer lists (gone, two reads): its "
+                  "session booked, its state dropped", file=sys.stderr)
+            state = None
+    ident = router.ident()
+    ours = [i for i in listed if (i.get("labels") or {}).get(boxes.ROUTER_LABEL) == ident
+            and (i.get("labels") or {}).get(boxes.INSTANCE_LABEL) == name]
+    if state is None and ours:
+        item = max(ours, key=lambda i: float(i.get("created") or 0.0))
+        labels = item.get("labels") or {}
+        created = float(item.get("created") or time.time())
+        try:
+            minutes = max(1, round((float(labels[boxes.END_LABEL]) - created) / 60))
+        except (KeyError, ValueError):
+            minutes = None
+        box = boxes.Box(kind=kind, id=str(item["id"]), name=item.get("name", ""), created=created)
+        state = {"kind": kind, "box": box.to_json(), "state": "running" if item.get("state") in boxctl.UP_STATES
+                 else "stopped", "platforms": names, "tunnel": None, "minutes": minutes,
+                 "command": labels.get(boxes.COMMAND_LABEL), "recipe": labels.get(boxes.RECIPE_LABEL)}
+        print(f"gpu: {kind} lists box {box.id} as this router's {name}: it is taken", file=sys.stderr)
+        write_state(state, name)
+    return state
+
+
 def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | None = None, command: str | None = None,
                 pid: int | None = None, idle_hold: int | None = None, new_box: bool = False) -> int:
     from fsla_devtools.locks import host
@@ -1325,6 +1354,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         if up(state):
             print(f"gpu: the {kind} box {state['box']['id']} is up ({state['box']['address']})")
             return 0
+        state = listed_box(provider, kind, settings, name, names, state)
         if state and state.get("state") == "running":
             #: a box this machine started whose tunnel is closed (a start that stopped short, a dropped tunnel): the
             #: same box, never a second one
@@ -1562,10 +1592,11 @@ def _end(settings: dict, provider: object, box: boxes.Box, state: dict) -> None:
         state["end"] = json.loads(reply)
 
 
-def destroy(kind: str | None = None, *, expired: str | None = None) -> int:
-    """Destroy the box. `expired` (the router's: T415) names why it is destroyed unasked -- it was stopped past its
-    entry's limit -- and then the box is destroyed only if, under the box's lock, it is still STOPPED (two reads): a
-    start that resumed it meanwhile wins."""
+def destroy(kind: str | None = None, *, expired: str | None = None, found: dict | None = None) -> int:
+    """Destroy the box. `expired` (the router's spare rule: `boxctl.Controller.expired`) names why it is destroyed
+    unasked, and then the box is destroyed only if, under the box's lock, it is still STOPPED (two reads): a start that
+    resumed it meanwhile wins. `found` is the box as its provider lists it: where this instance's state names another
+    box, or none, that box is destroyed and the state left as it is."""
     from fsla_devtools.locks import host
 
     kind, settings, _, entry = _served(kind)
@@ -1573,7 +1604,13 @@ def destroy(kind: str | None = None, *, expired: str | None = None) -> int:
     provider = priced_provider(kind, settings)
     with host.file_lock(_lock(name), label="gpu destroy"):
         state = read_state(name)
-        box = _box(state)
+        mine = found is None or bool(state and (state.get("box") or {}).get("id") == found["id"])
+        if mine:
+            box = _box(state)
+        else:
+            box = boxes.Box(kind=kind, id=str(found["id"]), name=found.get("name", ""),
+                            created=float(found.get("created") or time.time()))
+            state = {"state": "stopped" if found.get("state") == "STOPPED" else "running", "box": box.to_json()}
         if expired:
             seen = provider.status(box)
             if not (seen.state == "STOPPED" and seen.verified and state.get("state") in ("stopped", "running")):
@@ -1586,11 +1623,13 @@ def destroy(kind: str | None = None, *, expired: str | None = None) -> int:
         gone = provider.destroy(box)
         minutes, running, dollars, book = _book_session(kind, settings, provider, state, box, gone)
         if not gone:
-            state["box"] = box.to_json()
-            write_state(state, name)
+            if mine:
+                state["box"] = box.to_json()
+                write_state(state, name)
             raise SystemExit(f"gpu: box {box.id} or its disk STILL PRESENT after the deletes: its watchdog stays armed; "
                              "delete them by hand")
-        write_state(None, name)
+        if mine:
+            write_state(None, name)
         print(f"gpu: {kind} box {box.id} gone (two reads), {minutes:.1f} min ({running:.1f} running), at most "
               f"${dollars:.2f}; {book.summary()}")
     return 0

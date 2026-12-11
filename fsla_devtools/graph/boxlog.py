@@ -22,7 +22,7 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
   hold for their planned GPU steps still to run that it serves, `HoldWatch.pending`; `[]` once no command keeps it, the
   keep ended and its own hold standing again), `stop` (its disk kept: `dollars`
   to date), and `end` (its session booked: `minutes`, `running_minutes`, `dollars`, `gone` once the provider's two
-  reads agree it is; `by` `poll` where the router's poll (`fsla_devtools.graph.boxpoll`) found the provider no longer
+  reads agree it is; `by` `poll` where the router's poll (`fsla_devtools.graph.boxctl`) found the provider no longer
   listing a box the log had up, and `estimated` where its dollars are the provider's rate over its minutes, not a
   billed figure), or `by` `stopped_expiry` (with `reason`) where the router destroyed a stopped box that was extra or the
   provider's last past its `stopped_keep_secs` (T415). A `start` the poll writes for a box the provider lists and the log never

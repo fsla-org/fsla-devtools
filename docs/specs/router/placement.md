@@ -80,7 +80,7 @@ entrypoint holds the quiet lock (`fsla-host-agent hold`, `boxes.QUIET_HOLD`), ex
 **The settings follow the machine config**: the placer looks at the router's file (`readers/router.json`) at most every half second and, where it
 changed, reads it again (`Placer.reload`: whole first, a config it refuses leaving the one in use) -- a provider's
 prices, caps and book, BuildBuddy's plan, the desk's slots, the time value -- with no restart of the router; an
-executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`), and `schedule`, `settle` and `unschedule`, a command's plan of its GPU steps ([the machine scheduler](scheduler.md#the-machine-scheduler)).
+executor added or dropped is NativeLink's config, which restarts the router. The socket's ops are `place`, `check`, `done`, `drain` and `reap` (`{"op": "drain", "on": true|false}`: the restart's drain, [the restart](router.md#the-restart), holds new steps and counts `reserved`), and `schedule`, `settle` and `unschedule`, a command's plan of its GPU steps ([the machine scheduler](scheduler.md#the-machine-scheduler)), and `box_extra`, whether a box is extra by the spare rule ([the scaler's down](gpu-boxes.md#stopped-lifetime)).
 
 **A test's XML spawn** (Bazel's `generate-xml.sh`, run on the test's own platform with no timeout) is CPU
 work: its program, which the fork names in the place request, places it on the desk's worker as CPU work (every GPU

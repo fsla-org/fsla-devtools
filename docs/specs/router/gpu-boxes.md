@@ -310,7 +310,7 @@ epoch seconds: its creation plus its start's `minutes`), `fsla-recipe` (the reci
 `prepare`, an image saved from it or a start that rebuilt its image) and `fsla-last-used` (epoch seconds, written at
 each stop of ours, `gpu.stop`; Blake, 2026-12-10: "Ok"). A label the provider refuses fails nothing and is said
 (`gpu.label`). Once each provider's listing first answers after the router starts, the poll labels each listed box a
-state of this machine names that carries no `fsla-router` label (`boxpoll.BoxPoll.backfill`). The
+state of this machine names that carries no `fsla-router` label (`boxctl.Controller.backfill`). The
 front door sends each build, test and run command's id and process to the router (`x-fsla-command`, `x-fsla-pid`
 headers); it prints on the command's own output each box started on demand for its steps (provider, the step, what sent
 it there: `gpu_counters`, `gpu_clock_lock`, ... else a GPU, and the box's name), reading the placer's `start` records by
@@ -326,14 +326,20 @@ machine scheduler](scheduler.md#the-machine-scheduler)).
 `bazel --gpu boxes [--json]` prints the boxes the log says are up now, each with its state (`starting`, `busy`, `idle`,
 `stopped`), idle time and the commands it is kept for, and flags one idle past its hold (its minder gone: its hold, the guard's 120 s margin, the guard's
 30 s poll and the minder's 15 s, `boxlog.SLACK_SECS`); the machine's box watch reads it.
-<a id="the-router-polls"></a>THE ROUTER POLLS ITS PROVIDERS (Blake, 2026-12-01; `graph/boxpoll.py`): its supervisor reads each provider's listing every
-60 s (one API call, no money; the minute a box can run unlogged is under the 195 s at which a box is called abandoned) and
-reconciles the log with it: a box the log has up that the listing lacks and the provider's own status read confirms gone
-is recorded `end` (`by` `poll`; where this machine's state names it, `gpu.settle_gone` books its session, else its dollars
+<a id="the-router-polls"></a>THE ROUTER READS ITS BOXES LIVE FROM ITS PROVIDERS (Blake, 2026-12-01; 2026-12-10: "anything that is
+related to life state is live queried, potentially with in memory cache"; `boxctl.Controller`, in the placer's process,
+the router's long-lived one): each provider's listing is read every 60 s (`boxctl.POLL_SECS`: one API call, no money;
+the minute a box can run unlogged is under the 195 s at which a box is called abandoned) and kept in memory, a listing
+that did not answer kept as none, never read as empty. A box is THIS ROUTER'S where its provider lists it labelled with
+the router's id, and the instance its `fsla-instance` label names: a box the provider does not list is no box, and a
+listed box without the label is never touched, only flagged. Each read reconciles the log with the listing
+(`boxctl.reconcile`): a box the log has up that the listing lacks and the provider's own status read confirms gone is
+recorded `end` (`by` `poll`; where this machine's state names it, `gpu.settle_gone` books its session, else its dollars
 are the provider's rate over its minutes, `estimated`: the providers bill by the hour for the whole app or project, never
-by the box); a box the provider lists that the log never knew, seen in two polls running and named by no state of this
-machine, is recorded as a `start` with `found` and flagged by `bazel --gpu boxes`. A listing that did not answer is skipped,
-never read as empty.
+by the box); a box the provider lists that the log never knew, seen in two polls running, is recorded as a `start` with
+`found` and flagged by `bazel --gpu boxes`. A START FINDS ITS BOX BY ITS LABELS (`gpu.listed_box`): a state naming a box
+its provider no longer lists, which the provider's status read confirms gone, is booked and dropped, and with no state
+the listed box of this router labelled with the instance is the one resumed or reached.
 A COMMAND'S OWN IDLE HOLD: `--gpu_idle_hold_min=<minutes>` on a build or test command (0: none) is how long a box its steps ran
 on stays after its last step, carried as the `x-fsla-idle-hold` header, in seconds (no part of any action's key) and logged on the
 `place` line. The box keeps the longest hold any command asked within the last hour (the log's `HoldWatch`), else the default
@@ -370,7 +376,8 @@ Blake (2026-12-10), after a box's state file outlived its box: "I feel like much
 life state is live queried, potentially with in memory cache, and any constants of the provider is part of its
 configuration we need to tune properly"; and "why measure things"; asked whether a `fsla-last-used` label is written at
 each of the router's stops: "Ok". The idle hold and a start's seconds are each provider's configured constants, and a
-box's labels are its provider's record of whose box it is.
+box's labels are its provider's record of whose box it is. Blake (2026-12-10): "How can spare rule only count existing
+boxes, and why do we even need to track and state locally": the spare rule ranks the boxes the provider lists.
 
 Blake (2026-12-10), on three fixes to the router after two boxes of one command shared a name and one VM, Modal's start was priced at its declared 94 s against 127 s measured, and a second box started to save 14.9 s of queue: "Your your fixes seem fine".
 
@@ -393,12 +400,18 @@ limit: 1500 MB).
 ### <a id="stopped-lifetime"></a>The scaler's down
 
 A box's lifetime is the router's alone (Blake, 2026-12-03). Scale-up is `max_boxes` (another box where steps
-wait on a busy one longer than a box starts). Scale-down has no timer: when a box's idle hold ends (the minder's check) it is DESTROYED if it is an extra box -- another box of its provider's entry holding a state was USED MORE RECENTLY (`gpu.is_extra`,
-Blake 2026-12-03: `gpu.last_used`, the box's last action's begin as the minder records it, a running box in use now, a tie to
-the newer-created box, so the box holding the freshest copies of the staged inputs is the one kept) -- and STOPPED if it is the provider's most recently used. The provider's last
-box is therefore never destroyed for being idle: it stops (a running box lives to its lifetime, `minutes`, 12 hours, and is retired as ever), and the next demand resumes it or creates from the image. A box already stopped and extra (a spare left by a
-burst) is destroyed by the same rule at the router's next poll (`boxpoll.expired`, every 60 s). The provider's last box,
-once STOPPED longer than `stopped_keep_secs` (21600 s, 6 hours), is ended too, by the same destroy; a running box is never
+wait on a busy one longer than a box starts). Scale-down has no timer. THE SPARE RULE (`boxctl.Controller.ranked`, Blake
+2026-12-10: "How can spare rule only count existing boxes"), for each provider: the boxes of this router its listing
+names, ranked by their last use -- a box up is in use now; else the placer's memory of its instance's last step's end
+or its `fsla-last-used` label (written at each of our stops), the later; a tie to the newer-created, so the box holding
+the freshest copies of the staged inputs is the one kept (Blake, 2026-12-03). The first is KEPT; every other is EXTRA
+(`boxctl.Controller.extra`, which the minder asks over the placer's socket, `box_extra`, `gpu.extra`): when a box's idle
+hold ends (the minder's check) it is DESTROYED if it is extra and STOPPED if it is kept (a minder the controller does not
+answer stops its box, the safe side). The provider's last box is therefore never destroyed for being idle: it stops (a
+running box lives to its lifetime, `minutes`, 12 hours, and is retired as ever), and the next demand resumes it or creates
+from the image. A box already stopped and extra (a spare left by a burst) is destroyed at the router's next read
+(`boxctl.Controller.expired`, every 60 s). The kept box, once STOPPED longer than `stopped_keep_secs` (21600 s, 6
+hours), is ended too, by the same destroy; a running box is never
 ended by it and lives to its lifetime cap. A START NEVER RESUMES A STOPPED BOX WHOSE LIFETIME CANNOT HOLD IT (`gpu.spent`: what is
 left of its making's `minutes` is less than the step the start is for and the end's margin -- a box left stopped past its end
 while no router ran to end it): every step on it would be killed at its end, so the start makes a new box and ends the old one
@@ -408,8 +421,9 @@ VM yet, so the start destroys it (its VM and boot disk) before it fails, and say
 state's, so a VM left there would sit unowned (one did, 2026-12-04, for days). The number: a stopped Nebius VM bills its 100 GiB disk, $0.02 an hour; a new VM
 in place of a resume costs about 3 minutes of a running hour ($2.50 at the cap) for its create-to-worker time and its cold
 first action, about $0.12 and the wait, so the disk costs as much as one create's extra after 6 hours. Stopped since its
-`stop` event in the box log, else (its guard powered it off; an image saved from it) since the poll first saw it so. The poll's destroy is `gpu.destroy` with
-`expired`: under the box's lock, only while two reads of the provider still say STOPPED (a start that resumed it meanwhile
+`stop` event in the box log, else (its guard powered it off; an image saved from it) since the controller first saw it so.
+Its destroy is `gpu.destroy` with `expired` and the box as listed (`found`): under the box's lock, only while two reads of the provider still say STOPPED (a start that resumed it meanwhile
 wins); it books the session (`destroyed_for`), writes the `end` (`by` `stopped_expiry`), and leaves the box's image, a
-family's resource of its own, untouched. A box no state names is never destroyed. `bazel --gpu boxes` shows how long a
+family's resource of its own, untouched; a box no state names is destroyed by its listed record, the state left as it
+is. `bazel --gpu boxes` shows how long a
 stopped box has been stopped.

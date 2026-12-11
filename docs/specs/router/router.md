@@ -4,7 +4,7 @@ spec: The router is NativeLink with a platform-routing scheduler: it places ever
 applies-to:
   - "fsla_devtools/graph/router.py"
   - "fsla_devtools/graph/boxlog.py"
-  - "fsla_devtools/graph/boxpoll.py"
+  - "fsla_devtools/graph/boxctl.py"
   - "pins/**"
 ---
 ## What
@@ -280,7 +280,7 @@ machine does not declare, the release, and whether NativeLink runs.
 <a id="provider-resources"></a>**Provider resources** (Blake, 2026-12-02, 2026-12-02-p93-each-provider-manages-its-own-provider-side-reso;
 it supersedes "the router owns its provider apps"): each provider manages its own provider-side resources inside the
 existing provider interface (start and stop machines, warm-up, idle end, prices, books, and the `reconcile` the router
-calls each poll, `boxpoll`); the router knows only boxes and never the word "app". Modal's apps are the Modal provider's:
+calls each poll, `boxctl`); the router knows only boxes and never the word "app". Modal's apps are the Modal provider's:
 only its current app (`app`, `fsla-box`) stays deployed, and its `reconcile` stops every older app of its own making
 (`<app>-...`, and the task-named `fsla-t<N>` of before the router dropped task names; no other app of the workspace),
 sandboxes with them, logging each like an orphan box (`router: stopped orphan Modal app ...`). A reconcile that fails or
