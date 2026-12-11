@@ -23,6 +23,9 @@ ITS CONSTANTS (`boxes.hold_settings`), each tuned in its entry: the idle hold `I
 measured under the worker of 2026-12-10 (NativeLink's release of digest 9baf1eaabe3e; each the median of the last five
 of its kind, the rebuild of its three): a create from the image 133 s, a resume of a stopped box 122 s, a start that
 rebuilds the image 374 s, from the ask to its first step; the idle hold a resume's, which it avoids.
+
+ITS LABELS (`boxes.labels`) are the VM's own (`--labels` at its create, `update --labels-add` after), which its listing
+returns (`listing`: `metadata.labels`, and `metadata.created_at`).
 """
 from __future__ import annotations
 
@@ -34,6 +37,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 from fsla_devtools.graph.boxes import (
+    END_LABEL,
     Billed,
     Box,
     Preempted,
@@ -98,6 +102,22 @@ def as_json(text: str) -> dict:
         return {}
 
 
+def label_arg(labels: dict[str, str]) -> str:
+    """Labels as the CLI's map flag takes them (`--labels`, `--labels-add`): `key=value` joined by commas."""
+    return ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
+
+
+def created_at(text: object) -> float | None:
+    """A record's `created_at` (ISO, UTC, its fraction of a second any number of digits) as epoch seconds, or None."""
+    import datetime as dt
+
+    found = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?", str(text).strip())
+    if not found:
+        return None
+    at = dt.datetime.fromisoformat(found.group(1) + (found.group(3) or "Z").replace("Z", "+00:00"))
+    return at.timestamp() + float(found.group(2) or 0.0)
+
+
 def user_data(public_key: str) -> str:
     """Cloud-init: the key for ubuntu and root, root's login by key alone."""
     return ("#cloud-config\ndisable_root: false\nusers:\n  - name: ubuntu\n    sudo: ALL=(ALL) NOPASSWD:ALL\n"
@@ -152,12 +172,19 @@ class Nebius:
         return as_json(out).get("items", []) if code == 0 else None
 
     def listing(self) -> list[dict] | None:
-        """The instances the project lists, each `{"id", "name", "state"}` (the router's poll), or None where it did not
-        answer."""
+        """The instances the project lists, each `{"id", "name", "state", "labels", "created"}` (the router's poll), or
+        None where it did not answer."""
         items = self._list("instance")
         return None if items is None else [
             {"id": i.get("metadata", {}).get("id"), "name": i.get("metadata", {}).get("name", ""),
-             "state": i.get("status", {}).get("state", "?")} for i in items]
+             "state": i.get("status", {}).get("state", "?"), "labels": dict(i.get("metadata", {}).get("labels") or {}),
+             "created": created_at(i.get("metadata", {}).get("created_at"))} for i in items]
+
+    def label(self, box: Box, labels: dict[str, str]) -> bool:
+        """Labels added to the VM (`update --labels-add`), its others kept; whether the call succeeded."""
+        code, _, _ = self.cli("compute", "instance", "update", "--id", box.id, "--labels-add", label_arg(labels),
+                              timeout=120)
+        return code == 0
 
     def absent(self, kind: str, rid: str) -> bool:
         """`kind` ("instance" or "disk") `rid` is gone: its record says NotFound AND a successful listing lacks it."""
@@ -251,13 +278,14 @@ class Nebius:
                 f"do {cli} compute disk delete --id $d; done")
 
     def start(self, image: str, minutes: int, command: str | None = None, instance: str | None = None,
-              taken: Collection[str] = ()) -> Box:
-        """A new VM, named for this executor (`instance`). A create never adopts a VM it did not make: one found by its
-        name is taken only where it is named as this start named it and no other state of the router (`taken`: the
-        VM ids they name) holds it."""
+              taken: Collection[str] = (), labels: dict[str, str] | None = None) -> Box:
+        """A new VM, named for this executor (`instance`), carrying `labels` and its end (`END_LABEL`). A create never
+        adopts a VM it did not make: one found by its name is taken only where it is named as this start named it and
+        no other state of the router (`taken`: the VM ids they name) holds it."""
         name = box_name(self.kind, time.strftime("%Y%m%d-%H%M%S", time.gmtime()), command, instance)
         public = Path(self.s["ssh_key"] + ".pub").read_text().strip()
         started = time.time()
+        marked = ["--labels", label_arg({**labels, END_LABEL: str(int(started + minutes * 60))})] if labels else []
         code, out, err = self.cli(
             "compute", "instance", "create", "--parent-id", self.s["project"], "--name", name,
             "--resources-platform", self.s["platform"], "--resources-preset", self.s["preset"],
@@ -269,7 +297,8 @@ class Nebius:
             "--network-interfaces", json.dumps([{"name": "eth0", "ip_address": {}, "public_ip_address": {},
                                                  "subnet_id": self.s["subnet"]}]),
             "--cloud-init-user-data", user_data(public), "--spot-pricing-policy-id", self.s["policy"],
-            "--preemptible-on-preemption", "stop", "--recovery-policy", "FAIL", "--format", "json", timeout=WAIT_SECS)
+            "--preemptible-on-preemption", "stop", "--recovery-policy", "FAIL", *marked, "--format", "json",
+            timeout=WAIT_SECS)
         made = as_json(out)
         vm = made.get("metadata", {}).get("id") or made.get("resource_id")
         if not vm:
@@ -542,5 +571,5 @@ def focus_total(text: str, project: str) -> tuple[float, str | None, tuple]:
     return round(total, 4), (last + "Z" if last and not last.endswith("Z") else last), tuple(items)
 
 
-__all__ = ["Nebius", "SETTINGS", "as_json", "export_csvs", "export_reply", "export_shape", "find_url", "focus_total",
-           "focus_totals", "spot_price", "user_data"]
+__all__ = ["Nebius", "SETTINGS", "as_json", "created_at", "export_csvs", "export_reply", "export_shape", "find_url",
+           "focus_total", "focus_totals", "label_arg", "spot_price", "user_data"]

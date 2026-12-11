@@ -2,15 +2,18 @@
 (`settings["python"]`, `python -I box_modal_sdk.py VERB JSON`): this file imports `modal`, which reads its token from
 its own config; nothing in devtools does. Each call prints one JSON object on stdout and nothing else there.
 
-- `create {app, name, image, gpu, cpu, memory_mib, timeout_s, volume, mount, pubkey[, buildbuddy]}` -> `{id, app_id,
-  host, port}`: a Sandbox of the thin image (`image`: the pinned devbox_base by its digest, openssh-server added without
-  upgrading any of its packages, the pinned NativeLink under /opt/fsla-box), the Volume (v2) at `mount`, sshd on an
+- `create {app, name, image, gpu, cpu, memory_mib, timeout_s, volume, mount, pubkey[, buildbuddy][, tags]}` -> `{id,
+  app_id, host, port}`: a Sandbox of the thin image (`image`: the pinned devbox_base by its digest, openssh-server added
+  without upgrading any of its packages, the pinned NativeLink under /opt/fsla-box), the Volume (v2) at `mount`, sshd on an
   unencrypted port taking `pubkey` for root, its network open (a feature a provider cannot give is declared absent,
   never emulated: Modal's sandbox has no network namespace, so it has no network firewall either), ended by Modal at
   `timeout_s`; with `buildbuddy` (`{endpoint, key_file, env}`: the providers' read-only key, the presence rule's last
-  tier) the key file read here into Modal's secret, the sandbox's `env` variable;
+  tier) the key file read here into Modal's secret, the sandbox's `env` variable; with `tags`, the sandbox's tags (the
+  router's labels of a box, fsla_devtools.graph.boxes.labels);
+- `tag {id, tags}` -> `{tags}`: the tags added to the sandbox's, its others kept;
 - `status {id, app}` -> `{poll, listed, host, port}`: the sandbox's exit code (null while it runs) by its id, and whether
   the app's listing of running sandboxes names it -- two independent reads;
+- `listing {app}` -> `{boxes}`: the app's running sandboxes, each `{id, tags}`;
 - `terminate {id}` -> `{terminated}`;
 - `apps {}` -> `{apps}`: the workspace's deployed apps, each `{app_id, name}`;
 - `stop_app {name}` -> `{stopped}`: the app by its name stopped, its sandboxes with it;
@@ -70,7 +73,7 @@ def create(a: dict) -> dict:
     sb = modal.Sandbox.create(
         "bash", "-c", BOOT, "boot", a["pubkey"], app=app, name=a["name"], image=image(a["image"]), gpu=a["gpu"] or None,
         cpu=a["cpu"], memory=a["memory_mib"], timeout=a["timeout_s"], volumes={a["mount"]: volume},
-        unencrypted_ports=[SSH_PORT], secrets=secrets)
+        unencrypted_ports=[SSH_PORT], secrets=secrets, tags=a.get("tags") or None)
     tunnel = sb.tunnels()[SSH_PORT]
     return {"id": sb.object_id, "app_id": app.app_id, "host": tunnel.unencrypted_host, "port": tunnel.unencrypted_port}
 
@@ -97,7 +100,24 @@ def listing(a: dict) -> dict:
     import modal
 
     app = modal.App.lookup(a["app"], create_if_missing=False)
-    return {"boxes": [{"id": s.object_id} for s in modal.Sandbox.list(app_id=app.app_id)]}
+    out = []
+    for s in modal.Sandbox.list(app_id=app.app_id):
+        try:
+            tags = s.get_tags()
+        except Exception:  # noqa: BLE001 -- a sandbox ending as it is read has no tags to give: listed with none
+            tags = {}
+        out.append({"id": s.object_id, "tags": dict(tags)})
+    return {"boxes": out}
+
+
+def tag(a: dict) -> dict:
+    """The tags added to the sandbox's own (Modal's `set_tags` replaces the whole set, so its own are read first)."""
+    import modal
+
+    sb = modal.Sandbox.from_id(a["id"])
+    tags = {**sb.get_tags(), **a["tags"]}
+    sb.set_tags(tags)
+    return {"tags": tags}
 
 
 def apps(a: dict) -> dict:
@@ -156,7 +176,7 @@ def billing(a: dict) -> dict:
 def main(argv: list[str]) -> int:
     verb, arg = argv[0], json.loads(argv[1])
     out = {"create": create, "status": status, "terminate": terminate, "rates": rates, "billing": billing,
-           "listing": listing, "apps": apps, "stop_app": stop_app}[verb](arg)
+           "listing": listing, "apps": apps, "stop_app": stop_app, "tag": tag}[verb](arg)
     sys.stdout.write(json.dumps(out) + "\n")
     return 0
 

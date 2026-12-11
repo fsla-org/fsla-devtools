@@ -65,6 +65,7 @@ from pathlib import Path
 
 from fsla_devtools.graph.boxes import (
     DEADLINE_BIN,
+    END_LABEL,
     HOLD_FILE,
     Billed,
     Box,
@@ -486,7 +487,7 @@ class Modal:
         return " ".join(f"'{a}'" for a in argv)
 
     def start(self, image: str | None, minutes: int, command: str | None = None, instance: str | None = None,
-              taken: Collection[str] = ()) -> Box:
+              taken: Collection[str] = (), labels: dict[str, str] | None = None) -> Box:
         if minutes > MAX_MINUTES:
             raise SystemExit(f"modal: a sandbox lives at most {MAX_MINUTES} minutes (Modal's limit), asked {minutes}")
         now = time.time()
@@ -497,6 +498,7 @@ class Modal:
             "gpu": None if self.s["gpu"] == "none" else self.s["gpu"], "cpu": self.s["cpu"],
             "memory_mib": self.s["memory_gib"] * 1024, "timeout_s": minutes * 60, "volume": self.s["volume"],
             "mount": MOUNT, "pubkey": pub,
+            **({"tags": {**labels, END_LABEL: str(int(now + minutes * 60))}} if labels else {}),
             **({"buildbuddy": {"endpoint": self.direct["endpoint"], "key_file": self.direct["key_file"],
                                "env": KEY_ENV}} if self.direct else {})})
         if code != 0 or not reply.get("id"):
@@ -520,10 +522,17 @@ class Modal:
         return Status("GONE", None, not listed)
 
     def listing(self) -> list[dict] | None:
-        """The sandboxes Modal lists for the app, each `{"id"}` (the router's poll), or None where it did not answer."""
+        """The sandboxes Modal lists for the app, each `{"id", "name", "state", "labels", "created"}` (the router's poll;
+        its labels the sandbox's tags, its name and creation none Modal's listing gives), or None where it did not
+        answer."""
         code, reply, _ = self.call("listing", {"app": self.s["app"]}, timeout=120)
-        return [{"id": b["id"], "name": "", "state": "RUNNING"} for b in reply["boxes"]] \
-            if code == 0 and "boxes" in reply else None
+        return [{"id": b["id"], "name": "", "state": "RUNNING", "labels": dict(b.get("tags") or {}), "created": None}
+                for b in reply["boxes"]] if code == 0 and "boxes" in reply else None
+
+    def label(self, box: Box, labels: dict[str, str]) -> bool:
+        """Tags added to the sandbox (its others kept); whether the call succeeded."""
+        code, _, _ = self.call("tag", {"id": box.id, "tags": labels}, timeout=120)
+        return code == 0
 
     def reconcile(self) -> list[str]:
         """THE PROVIDER'S OWN RESOURCES (Blake, 2026-12-02, docs/specs/router/router.md#provider-resources): only this
