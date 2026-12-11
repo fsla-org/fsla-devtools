@@ -115,15 +115,14 @@ TUNNEL_PORT_BASE = 51100
 #: the times a start opens a tunnel that sshd closed at once (`open_tunnel`)
 TUNNEL_TRIES = 4
 GIB = 1024**3
-LOCK = "gpu"
 
 
-def _lock(name: str) -> str:
-    """The file lock over one box's state: the provider's first box holds `LOCK`, each other `LOCK-<name>`, so a second box
-    of a provider starts while the first does (`max_boxes`)."""
-    from fsla_devtools.graph import router
+def _lock(name: str):
+    """The lock over one instance's box (`boxctl.Memory.lock`): every action on it holds it, and each instance has its
+    own, so a second box of a provider starts while the first does (`max_boxes`)."""
+    from fsla_devtools.graph import boxctl
 
-    return LOCK if router.kind_of_name(name) == name else f"{LOCK}-{name}"
+    return boxctl.MEMORY.lock(name)
 
 
 # -- what the router serves ------------------------------------------------------------------------------------------
@@ -578,74 +577,40 @@ def _kind(kind: str | None) -> str:
     return kinds[0] if kinds else "box"
 
 
-def state_path(kind: str | None = None) -> Path:
-    """A provider's box's state (`gpu/<kind>.json` in THE ROUTER'S state directory, `router.state_dir()`), its tunnel's,
-    minder's and transfer's logs beside it.
-
-    A BOX IS ITS ROUTER'S (T52, 2026-11-29): a router places steps on the boxes its state names, so two routers on
-    one machine -- the machine's and a session's private one on a dev config of its own -- must never see each other's
-    boxes, or one places a step on (and pays for, extends, stops) a box the other started. The router's state
-    directory is already what makes a router one (its file lock, `state.json`, the placer's socket, the desk's work),
-    so the box's state lives there too: a router of another dev config, another build cache or another port has its
-    own, and a shared build cache's folders (a session that links its `gpu/` to the machine's) share no box. It is
-    kept by the router, never refused by it: a private router may start boxes while the machine's runs."""
+def log_dir() -> Path:
+    """Where a box's logs are (`gpu/` in THE ROUTER'S state directory, `router.state_dir()`): its tunnels', its
+    minder's, its recipe's run and what it read from BuildBuddy. A BOX IS ITS ROUTER'S (T52): a router's state directory
+    is what makes it one, and its boxes are those its providers list labelled with its id (`router.ident`)."""
     from fsla_devtools.graph import router
 
-    return router.state_dir() / "gpu" / f"{_kind(kind)}.json"
-
-
-def legacy_path(kind: str | None = None) -> Path:
-    """Where a box's state was before it was its router's (`machine.build_cache`'s `gpu/<kind>.json`): read by no router,
-    so a box recorded there is one an older devtools started, and a start refuses while it is (`start`)."""
-    return Path(config.machine("machine.build_cache")) / "gpu" / f"{_kind(kind)}.json"
-
-
-#: the state of the one box a machine had before a provider entry held one each, in the older place (`legacy_record`)
-LEGACY = "state.json"
-
-
-def legacy_record(kind: str | None = None) -> Path | None:
-    """A box's state an older devtools wrote (`legacy_path`, or the single `LEGACY` state of its kind beside it), or None:
-    no router adopts it (a shared build cache's `gpu/` may hold another router's box), so a start refuses while it is."""
-    path = legacy_path(kind)
-    if path.is_file():
-        return path
-    try:
-        single = json.loads(path.with_name(LEGACY).read_text())
-    except (OSError, ValueError):
-        return None
-    return path.with_name(LEGACY) if single.get("kind") == _kind(kind) else None
+    folder = router.state_dir() / "gpu"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def other_box_ids(name: str) -> set[str]:
-    """The ids of the boxes the router's other states name (every `gpu/*.json` but `name`'s): a start never takes one."""
+    """The ids of the boxes the router's other instances hold in its memory: a start never takes one."""
+    from fsla_devtools.graph import boxctl
+
     found = set()
-    for path in state_path(name).parent.glob("*.json"):
-        if path.name == f"{name}.json":
-            continue
-        try:
-            found.add(str(json.loads(path.read_text())["box"]["id"]))
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
+    for other in boxctl.MEMORY.names():
+        state = boxctl.MEMORY.get(other) if other != name else None
+        if state and (state.get("box") or {}).get("id"):
+            found.add(str(state["box"]["id"]))
     return found
 
 
 def read_state(kind: str | None = None) -> dict | None:
-    try:
-        return json.loads(state_path(kind).read_text())
-    except (OSError, ValueError):
-        return None
+    """Instance `kind`'s box as the router's memory holds it (`boxctl.MEMORY`), a copy; None where it holds none."""
+    from fsla_devtools.graph import boxctl
+
+    return boxctl.MEMORY.get(_kind(kind))
 
 
 def write_state(state: dict | None, kind: str | None = None) -> None:
-    path = state_path(kind)
-    if state is None:
-        path.unlink(missing_ok=True)
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{os.getpid()}")
-        tmp.write_text(json.dumps(state, indent=1) + "\n")
-        tmp.replace(path)
+    from fsla_devtools.graph import boxctl
+
+    boxctl.MEMORY.put(_kind(kind), state)
 
 
 def _alive(pid: int | None) -> bool:
@@ -739,8 +704,7 @@ def tunnel_argv(settings: dict, address: str, worker_port: int, box_port: int | 
 
 def open_tunnel(settings: dict, address: str, entry: dict, kind: str | None = None) -> list[int]:
     """THE TUNNELS (`tunnel_ports`), each an ssh of its own; their pids, the worker API's first."""
-    log = state_path(kind).with_name(f"tunnel-{_kind(kind)}.log")
-    log.parent.mkdir(parents=True, exist_ok=True)
+    log = log_dir() / f"tunnel-{_kind(kind)}.log"
     ports = tunnel_ports(entry)
     procs: list = [None] * len(ports)
     with open(log, "ab") as out:
@@ -779,6 +743,40 @@ def close_tunnel(state: dict) -> None:
     state["tunnel"], state["tunnels"] = None, []
 
 
+def stray_tunnels(name: str) -> list[int]:
+    """THE TUNNELS AN EARLIER PROCESS OF THIS ROUTER LEFT to instance `name`'s box (a restart ends the router's process,
+    never its tunnels' ssh): every ssh of this machine whose command line is a tunnel (`tunnel_argv`) to the instance's
+    worker port, which is this router's own. The boot ends them before it opens its own (`boxctl.Controller.boot`)."""
+    try:
+        _, _, _, entry = _served(name)
+    except SystemExit:
+        return []
+    mark = f":127.0.0.1:{entry['worker_port']}"
+    found = []
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            words = (proc / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        argv = [w.decode(errors="replace") for w in words if w]
+        if argv[:1] == ["ssh"] and "-N" in argv and "ExitOnForwardFailure=yes" in argv \
+                and any(w.endswith(mark) for w in argv) and int(proc.name) != os.getpid():
+            found.append(int(proc.name))
+    return found
+
+
+def end_process(pid: int) -> None:
+    """A process ended: TERM, then KILL after 5 s."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(pid, signal.SIGTERM)
+    for _ in range(50):
+        if not _alive(pid):
+            return
+        time.sleep(0.1)
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(pid, signal.SIGKILL)
+
+
 # -- the lifecycle ---------------------------------------------------------------------------------------------------
 
 
@@ -799,7 +797,7 @@ def _reap_holds() -> None:
 def _served(kind: str | None = None) -> tuple[str, dict, list[str], dict]:
     """A provider entry of the router (`kind`'s, by default the first): its kind, its settings filled, its platforms'
     names, and the entry. `kind` may name one of an entry's boxes (`max_boxes`, `router.instance_name`: `nebius-2`); the
-    kind alone is its first. The entry's `name` is the box's, its state's and its logs' (`state_path`)."""
+    kind alone is its first. The entry's `name` is the box's, its memory's and its logs' (`log_dir`)."""
     from fsla_devtools.graph import router
 
     routing = router.settings()
@@ -974,7 +972,7 @@ def _log_egress(name: str, kind: str, settings: dict, state: dict, provider: obj
         return
     print(f"gpu: read from BuildBuddy since the worker started: {count['bytes'] / 1e6:.1f} MB in {count['blobs']} "
           "blobs", file=sys.stderr)
-    with open(state_path(name).with_name(f"{name}-buildbuddy.log"), "a") as log:
+    with open(log_dir() / f"{name}-buildbuddy.log", "a") as log:
         log.write(json.dumps({"t": round(time.time()), "box": box["id"], **count}) + "\n")
     state["buildbuddy"] = count
 
@@ -1023,16 +1021,11 @@ def write_hold(settings: dict, address: str, hold: int) -> bool:
         return False
 
 
-def _arm_minder(name: str) -> int:
-    """The minder, detached on this machine: `mind`."""
-    from fsla_devtools.graph import front_door, router
+def _arm_minder(name: str) -> object:
+    """The minder, a thread of the router's process (`boxctl.arm_minder`): `mind`."""
+    from fsla_devtools.graph import boxctl
 
-    env = router.service_env(front_door.CHECKOUT)
-    log = state_path(name).with_name(f"minder-{name}.log")
-    with open(log, "ab") as out:
-        proc = subprocess.Popen([sys.executable, "-m", "fsla_devtools.graph.gpu", "--provider", name, "mind"],
-                                stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env, start_new_session=True)
-    return proc.pid
+    return boxctl.arm_minder(name, log_dir() / f"minder-{name}.log")
 
 
 def priced_provider(kind: str, settings: dict) -> object:
@@ -1067,12 +1060,13 @@ def hold_bound(provider: object, settings: dict, book: boxes.Book, box: dict, mi
     return max(0.0, min(life, left / per_sec if per_sec > 0 else life))
 
 
-def mind(kind: str | None = None) -> int:
+def mind(kind: str | None = None, token: object | None = None) -> int:
     """THE MINDER of a provider's box, from its start until it is down (`bazel --gpu start` arms it): for a box that
     ends itself (`ends_idle`) it watches for its end and books it, clearing its state (`settle_gone`); for one that does
     not, it stops it -- or destroys one its provider never stops -- once no action is in flight and none began for the
-    idle hold (`boxes.hold`, its entry's `idle_secs`, bounded by `hold_bound`)."""
-    from fsla_devtools.locks import host
+    idle hold (`boxes.hold`, its entry's `idle_secs`, bounded by `hold_bound`). A thread of the router's process
+    (`_arm_minder`); one armed again for the same box replaces it (`token`, `boxctl.minding`)."""
+    from fsla_devtools.graph import boxctl
 
     kind, settings, _, entry = _served(kind)
     name = entry["name"]
@@ -1090,6 +1084,9 @@ def mind(kind: str | None = None) -> int:
     shown, shown_busy = "unset", None
     while True:
         time.sleep(MIND_SECS)
+        if not boxctl.minding(name, token):
+            print(f"gpu: the {name} box {box} is minded by a newer minder: this one ends", flush=True)
+            return 0
         state = read_state(name)
         #: a box that ended itself closed its own tunnel: its end is looked for BEFORE the tunnel's closing ends the
         #: minder, or its session is never booked nor its end logged (T241: Modal's sandbox, ended by its guard)
@@ -1163,7 +1160,7 @@ def mind(kind: str | None = None) -> int:
         if not marks["busy"] and idle >= hold and not waiting and not placed and not kept:
             print(f"gpu: the {name} box {box} idle {idle:.0f} s, its hold {hold} s: "
                   f"{'stopping' if provider.stops else 'destroying'} it", flush=True)
-            with host.file_lock(_lock(name), label="gpu mind"):
+            with _lock(name):
                 state = read_state(name)
                 if not up(state) or state["box"]["id"] != box:
                     return 0
@@ -1176,13 +1173,12 @@ def mind(kind: str | None = None) -> int:
 
 def extra(name: str) -> bool:
     """Whether box `name` (`router.instance_name`) is an EXTRA box of its provider, as the router's controller reads its
-    provider's listing (`boxctl.Controller.extra`, asked over the placer's socket: `box_extra`): another box of the
-    router's was used more recently. False where the controller does not answer or lists no box of this router for it:
-    the box is then stopped, its disk kept."""
-    from fsla_devtools.graph import placement, router
+    provider's listing (`boxctl.Controller.extra`): another box of the router's was used more recently. False where no
+    controller runs in this process or its listing names no box of this router for it: the box is then stopped, its
+    disk kept."""
+    from fsla_devtools.graph import boxctl
 
-    answer = placement.ask(router.state_dir(), {"op": "box_extra", "name": name}, timeout=30)
-    return bool(answer.get("extra"))
+    return bool(boxctl.CONTROLLER is not None and boxctl.CONTROLLER.extra(name))
 
 
 def commanded(hold: int, asked: tuple[int, float] | None, bound: float | None = None) -> int:
@@ -1200,7 +1196,6 @@ def settle_gone(name: str, provider: object, settings: dict, box_id: str) -> boo
     session is booked and its state cleared (GPU session 4: a Modal sandbox that ended itself stayed `running` in its
     state until a destroy by hand)."""
     from fsla_devtools.graph import router
-    from fsla_devtools.locks import host
 
     kind = router.kind_of_name(name)
     state = read_state(name)
@@ -1210,7 +1205,7 @@ def settle_gone(name: str, provider: object, settings: dict, box_id: str) -> boo
     seen = provider.status(box)
     if not (seen.state == "GONE" and seen.verified):
         return False
-    with host.file_lock(_lock(name), label="gpu mind"):
+    with _lock(name):
         state = read_state(name)
         if not state or state["box"]["id"] != box_id:
             return True
@@ -1272,18 +1267,20 @@ def start(minutes: int | None, kind: str | None = None, for_secs: int | None = N
 
 
 def listed_box(provider: object, kind: str, settings: dict, name: str, names: list[str],
-               state: dict | None) -> dict | None:
+               state: dict | None, listed: list[dict] | None = None) -> dict | None:
     """THE START FINDS ITS BOX BY ITS LABELS (Blake, 2026-12-10: "anything that is related to life state is live
-    queried"): the provider's listing, not the state file, says which box is this instance's. A state naming a box the
-    listing lacks, which the provider's own status read confirms gone, is booked and dropped; with no state, the listed
-    box of this router labelled with this instance (`boxes.INSTANCE_LABEL`; the newest where several) is taken, its
-    state made from the listing. A listing that does not answer leaves the state as it is."""
+    queried"): the provider's listing (`listed`, read now where not given), not the router's memory, says which box is
+    this instance's. A memory naming a box the listing lacks, which the provider's own status read confirms gone, is
+    booked and dropped; with none, the listed box of this router labelled with this instance (`boxes.INSTANCE_LABEL`;
+    the newest where several) is taken, its memory made from the listing and its labels. A listing that does not answer
+    leaves the memory as it is."""
     from fsla_devtools.graph import boxctl, router
 
-    try:
-        listed = provider.listing() if hasattr(provider, "listing") else None
-    except (OSError, SystemExit, ValueError, subprocess.SubprocessError):
-        listed = None
+    if listed is None:
+        try:
+            listed = provider.listing() if hasattr(provider, "listing") else None
+        except (OSError, SystemExit, ValueError, subprocess.SubprocessError):
+            listed = None
     if listed is None:
         return state
     if state and state.get("box") and state["box"].get("id") not in {i["id"] for i in listed}:
@@ -1296,8 +1293,8 @@ def listed_box(provider: object, kind: str, settings: dict, name: str, names: li
                 gone.running_since = None
             _book_session(kind, settings, provider, state, gone, True)
             write_state(None, name)
-            print(f"gpu: the {name} state names box {gone.id}, which {kind} no longer lists (gone, two reads): its "
-                  "session booked, its state dropped", file=sys.stderr)
+            print(f"gpu: the router's memory names box {gone.id} as {name}, which {kind} no longer lists (gone, two "
+                  "reads): its session booked, its memory dropped", file=sys.stderr)
             state = None
     ident = router.ident()
     ours = [i for i in listed if (i.get("labels") or {}).get(boxes.ROUTER_LABEL) == ident
@@ -1321,8 +1318,6 @@ def listed_box(provider: object, kind: str, settings: dict, name: str, names: li
 
 def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | None = None, command: str | None = None,
                 pid: int | None = None, idle_hold: int | None = None, new_box: bool = False) -> int:
-    from fsla_devtools.locks import host
-
     asked = time.time()
     #: THE STARTING COMMAND's id (`--command`, which the router's placer passes: `placement.COMMAND_HEADER`) and its
     #: process: in the box's name (`boxes.box_name`) and the router's box log (`boxlog`); none owns the box
@@ -1333,7 +1328,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
     book = boxes.book(kind, settings)
     limits = provider.limits() if hasattr(provider, "limits") else {}
     worst = worst_minutes(provider, settings, minutes, for_secs, rebuild=rebuild_owed(entry, None))
-    with host.file_lock(_lock(name), label="gpu start"):
+    with _lock(name):
         state = read_state(name)
         #: a stopped box its provider refused to resume for capacity: its record dropped, a new box below, the old one
         #: ended once the new one runs
@@ -1342,11 +1337,6 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             orphan = boxes.Box.from_json(state["box"])
             write_state(None, name)
             state = None
-        older = legacy_record(name) if state is None else None
-        if older:
-            raise SystemExit(f"gpu: a {kind} box is recorded at {older}, where an older fsla-devtools kept "
-                             "a box's state (no router reads it now): end that box from the session that started it, "
-                             f"then remove the file; this router's boxes are at {state_path(name).parent}")
         #: a start is cold when its provider makes or resumes the box (`warm` runs then)
         cold_now = False
         #: a box this machine already has, taken again (resumed, or reached again): the same box in the router's log
@@ -1519,8 +1509,8 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             _mark(state, "worker registered")
             boxlog.event("ready", kind, box.id, box.name)
             state["registered_at"] = time.time()
-        state["minder"] = _arm_minder(name)
         write_state(state, name)
+        _arm_minder(name)
     return 0
 
 
@@ -1547,12 +1537,10 @@ def _box(state: dict | None) -> boxes.Box:
 
 
 def stop(kind: str | None = None) -> int:
-    from fsla_devtools.locks import host
-
     kind, settings, _, entry = _served(kind)
     name = entry["name"]
     provider = priced_provider(kind, settings)
-    with host.file_lock(_lock(name), label="gpu stop"):
+    with _lock(name):
         state = read_state(name)
         box = _box(state)
         if not provider.stops:
@@ -1597,12 +1585,10 @@ def destroy(kind: str | None = None, *, expired: str | None = None, found: dict 
     unasked, and then the box is destroyed only if, under the box's lock, it is still STOPPED (two reads): a start that
     resumed it meanwhile wins. `found` is the box as its provider lists it: where this instance's state names another
     box, or none, that box is destroyed and the state left as it is."""
-    from fsla_devtools.locks import host
-
     kind, settings, _, entry = _served(kind)
     name = entry["name"]
     provider = priced_provider(kind, settings)
-    with host.file_lock(_lock(name), label="gpu destroy"):
+    with _lock(name):
         state = read_state(name)
         mine = found is None or bool(state and (state.get("box") or {}).get("id") == found["id"])
         if mine:
@@ -1674,22 +1660,18 @@ def _book_session(kind: str, settings: dict, provider: object, state: dict, box:
     return minutes, running, dollars, book
 
 
-def image_note(kind: str) -> Path:
-    """The recipe the provider's newest saved image holds, noted beside the box states (`note_image`)."""
-    return state_path(kind).with_name(f"image-{kind}.json")
-
-
 def note_image(kind: str, recipe: str) -> None:
-    """The recipe a saved image was prepared by, noted for the placer (it prices an image rebuild without listing the
-    provider's images)."""
-    image_note(kind).write_text(json.dumps({"recipe": recipe, "at": round(time.time())}))
+    """The recipe a saved image was prepared by, in the router's memory for the placer (it prices an image rebuild
+    without listing the provider's images); a router's boot knows none, and unknown is not priced."""
+    from fsla_devtools.graph import boxctl
+
+    boxctl.MEMORY.images[kind] = recipe
 
 
 def saved_recipe(kind: str) -> str | None:
-    try:
-        return json.loads(image_note(kind).read_text()).get("recipe")
-    except (OSError, ValueError, AttributeError):
-        return None
+    from fsla_devtools.graph import boxctl
+
+    return boxctl.MEMORY.images.get(kind)
 
 
 def rebuild_owed(entry: dict, state: dict | None) -> bool:
@@ -1707,12 +1689,10 @@ def rebuild_owed(entry: dict, state: dict | None) -> bool:
 
 
 def image(family: str, kind: str | None = None) -> int:
-    from fsla_devtools.locks import host
-
     kind, settings, names, entry = _served(kind)
     name = entry["name"]
     provider = priced_provider(kind, settings)
-    with host.file_lock(_lock(name), label="gpu image"):
+    with _lock(name):
         state = read_state(name)
         box = _box(state)
         if state.get("state") == "running" and box.address:
@@ -1745,7 +1725,7 @@ def refreshed(name: str, provider: object, settings: dict, names: list[str], sta
                           capture_output=True, timeout=1800)
     if done.returncode:
         #: the whole run kept beside the box's state, its last step's diagnosis (the sandbox check's proc mounts) printed
-        kept = state_path(name).with_name(f"prepare-{name}.log")
+        kept = log_dir() / f"prepare-{name}.log"
         kept.write_text(done.stdout + "\n-- stderr --\n" + done.stderr)
         print(f"gpu: the recipe failed on the box (exit {done.returncode}); its output is in {kept}; the end of its "
               f"stderr:\n{done.stderr[-4000:]}", file=sys.stderr)
@@ -1776,7 +1756,8 @@ def prepare(kind: str | None = None) -> int:
     grants = grants_of(names)
     t0 = time.time()
     done = subprocess.run(ssh_argv(settings, box.address, "bash -s"), input=prepare_script(grants), text=True,
-                          timeout=1800)
+                          capture_output=True, timeout=1800)
+    print(done.stdout + done.stderr, end="", file=sys.stderr)
     print(f"gpu: the recipe ran {time.time() - t0:.0f} s, exit {done.returncode}", file=sys.stderr)
     if done.returncode == 0:
         state["recipe"] = recipe_digest_of(grants)
@@ -1816,9 +1797,7 @@ def status(kind: str | None = None) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
-    """`bazel --gpu [--provider KIND] start [--minutes N] | boxes | status | stop | destroy | image FAMILY | prepare | ssh
-    COMMAND`."""
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="bazel --gpu", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--provider", help="the provider entry of this kind, or one of its boxes (`nebius-2`; default: the first)")
     sub = ap.add_subparsers(dest="action", required=True)
@@ -1845,16 +1824,77 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("image", help="stop the box and save its boot disk as an image of FAMILY (the warm image)")
     p.add_argument("family")
     sub.add_parser("prepare", help="run the prepared image's recipe on the running box")
-    sub.add_parser("mind", help="(armed by start) stop the box after its idle hold")
     p = sub.add_parser("ssh", help="run a command on the box as root")
     p.add_argument("command", nargs=argparse.REMAINDER)
-    a = ap.parse_args(argv)
+    return ap
+
+
+#: THE ACTIONS THE ROUTER RUNS (`run`, in its process: `boxctl.run_op`), which `bazel --gpu` asks for over the placer's
+#: socket (`box_run`) and follows in the instance's log
+ROUTED = ("start", "status", "stop", "destroy", "image", "prepare")
+
+
+def run(argv: list[str]) -> int:
+    """An action of `bazel --gpu` (`ROUTED`) run IN THE ROUTER'S PROCESS, whose memory holds its boxes
+    (`boxctl.MEMORY`): a start on demand (the placer's) or by hand (`box_run`), a stop, a destroy, an image, a prepare,
+    a status."""
+    a = _parser().parse_args(argv)
     if a.action == "start":
-        try:
-            return start(a.minutes, a.provider, a.for_secs, a.command, a.pid, a.idle_hold)
-        except boxes.Preempted as gone:
-            print(f"gpu: {gone}", file=sys.stderr)
-            return boxes.PREEMPTED_EXIT
+        return start(a.minutes, a.provider, a.for_secs, a.command, a.pid, a.idle_hold)
+    if a.action == "image":
+        return image(a.family, a.provider)
+    if a.action == "status" and not a.provider:
+        #: every box of every provider entry (`max_boxes`), each by its own name
+        from fsla_devtools.graph import router
+
+        routing = router.settings()
+        found = [e["name"] for e in (router.providers(routing) if routing else [])]
+        return max([status(name) for name in found] or [status(None)])
+    if a.action not in ROUTED:
+        raise SystemExit(f"bazel --gpu {a.action} is no action the router runs")
+    return {"status": status, "stop": stop, "destroy": destroy, "prepare": prepare}[a.action](a.provider)
+
+
+#: how often `bazel --gpu` reads the router's log of an action it follows, and asks whether it has ended
+FOLLOW_SECS = 0.5
+
+
+def _routed(argv: list[str]) -> int:
+    """`bazel --gpu ACTION` of `ROUTED`: the router runs it (the placer's `box_run`) and this follows its log until it
+    ends, exiting as it did; a router that does not answer runs nothing."""
+    from fsla_devtools.graph import placement, router
+
+    folder = router.state_dir()
+    answer = placement.ask(folder, {"op": "box_run", "argv": argv}, timeout=30)
+    if "refused" in answer:
+        raise SystemExit(f"bazel --gpu: the router did not take the action ({answer['refused']}): the router runs every "
+                         "action on a box (`bazel --router start`)")
+    log, offset = Path(answer["log"]), int(answer["offset"])
+    while True:
+        done = placement.ask(folder, {"op": "box_op", "id": answer["id"]}, timeout=30)
+        if log.exists():
+            with open(log, "rb") as f:
+                f.seek(offset)
+                text = f.read()
+            offset += len(text)
+            sys.stdout.write(text.decode(errors="replace"))
+            sys.stdout.flush()
+        if "refused" in done or done.get("unknown"):
+            print(f"bazel --gpu: the router no longer knows action {answer['id']} "
+                  f"({done.get('refused') or 'a router restarted since'}): its log is {log}", file=sys.stderr)
+            return 1
+        if done.get("exit") is not None:
+            return int(done["exit"])
+        time.sleep(FOLLOW_SECS)
+
+
+def main(argv: list[str]) -> int:
+    """`bazel --gpu [--provider KIND] start [--minutes N] | boxes | status | stop | destroy | image FAMILY | prepare | ssh
+    COMMAND`: the router runs each action on a box (`ROUTED`, `_routed`); `boxes`, `price`, `reconcile` and `ssh` run
+    here."""
+    a = _parser().parse_args(argv)
+    if a.action in ROUTED:
+        return _routed(argv)
     if a.action == "boxes":
         return boxlog.report(a.json)
     if a.action in ("price", "reconcile"):
@@ -1871,26 +1911,19 @@ def main(argv: list[str]) -> int:
             print(f"gpu: {kind}'s book {placement.reconcile(kind, settings, provider, force=a.force)}")
             _reap_holds()
         return 0
-    if a.action == "ssh":
-        _, settings, _, entry = _served(a.provider)
-        box = _box(read_state(entry["name"]))
-        #: the words as one remote command line, as ssh takes it (a quoted word stays quoted)
-        return subprocess.run(ssh_argv(settings, box.address, " ".join(a.command))).returncode
-    if a.action == "image":
-        return image(a.family, a.provider)
-    if a.action == "status" and not a.provider:
-        #: every box of every provider entry (`max_boxes`), each by its own name
-        from fsla_devtools.graph import router
+    #: ssh: the box's address from the router's memory (`box_state`)
+    from fsla_devtools.graph import placement, router
 
-        routing = router.settings()
-        found = [e["name"] for e in (router.providers(routing) if routing else [])]
-        return max([status(name) for name in found] or [status(None)])
-    return {"status": status, "stop": stop, "destroy": destroy, "prepare": prepare, "mind": mind}[a.action](a.provider)
+    _, settings, _, entry = _served(a.provider)
+    answer = placement.ask(router.state_dir(), {"op": "box_state", "name": entry["name"]}, timeout=30)
+    box = _box(answer.get("state"))
+    #: the words as one remote command line, as ssh takes it (a quoted word stays quoted)
+    return subprocess.run(ssh_argv(settings, box.address, " ".join(a.command))).returncode
 
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
 
 
-__all__ = ["BOX_ROOT", "grants_of", "main", "prepare_script", "provider_entry", "tunnel_argv", "up",
+__all__ = ["BOX_ROOT", "ROUTED", "grants_of", "main", "prepare_script", "provider_entry", "run", "tunnel_argv", "up",
            "worker_config"]

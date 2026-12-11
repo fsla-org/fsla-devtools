@@ -1,17 +1,17 @@
 {"python": "3.11"}
 {"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "d9a345b6a324f813", "target": "docs/specs/machine/config-and-locks.md#unknown-keys-refuse"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "c86a24bdf98c5654", "target": "docs/specs/machine/config-and-locks.md#unknown-keys-refuse"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "01525c527d2349fd", "target": "docs/specs/measurement/bundles.md#bundles"}
 {"pinned_at": "f83bad211bef", "reviewed": true, "sha256": "dd1b6990f4bd4bbb", "target": "docs/specs/measurement/timing.md#timing"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "bb3cc28957d70f79", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "34fd1a3a48861423", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "f7cc61b715162c35", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "e74cc3a1b98496f5", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "9e0aa1c8214f28f7", "target": "docs/specs/router/router.md#the-desk-s-cards"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "4bde70a0ec3f2b86", "target": "docs/specs/router/router.md#the-desk-worker"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "190788ddf0f94e91", "target": "docs/specs/router/router.md#the-presence-rule"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "f8ff102bb7f39840", "target": "docs/specs/router/router.md#the-reach-table"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "280e3532f2d7656d", "target": "docs/specs/router/router.md#the-restart"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "e79acfd88326a27e", "target": "docs/specs/router/router.md#the-routers-owner"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "a90f01bf3d63fc1f", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "f55f2a714e01f358", "target": "docs/specs/router/router.md#the-desk-s-cards"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "d43575188e5d499a", "target": "docs/specs/router/router.md#the-desk-worker"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "1153e3d13e073905", "target": "docs/specs/router/router.md#the-presence-rule"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "915b253c30eb25b2", "target": "docs/specs/router/router.md#the-reach-table"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "72784005db0c56cb", "target": "docs/specs/router/router.md#the-restart"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "ae4bc2f99fff23e6", "target": "docs/specs/router/router.md#the-routers-owner"}
 {"pinned_at": "9b4f0384404d", "reviewed": true, "sha256": "e2fc4bb6656b86bb", "target": "docs/specs/router/worker.md#the-input-staging"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/cache_reach.py"}

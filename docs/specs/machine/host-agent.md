@@ -66,7 +66,7 @@ as `--level`: the RTX 3080 Ti at 1665 MHz, the H100 SXM at 1980 MHz). **A platfo
 its machine's agent offers `lock_clock`**: this machine's own (`local`) from the running agent's offer (never
 `machine.device_grants`, which refuses it); a providers' platform keeps the grant its need set declares, and the router
 places a step that locks the clock only on a box whose agent offered `lock_clock` when its start read it (`bazel --gpu
-start`, its state's `agent`, [placement](../router/placement.md#placement)); a Modal sandbox's agent has no clock backend, and Modal withholds
+start`, the router's memory of its agent's offer, [placement](../router/placement.md#placement)); a Modal sandbox's agent has no clock backend, and Modal withholds
 it.
 
 **On a box** the agent is a system service (a Modal sandbox's setup starts it), its quiet lock held by every action.

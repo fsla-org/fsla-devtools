@@ -1,11 +1,11 @@
 {"python": "3.11"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "43fdca41f6073134", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "eaff3d15ef533ca7", "target": "docs/specs/router/gpu-boxes.md#budget"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "1ef8b62d0e8746ff", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "a7747488e1294d37", "target": "docs/specs/router/gpu-boxes.md#budget"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "3fb804fbc5832e5b", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "c151105610306554", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "e74cc3a1b98496f5", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "f8ff102bb7f39840", "target": "docs/specs/router/router.md#the-reach-table"}
-{"pinned_at": "03cbd2603e98", "reviewed": true, "sha256": "257889646017341a", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "a90f01bf3d63fc1f", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "915b253c30eb25b2", "target": "docs/specs/router/router.md#the-reach-table"}
+{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "6ba08c7ecbb8afd7", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "fef24c664bd0", "reviewed": true, "sha256": "259ec28cbe936ef9", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
 {"pinned_at": "9b4f0384404d", "reviewed": true, "sha256": "e2fc4bb6656b86bb", "target": "docs/specs/router/worker.md#the-input-staging"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}

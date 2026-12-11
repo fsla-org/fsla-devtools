@@ -1,12 +1,25 @@
-"""THE BOX CONTROLLER: the router's knowledge of its boxes, read live from each provider's own listing (Blake,
-2026-12-10: "How can spare rule only count existing boxes, and why do we even need to track and state locally"; "anything
-that is related to life state is live queried, potentially with in memory cache"). It lives in the placer's process,
-the router's long-lived one (`placement.serve` makes it), and keeps each provider's listing in memory, read every
-`POLL_SECS` by its own thread (`Controller.poll`).
+"""THE BOX CONTROLLER: the router's one owner of its boxes (Blake, 2026-12-10: "How can spare rule only count existing
+boxes, and why do we even need to track and state locally"; "anything that is related to life state is live queried,
+potentially with in memory cache"). It lives in the placer's process, the router's long-lived one (`placement.serve`
+makes it), and holds in that process's memory what the router knows of its boxes: each provider's listing, read every
+`POLL_SECS` by its own thread (`Controller.poll`), and each instance's box as the router last made it (`MEMORY`: its
+id, its address, its tunnels, what its host agent offers). No box's life is a file: what a restart loses, the next boot
+reads again from the listing (`Controller.boot`).
+
+EVERY ACTION ON A BOX RUNS HERE (`run_op`): a start on demand (the placer's), a start, stop, destroy, prepare, image or
+status by hand (`bazel --gpu ...`, which asks the placer's socket: `box_run`), each a thread of this process whose output
+is its instance's log (`router/box-<instance>.log`), and each running box's minder a thread too (`arm_minder`,
+`gpu.mind`). One instance's actions hold its memory's lock (`Memory.lock`), so two never interleave.
 
 WHOSE BOX: a box is this router's where its provider lists it labelled with the router's id (`boxes.ROUTER_LABEL`,
 `router.ident`), and it is the executor instance its `boxes.INSTANCE_LABEL` names. A box the provider does not list is no
 box at all, and a listed box without this router's label is never touched, only flagged (`found`).
+
+THE BOOT (`Controller.boot`, once, before the first poll): the box states an older router kept as files (`gpu/*.json` in
+the router's state directory, and its images' notes beside them) are removed, each said; each provider's listing is read,
+every box labelled for one of this router's instances is taken into memory (`gpu.listed_box`), and a running one is
+ADOPTED: the tunnels an earlier process of this router left to it are ended (`gpu.stray_tunnels`) and a start reaches it
+again (its tunnels, its worker, what its agent offers, its minder).
 
 THE SPARE RULE (`Controller.ranked`, Blake 2026-12-03: the box holding the freshest copies of the staged inputs is the
 one kept), for each provider: its listed boxes of this router, ranked by their last use -- a running box is in use now;
@@ -19,22 +32,24 @@ event in the box log, else since the poll first saw it so.
 THE POLL (`Controller.poll`, every `POLL_SECS` = 60 s: one listing call a provider, no money; the minute a box can run
 unlogged is under the 195 s at which a box is called abandoned, `boxlog.SLACK_SECS`), per provider whose listing answered
 (one that did not is skipped, never read as empty):
-- the labels' backfill, once after the router's start (`backfill`): each listed box a state of this machine names that
-  carries no router label is given its labels;
 - the provider's own resources kept to what it needs (its `reconcile`: Modal's older apps stopped);
 - the box log reconciled with the listing (`reconcile`): a box the log has up that the listing lacks, and that the
-  provider's own status read confirms gone, is recorded `end` (`by` `poll`) -- booked in the spend book where a state of
-  this machine names it (`gpu.settle_gone`), else at the provider's rate over its minutes (`estimated`); a box the
+  provider's own status read confirms gone, is recorded `end` (`by` `poll`) -- booked in the spend book where this
+  router's memory names it (`gpu.settle_gone`), else at the provider's rate over its minutes (`estimated`); a box the
   listing has that the log never knew, seen in two polls running, is recorded as a `start` with `found`;
 - the spare rule's destroys (`expired`, each by `gpu.destroy` with its reason: under the box's lock, only while two reads
   still say STOPPED)."""
 
 from __future__ import annotations
 
+import itertools
+import json
 import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from fsla_devtools.graph import boxes, boxlog
@@ -104,8 +119,6 @@ class Controller:
         self.strikes: dict[tuple[str, str], int] = {}
         #: the boxes first seen listed STOPPED, by the poll's clock (`expired`)
         self.stopped_seen: dict[tuple[str, str], float] = {}
-        #: the kinds whose listed boxes the labels' backfill has read (`backfill`)
-        self.backfilled: set[str] = set()
         #: the destroy of a box the spare rule ends (`gpu.destroy`); a seam for tests
         self.destroyer: Callable[..., int] | None = None
         self.lock = threading.Lock()
@@ -226,13 +239,12 @@ class Controller:
         return listed
 
     def poll(self, now: float | None = None) -> list[dict]:
-        """One poll (the module's docstring): the listings read, the labels' backfill, the providers' own resources,
+        """One poll (the module's docstring): the listings read, the providers' own resources,
         the box log reconciled and its events written, the spare rule's destroys; returns the events."""
         from fsla_devtools.graph import gpu
 
         now = self.now() if now is None else now
         listed = self.read()
-        self.backfill(listed)
         for kind in listed:
             tidy = getattr(self.provider(kind)[1], "reconcile", None)
             if tidy:
@@ -271,43 +283,40 @@ class Controller:
         return events
 
     def booked_by(self, kind: str, box: str) -> str | None:
-        """The instance whose state of this machine names `box`: its session is booked from that state."""
-        from fsla_devtools.graph import gpu
-
+        """The instance whose memory (`MEMORY`) names `box`: its session is booked from it."""
         for name in self.names(kind):
-            state = gpu.read_state(name)
+            state = MEMORY.get(name)
             if state and (state.get("box") or {}).get("id") == box:
                 return name
         return None
 
-    def backfill(self, listed: dict[str, list[dict] | None]) -> list[str]:
-        """THE LABELS' BACKFILL, once for each kind whose listing answered: each listed box a state of this machine names
-        and that carries no router label (`boxes.ROUTER_LABEL`) labelled (`gpu.label`); the box ids labelled."""
-        from fsla_devtools.graph import gpu
+    def boot(self, folder: Path | None = None) -> list[str]:
+        """THE BOOT (the module's docstring): the box states of files removed (`gpu/*.json`, each said), each provider's
+        listed boxes of this router taken into memory (`gpu.listed_box`), and each running one adopted: the tunnels an
+        earlier process of this router left ended (`gpu.stray_tunnels`), and a start on it (`run_op`) reaches it again.
+        Returns the instances adopted."""
+        from fsla_devtools.graph import gpu, router
 
-        done = []
-        for kind, found in listed.items():
-            if found is None or kind in self.backfilled:
+        folder = folder or router.state_dir()
+        for old in sorted((folder / "gpu").glob("*.json")):
+            old.unlink(missing_ok=True)
+            print(f"router: removed {old}: a box's life is read from its provider's listing, never a file", flush=True)
+        adopted = []
+        for kind, found in self.read().items():
+            if found is None:
                 continue
-            self.backfilled.add(kind)
-            bare = {i["id"] for i in found if boxes.ROUTER_LABEL not in (i.get("labels") or {})}
+            settings, provider = self.provider(kind)
             for name in self.names(kind):
-                state = gpu.read_state(name)
-                if not state or not state.get("box") or state["box"].get("id") not in bare:
+                state = gpu.listed_box(provider, kind, settings, name, gpu._served(name)[2], None, listed=found)
+                if not state or state.get("state") != "running":
                     continue
-                record = state["box"]
-                box = boxes.Box(kind=kind, id=str(record["id"]), name=record.get("name", ""),
-                                created=float(record.get("created") or 0.0))
-                minutes = state.get("minutes") or self.provider(kind)[0].get("minutes")
-                end = box.created + minutes * 60 if box.created and minutes else None
-                stopped = state.get("state") == "stopped"
-                used = state.get("last_used") or state.get("registered_at") or box.created
-                marks = boxes.labels(name, state.get("command"), end=end, recipe=state.get("recipe"),
-                                     last_used=used if stopped else None)
-                if gpu.label(self.provider(kind)[1], box, marks):
-                    done.append(box.id)
-                    print(f"router: labelled the {kind} box {box.id} ({name}) as this router's: {marks}", flush=True)
-        return done
+                for pid in gpu.stray_tunnels(name):
+                    gpu.end_process(pid)
+                    print(f"router: ended the tunnel {pid} an earlier router left to the {name} box", flush=True)
+                run_op(name, [["--provider", name, "start", "--command", ADOPT_COMMAND]], folder / f"box-{name}.log")
+                adopted.append(name)
+                print(f"router: adopting the running {kind} box {state['box']['id']} as {name}", flush=True)
+        return adopted
 
     def destroy_expired(self, now: float, stopped_at: dict[tuple[str, str], float]) -> list[str]:
         """The spare rule's destroys (`expired`), each by `gpu.destroy` of the box's instance with its reason (it books
@@ -328,6 +337,10 @@ class Controller:
         return done
 
     def run(self, stop: threading.Event) -> None:
+        try:
+            self.boot()
+        except Exception as error:  # noqa: BLE001 -- a boot that fails adopts nothing; each start finds its box by its labels
+            print(f"router: the box boot failed: {error!r}", file=sys.stderr, flush=True)
         while True:
             try:
                 self.poll()
@@ -337,9 +350,182 @@ class Controller:
                 return
 
     def start(self) -> threading.Event:
+        global CONTROLLER
+        CONTROLLER = self
         stop = threading.Event()
         threading.Thread(target=self.run, args=(stop,), daemon=True, name="box-control").start()
         return stop
 
 
-__all__ = ["POLL_SECS", "UNKNOWN_POLLS", "UP_STATES", "Controller", "reconcile"]
+#: the controller this process runs (`Controller.start`), which the minders ask (`extra`); None in a process of none
+CONTROLLER: Controller | None = None
+#: the command a box is adopted for at the boot (its start's `--command`)
+ADOPT_COMMAND = "router"
+
+
+class Memory:
+    """THE ROUTER'S MEMORY OF ITS BOXES: each instance's box as its last action left it (`gpu.read_state` and
+    `gpu.write_state` read and write it, a copy each way), the recipe each kind's newest saved image was prepared by
+    (`images`), and one lock an instance (`lock`), which every action on its box holds."""
+
+    def __init__(self) -> None:
+        self.states: dict[str, dict] = {}
+        self.images: dict[str, str] = {}
+        self.locks: dict[str, threading.RLock] = {}
+        self.guard = threading.Lock()
+
+    def get(self, name: str) -> dict | None:
+        with self.guard:
+            state = self.states.get(name)
+            return json.loads(json.dumps(state)) if state is not None else None
+
+    def put(self, name: str, state: dict | None) -> None:
+        with self.guard:
+            if state is None:
+                self.states.pop(name, None)
+            else:
+                self.states[name] = json.loads(json.dumps(state))
+
+    def names(self) -> list[str]:
+        with self.guard:
+            return list(self.states)
+
+    def lock(self, name: str) -> threading.RLock:
+        with self.guard:
+            return self.locks.setdefault(name, threading.RLock())
+
+    def clear(self) -> None:
+        with self.guard:
+            self.states.clear()
+            self.images.clear()
+
+
+MEMORY = Memory()
+
+#: the file a thread's output goes to (`_Routed`): an action's log, a minder's
+_OUT = threading.local()
+
+
+class _Routed:
+    """This process's standard output or error, routed by thread: a thread that set `_OUT.file` writes there, every
+    other thread to the stream it replaced, so each action's and minder's prints are its own log's."""
+
+    def __init__(self, base: Any) -> None:
+        self.base = base
+
+    def write(self, text: str) -> int:
+        (getattr(_OUT, "file", None) or self.base).write(text)
+        return len(text)
+
+    def flush(self) -> None:
+        out = getattr(_OUT, "file", None)
+        (out or self.base).flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.base, name)
+
+
+def route_output() -> None:
+    """Route this process's standard output and error by thread (`_Routed`), once."""
+    if not isinstance(sys.stdout, _Routed):
+        sys.stdout = _Routed(sys.stdout)
+    if not isinstance(sys.stderr, _Routed):
+        sys.stderr = _Routed(sys.stderr)
+
+
+class Op:
+    """ONE ACTION ON AN INSTANCE'S BOX, a thread of this process (`run_op`): the `bazel --gpu` words of each of its
+    commands, run in turn (`gpu.run`) until one fails; its output its log; `returncode` None while it runs, then the
+    exit of its last command (`poll`, as a process's)."""
+
+    def __init__(self, ident: int, name: str, argvs: list[list[str]], log: Path) -> None:
+        self.id, self.name, self.argvs, self.log = ident, name, argvs, log
+        self.returncode: int | None = None
+        self.thread = threading.Thread(target=self.run, daemon=True, name=f"box {name}: {' '.join(argvs[-1])}")
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def run(self) -> None:
+        from fsla_devtools.graph import boxes, gpu
+
+        code = 1
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.log, "a", buffering=1) as out:
+            _OUT.file = out
+            try:
+                for argv in self.argvs:
+                    print(f"gpu: {' '.join(argv)} (action {self.id}, {time.strftime('%Y-%m-%d %H:%M:%S')})", flush=True)
+                    try:
+                        code = gpu.run(argv)
+                    except boxes.Preempted as gone:
+                        print(f"gpu: {gone}", file=sys.stderr)
+                        code = boxes.PREEMPTED_EXIT
+                    except SystemExit as said:
+                        if isinstance(said.code, int) or said.code is None:
+                            code = int(said.code or 0)
+                        else:
+                            print(said.code, file=sys.stderr)
+                            code = 1
+                    except Exception:  # noqa: BLE001 -- an action's failure is its exit, never the router's
+                        traceback.print_exc()
+                        code = 1
+                    if code:
+                        break
+                print(f"gpu: action {self.id} exit {code}", flush=True)
+            finally:
+                _OUT.file = None
+                self.returncode = code
+
+
+#: every action run in this process, by its id (`box_op`), and each instance's last (`starting`)
+OPS: dict[int, Op] = {}
+LAST: dict[str, Op] = {}
+_IDS = itertools.count(1)
+
+
+def run_op(name: str, argvs: list[list[str]], log: Path) -> Op:
+    """Run an action on instance `name`'s box (`Op`) in a thread of this process; returns it at once."""
+    route_output()
+    op = Op(next(_IDS), name, argvs, log)
+    OPS[op.id] = op
+    LAST[name] = op
+    op.thread.start()
+    return op
+
+
+#: each instance's minder (`arm_minder`): the thread that minds its box, and the token it minds by
+MINDERS: dict[str, object] = {}
+
+
+def arm_minder(name: str, log: Path) -> object:
+    """THE MINDER of instance `name`'s box (`gpu.mind`), a thread of this process whose output is `log`; a minder armed
+    again replaces the one before it, which ends at its next look (`minding`)."""
+    from fsla_devtools.graph import gpu
+
+    route_output()
+    token = object()
+    MINDERS[name] = token
+
+    def mind() -> None:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "a", buffering=1) as out:
+            _OUT.file = out
+            try:
+                gpu.mind(name, token=token)
+            except (SystemExit, Exception):  # noqa: BLE001 -- a minder's end is its own log's
+                traceback.print_exc()
+            finally:
+                _OUT.file = None
+
+    threading.Thread(target=mind, daemon=True, name=f"minder {name}").start()
+    return token
+
+
+def minding(name: str, token: object | None) -> bool:
+    """Whether the minder of `token` is still instance `name`'s (no token: a minder no one replaces)."""
+    return token is None or MINDERS.get(name) is token
+
+
+__all__ = ["CONTROLLER", "MEMORY", "POLL_SECS", "UNKNOWN_POLLS", "UP_STATES", "Controller", "Memory", "Op", "arm_minder",
+           "minding", "reconcile", "route_output", "run_op"]

@@ -55,7 +55,7 @@ class FrontDoor(unittest.TestCase):
         (workspace / "MODULE.bazel").write_text(module)
         return workspace
 
-    def test_router_and_gpu_commands_run_the_owner_s_code_and_a_start_by_hand_starts_the_router_first(self):
+    def test_router_and_gpu_commands_run_the_owner_s_code_and_an_action_on_a_box_starts_the_router_first(self):
         """T337: `bazel --router ...` and `bazel --gpu ...` run the router's owner's code (`router.as_owner`), never this
         front door's where the owner is another; a box's start by hand first starts the router (by the owner's code)."""
         from fsla_devtools.graph import gpu
@@ -69,7 +69,7 @@ class FrontDoor(unittest.TestCase):
             self.assertEqual(front_door.main(["--gpu", "status"], self.root), 5)
             self.assertEqual(front_door.main(["--router", "stop"], self.root), 5)
         self.assertEqual(calls, ["ensure", ("fsla_devtools.graph.gpu", ["--provider", "nebius", "start", "--minutes", "5"]),
-                                 ("fsla_devtools.graph.gpu", ["status"]), ("fsla_devtools.graph.router", ["stop"])])
+                                 "ensure", ("fsla_devtools.graph.gpu", ["status"]), ("fsla_devtools.graph.router", ["stop"])])
         #: no owner named (a scratch config): this front door's own code runs
         with mock.patch.object(router, "as_owner", return_value=None), mock.patch.object(gpu, "main", return_value=3):
             self.assertEqual(front_door.main(["--gpu", "boxes"], self.root), 3)

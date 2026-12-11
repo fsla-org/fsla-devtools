@@ -23,7 +23,7 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_modal, box_nebius, boxes, front_door, placement, router
+from fsla_devtools.graph import box_modal, box_nebius, boxctl, boxes, front_door, placement, router
 
 H100 = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [], "exec_properties": {"gpu_slots": "1"}}
 #: a box's clock-locked platform (Modal withholds the clock lock) and a quiet host's
@@ -68,6 +68,7 @@ class Started:
 
 class _Placement(unittest.TestCase):
     def setUp(self):
+        boxctl.MEMORY.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -140,6 +141,7 @@ class FaultingStep(_Placement):
     Bazel sent the action again as a new operation. The cap is the step's, across its operations."""
 
     def setUp(self):
+        boxctl.MEMORY.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -209,6 +211,7 @@ class Affinity(_Placement):
     KEY = "@fsla//measure:session_x"
 
     def setUp(self):
+        boxctl.MEMORY.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -364,6 +367,7 @@ class SecondBox(_Placement):
     CLOCK = {"gpu_arch": "sm_90a", "gpu_slots": "4", "gpu_clock_lock": "granted", "gpu_exclusive": "granted"}
 
     def setUp(self):
+        boxctl.MEMORY.clear()
         super().setUp()
         self.configure(nebius={"max_boxes": 2})
         self.warm("nebius")
@@ -587,10 +591,9 @@ class Filter(_Placement):
         self.place(timeout=300, headers={placement.TIME_VALUE_HEADER: "0"})
         [option] = [o for o in Objective.log(self)[-1]["options"] if o["scheduler"] == "NEBIUS_1"]
         self.assertTrue(option["replace"])
-        self.assertEqual(self.started[-1][1][:3], ["bash", "-c", self.started[-1][1][2]])
         #: destroyed, never stopped: a stopped box resumes with its own creation and minutes, the same short life
-        self.assertIn(" destroy && ", self.started[-1][1][2])
-        self.assertNotIn(" stop && ", self.started[-1][1][2])
+        self.assertEqual(self.started[-1][1][:4], ["--provider", "nebius", "destroy", "&&"])
+        self.assertNotIn("stop", self.started[-1][1])
         #: with a step on it, it is skipped, naming why
         option = self.placer.assess("NEBIUS_1", 300, "s", 30.0)
         self.assertFalse(option.ok)
@@ -628,7 +631,7 @@ class Filter(_Placement):
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
         self.assertEqual(self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"}), {})
         self.procs["modal"].returncode = 3
-        (self.root / "router" / "start-modal.log").write_text("gpu: the sandbox was not created\n")
+        (self.root / "router" / "box-modal.log").write_text("gpu: the sandbox was not created\n")
         fault = self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"})["fault"]
         self.assertIn("modal: its start failed (exit 3): gpu: the sandbox was not created", fault)
         #: its retry goes elsewhere, and the retry is booked in that provider's book
@@ -644,7 +647,7 @@ class Filter(_Placement):
         told, the provider is not held unhealthy"""
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
         self.procs["modal"].returncode = boxes.PREEMPTED_EXIT
-        (self.root / "router" / "start-modal.log").write_text("gpu: preempted\n")
+        (self.root / "router" / "box-modal.log").write_text("gpu: preempted\n")
         fault = self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"}).get("fault", "")
         self.assertIn("exit 75", fault)
         self.assertTrue(self.placer.assess("MODAL_0", 30, "s", 30.0).ok)
@@ -654,7 +657,7 @@ class Filter(_Placement):
         #: an on-demand start stops at an image this recipe has not prepared (exit 3): the provider is faulted
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
         self.procs["modal"].returncode = 3
-        (self.root / "router" / "start-modal.log").write_text("gpu: the box's image is not prepared by this recipe\n")
+        (self.root / "router" / "box-modal.log").write_text("gpu: the box's image is not prepared by this recipe\n")
         self.assertIn("unhealthy", self.placer.assess("MODAL_0", 30, "s", 30.0).why)
         #: `bazel --gpu prepare` and a start by hand bring its worker up within the fault's hold: the warm box takes steps
         self.warm("modal")
@@ -699,6 +702,7 @@ class ExpectedRun(_Placement):
     end is placed there and killed at it (the entrypoint's boxes.DEADLINE), and the placer records that it was."""
 
     def setUp(self):
+        boxctl.MEMORY.clear()
         super().setUp()
         self.configure(nebius={"minutes": 150})
         #: the box ends in 600 s; its steps' timeouts are 1800 s
@@ -1087,6 +1091,7 @@ class Holds(_Placement):
     with $35 held by 34 steps whose Bazel clients were long gone). Each way a step can end releases it."""
 
     def setUp(self):
+        boxctl.MEMORY.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -2045,9 +2050,7 @@ class StartKinds(unittest.TestCase):
     def test_an_image_is_owed_a_rebuild_only_where_a_recorded_recipe_differs_from_the_recipe_now(self):
         from fsla_devtools.graph import gpu
         entry = {"kind": "nebius", "platforms": [{"name": "h100"}]}
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(gpu, "state_path", lambda k=None: Path(tmp) / f"{k}.json"), \
-                mock.patch.object(gpu, "grants_of", return_value={"gpu"}):
+        with mock.patch.object(gpu, "grants_of", return_value={"gpu"}):
             now = gpu.recipe_digest_of({"gpu"})
             self.assertFalse(gpu.rebuild_owed(entry, None))
             gpu.note_image("nebius", "old")
@@ -2227,6 +2230,7 @@ class Batch(_Placement):
     COMMAND = "c1"
 
     def setUp(self):
+        boxctl.MEMORY.clear()
         super().setUp()
         self.placer.alive = lambda pid: True
         self.placer.sleep = lambda secs: self.tick(secs)

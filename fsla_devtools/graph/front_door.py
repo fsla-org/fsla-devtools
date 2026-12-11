@@ -658,8 +658,9 @@ def main(argv: list[str], workspace: Path) -> int:
     if argv[:1] == ["--gpu"]:
         from fsla_devtools.graph import gpu
 
-        if gpu_action(argv[1:]) == "start":
-            #: a box's worker registers with the router, so a start by hand starts it first, by the owner's code
+        if gpu_action(argv[1:]) in (*gpu.ROUTED, "ssh"):
+            #: THE ROUTER RUNS EVERY ACTION ON A BOX and holds each box in its memory (`gpu.ROUTED`), so an action by hand
+            #: starts it first, by the owner's code
             router.ensure()
         ran = router.as_owner("fsla_devtools.graph.gpu", argv[1:])
         return gpu.main(argv[1:]) if ran is None else ran

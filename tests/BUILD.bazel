@@ -100,7 +100,7 @@ unit_test(
 
 unit_test(
     name = "test_boxes",
-    size = "large",
+    size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_boxes.py"],
     data = [
         "//fsla_devtools:files",
@@ -118,7 +118,7 @@ unit_test(
 
 unit_test(
     name = "test_boxctl",
-    size = "small",
+    size = "medium",
     cmd = ["python3", "-m", "fsla_devtools.graph.suite", "-s", "tests", "-p", "test_boxctl.py"],
     data = [
         "//fsla_devtools:files",
@@ -127,8 +127,12 @@ unit_test(
         "//fsla_devtools/graph:files",
         "//fsla_devtools/locks:files",
         "//tests:test_boxctl.py",
+        "//tests:test_boxes.py",
+        "//tests:fake_agent.py",
+        "//tests:fake_reach.py",
         "//pins:files",
     ],
+    git = True,
 )
 
 unit_test(
