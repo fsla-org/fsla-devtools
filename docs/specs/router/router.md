@@ -144,7 +144,8 @@ AC, whose tiers they are. Every GPU platform carries the routing properties besi
 (`router.routing_properties`, written by `fsla_devtools.graph.platforms`, its pass's key: [GPU routing](gpu-routing.md#gpu-routing)):
 `gpu_arch` = its architecture and each grant it declares `= granted`, and a providers' platform also the image its
 actions run in (`gpu_image`, the pinned devbox_base every box runs them in) and its `card` where it names one
-(`gpu_card`: served only by an entry whose `card` is the same). A placed route matches all of them but the GPU-sharing
+(`gpu_card`: a card model of `platforms.CARDS`, the need `card_<model>` a target declares to run on one model: served only
+by an entry whose `card` is the same, and by a desk card of that model, `card_name`). A placed route matches all of them but the GPU-sharing
 one (`gpu_slots`, `router.SLOTS`: the simple scheduler's minimum property, against the box's capacity); a box's worker
 declares the same (`router.worker_properties`). A route that would take actions of a platform other schedulers serve
 (the same match) is refused; a platform's route never takes a pool's (a pool carries no `gpu_image`), and two
@@ -239,8 +240,8 @@ the worker that wrote them removes them. Every action holds this machine's quiet
 <a id="the-desk-s-cards"></a>**The desk's cards** (Blake, 2026-11-29: under the router the desk is one more provider,
 offering each listed card's architecture and capabilities, placed by cost like any provider; a machine may list GPUs of
 different kinds): where the desk runs steps, each card of `machine.devices` is the desk's worker's (`router.desk_gpus`). A
-card offers its architecture (of its compute capability), its model (`router.card_name`: `rtx_3080_ti`, a platform's
-`card`) and the grants `machine.device_grants` declares (default `gpu_exclusive`), `gpu_clock_lock` exactly where the host
+card offers its architecture (of its compute capability), its model (`router.card_name`: `rtx_3080_ti`, `h100`, one of
+`platforms.CARDS`, a platform's `card` and the need `card_<model>`) and the grants `machine.device_grants` declares (default `gpu_exclusive`), `gpu_clock_lock` exactly where the host
 agent offers its clock lock and `host_quiet` where it offers its quiet lock. The desk is every GPU route's first
 candidate, and the placer refuses it where no card of it serves a need, naming why (`router.card_serves`: "its card
 (NVIDIA GeForce RTX 3080 Ti) is sm_86, the step needs sm_90a"), and queues a step it takes on the serving card that
@@ -248,7 +249,9 @@ frees first ([placement](placement.md#placement)); a declared need set no provid
 is the desk's route where a card serves it, and each card kind's need sets that no `router.gpu_platforms` entry declares
 are platforms of their own (`router.desk_platforms`: the shared one, its architecture and its grants but
 `gpu_exclusive` and what needs it, `sm_86`; and the exclusive one, every grant, `sm_86_gpu_clock_lock_gpu_exclusive`),
-so a machine whose cards are the router's keeps a platform for every device test. `local` then holds no device ([GPU
+so a machine whose cards are the router's keeps a platform for every device test; a card whose model is one of `platforms.CARDS`
+also has those sets carrying the model (`card_h100`, `card_h100_gpu_exclusive_...`: the platform's `card`, so the need
+`card_<model>` resolves onto that card and the route matches its `gpu_card`). `local` then holds no device ([GPU
 routing](gpu-routing.md#gpu-routing)); a desk that runs no step keeps its device there. The GPU lock is one a card, so
 on a machine of several cards an exclusive step on one card holds back no other card's steps; a holder naming no card
 (an older client) waits for every card's.

@@ -494,15 +494,15 @@ class NativeLinkConfig(Machine):
         self.assertEqual([b["worker_port"] for b in router.providers(router.expanded(value))], [50061, 50062])
 
     def test_a_platform_naming_a_card_is_served_only_by_an_entry_holding_that_card(self):
-        carded = {**H100, "card": "h100_sxm"}
+        carded = {**H100, "card": "h100"}
         self.host(gpu_platforms=[carded])
         with self.assertRaises(SystemExit) as refused:
             router.providers(router.expanded(self.boxed()))
         self.assertIn("its own card is None", str(refused.exception))
         value = self.boxed(executors=[*self.boxed()["executors"][:1],
-                                      {"nebius": {**NEBIUS, "key_file": "/n", "card": "h100_sxm"}, "platforms": ["h100"]}])
+                                      {"nebius": {**NEBIUS, "key_file": "/n", "card": "h100"}, "platforms": ["h100"]}])
         [box] = router.providers(router.expanded(value))
-        self.assertEqual(box["platforms"][0]["properties"]["gpu_card"], "h100_sxm")
+        self.assertEqual(box["platforms"][0]["properties"]["gpu_card"], "h100")
 
     def test_a_provider_s_route_never_takes_a_pool_s_actions(self):
         #: a pool the default serves carries its architecture and grants too, never the box image a provider's platform
@@ -1153,7 +1153,7 @@ class Executors(Machine):
         [w] = router.desk_workers(router.settings())
         self.assertEqual((w["name"], w["worker_port"], w["gpu"]), ("desk", router.DEFAULT_PORT + 9, f"{CARD['uuid']},GPU-1"))
         self.assertEqual([(c["index"], c["arch"], c["card"]) for c in w["cards"]],
-                         [(0, "sm_86", "rtx_3080_ti"), (1, "sm_90a", "h100_80gb_hbm3")])
+                         [(0, "sm_86", "rtx_3080_ti"), (1, "sm_90a", "h100")])
         local = router.desk_worker_config(router.settings(), w)["workers"][0]["local"]
         #: its CPU slots and each card's GPU-lock slots at once
         self.assertEqual(local["max_inflight_tasks"], 3 + 2 + 2)
@@ -1175,8 +1175,14 @@ class Executors(Machine):
         #: the desk's first: a test whose needs a card serves resolves onto the card, never a box to be started
         #: the cards offer the machine's quiet lock (the host agent's): a quiet host's need set is theirs too
         self.assertEqual(names, ["sm_86", "sm_86_gpu_exclusive", "sm_86_gpu_exclusive_host_quiet", "sm_90a",
-                                 "sm_90a_gpu_exclusive", "sm_90a_gpu_exclusive_host_quiet", "h100", "a100"])
-        sm86 = [r for r in gpu_routes if r["match"].get("gpu_arch") == "sm_86"]
+                                 "sm_90a_gpu_exclusive", "sm_90a_gpu_exclusive_host_quiet", "card_rtx_3080_ti",
+                                 "card_rtx_3080_ti_gpu_exclusive", "card_rtx_3080_ti_gpu_exclusive_host_quiet", "card_h100",
+                                 "card_h100_gpu_exclusive", "card_h100_gpu_exclusive_host_quiet", "h100", "a100"])
+        sm86 = [r for r in gpu_routes if r["match"].get("gpu_arch") == "sm_86" and "gpu_card" not in r["match"]]
+        #: the card's own routes match its model too (`card_<model>`), more specific than the architecture's
+        carded = [r["match"] for r in gpu_routes if r["match"].get("gpu_card") == "rtx_3080_ti"]
+        self.assertEqual(len(carded), 3)
+        self.assertTrue(all(r["place"][0] == "DESK" for r in gpu_routes if r["match"].get("gpu_card")))
         self.assertEqual([r["match"] for r in sm86],
                          [{"gpu_arch": "sm_86", "gpu_exclusive": "granted", "gpu_image": router.box_image(),
                            "host_quiet": "granted"},
@@ -1185,7 +1191,7 @@ class Executors(Machine):
         #: the BuildBuddy pool stays its pool's: the desk takes none of its steps
         self.assertFalse([r for r in routes if r["match"].get("Pool") == "bb-a100"])
         #: the checks name the one worker and its cards
-        self.assertIn("cards: rtx_3080_ti #0 (2 GPU slots), h100_80gb_hbm3 #1 (2 GPU slots)",
+        self.assertIn("cards: rtx_3080_ti #0 (2 GPU slots), h100 #1 (2 GPU slots)",
                       next(what for _, what, _ in router.checks() if what.startswith("the desk's worker:")))
 
     def test_a_card_serves_a_need_set_of_its_architecture_grants_and_card_alone(self):
@@ -1198,7 +1204,7 @@ class Executors(Machine):
         self.assertIsNone(router.card_serves(card, {"arch": "sm_86", "grants": ["gpu_exclusive"]}))
         self.assertIn("is sm_86, the step needs sm_90a", router.card_serves(card, H100))
         self.assertIn("offers no gpu_counters", router.card_serves(card, {"arch": "sm_86", "grants": ["gpu_counters"]}))
-        self.assertIn("names the card h100_sxm", router.card_serves(card, {"arch": "sm_86", "card": "h100_sxm"}))
+        self.assertIn("names the card h100", router.card_serves(card, {"arch": "sm_86", "card": "h100"}))
         self.assertIsNone(router.card_serves(card, {"arch": "sm_86", "card": "rtx_3080_ti"}))
 
     def test_a_provider_whose_outputs_the_desk_cannot_read_is_refused(self):

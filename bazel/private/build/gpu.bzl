@@ -12,12 +12,28 @@ load("@bazel_skylib//lib:shell.bzl", "shell")
 #: `gpu_backend` value gives the test action its execution requirements
 BACKEND = Label("//platforms:backend")
 
-#: EVERY NEED a test may declare, each a constraint value of `//platforms`: an architecture, a device of any architecture
-#: (`gpu_device`: every platform with an architecture has one), or a capability granted
+#: THE CARD MODELS, each to its architecture (fsla_devtools.graph.platforms.CARDS; warpline's card slugs: a card's slug
+#: starts with its model's word, `h100-80gb-hbm3` is `h100`): the need `card_<model>` is a target that must run on one
+#: model, two cards of one architecture (`h100` and `h200`) told apart
+CARDS = {
+    "rtx_3080_ti": "sm_86",
+    "h100": "sm_90a",
+    "h200": "sm_90a",
+    "b200": "sm_100a",
+    "gb200": "sm_100a",
+}
+
+#: EVERY NEED a test may declare, each a constraint value of `//platforms`: an architecture, a card model (`card_<model>`,
+#: which names its architecture too), a device of any architecture (`gpu_device`: every platform with an architecture has
+#: one), or a capability granted
 NEEDS = {
     "sm_86": Label("//platforms:sm_86"),
     "sm_90a": Label("//platforms:sm_90a"),
     "sm_100a": Label("//platforms:sm_100a"),
+} | {
+    "card_" + c: Label("//platforms:card_" + c)
+    for c in CARDS
+} | {
     "gpu_device": Label("//platforms:gpu_device"),
     "gpu_counters": Label("//platforms:gpu_counters"),
     "gpu_clock_lock": Label("//platforms:gpu_clock_lock"),
@@ -27,14 +43,18 @@ NEEDS = {
 }
 
 _ARCHS = [n for n in NEEDS if n.startswith("sm_")]
-#: the architectures `//platforms:analysis_<arch>` is written for, one analysis-only platform each
+_CARDS = [n for n in NEEDS if n.startswith("card_")]
+#: the architectures `//platforms:analysis_<arch>` and the card models `//platforms:analysis_card_<model>` are written for,
+#: one analysis-only platform each
 ANALYSIS_ARCHS = _ARCHS
+ANALYSIS_CARDS = list(CARDS)
 
 def analysis_platforms():
-    """The analysis-only platforms (`//platforms:analysis_<arch>`), as the hermetic check's transition appends them."""
-    return [Label("//platforms:analysis_" + arch) for arch in _ARCHS]
-#: the needs a device test may declare beside an architecture: `gpu_device` and the grants
-_GRANTS = [n for n in NEEDS if not n.startswith("sm_")]
+    """The analysis-only platforms (`//platforms:analysis_<arch>`, `analysis_card_<model>`), as the hermetic check's
+    transition appends them."""
+    return [Label("//platforms:analysis_" + arch) for arch in _ARCHS] + [Label("//platforms:analysis_card_" + c) for c in CARDS]
+#: the needs a device test may declare beside an architecture or a card: `gpu_device` and the grants
+_GRANTS = [n for n in NEEDS if not n.startswith("sm_") and not n.startswith("card_")]
 
 #: A NEED THAT NEEDS ANOTHER: a step that locks the clock also needs the device to itself (Blake, 2026-11-29), since a
 #: clock it locks is every action's on that device (fsla_devtools.locks.clock)
@@ -54,11 +74,11 @@ def need_set(needs):
     return "+".join([n for n in NEEDS if n in needs])
 
 def need_sets():
-    """Every need set a test may declare: at most one architecture and any grants, never none, each whole
-    (`REQUIRES`)."""
+    """Every need set a test may declare: at most one architecture or one card model (which names its architecture) and any
+    grants, never none, each whole (`REQUIRES`)."""
     grant_sets = [[g for i, g in enumerate(_GRANTS) if bits & (1 << i)] for bits in range(1 << len(_GRANTS))]
-    return [need_set(([arch] if arch else []) + grants) for arch in [None] + _ARCHS for grants in grant_sets
-            if (arch or grants) and _whole(grants)]
+    return [need_set(([head] if head else []) + grants) for head in [None] + _ARCHS + _CARDS for grants in grant_sets
+            if (head or grants) and _whole(grants)]
 
 def needs_constraints(name, needs):
     """The test exec group's constraints for `needs` (`exec_group_compatible_with`'s `test` entry); a word that is no need
@@ -73,6 +93,12 @@ def needs_constraints(name, needs):
     archs = [n for n in needs if n.startswith("sm_")]
     if len(archs) > 1:
         fail("%s needs %s: one architecture a target (a tier wanted on two is two targets)" % (name, archs))
+    cards = [n for n in needs if n.startswith("card_")]
+    if len(cards) > 1:
+        fail("%s needs %s: one card model a target (a measurement wanted on two is two targets)" % (name, cards))
+    if cards and archs:
+        fail("%s needs %s and %s: a card model names its architecture (%s); a correctness test names the architecture " % (
+            name, cards[0], archs[0], CARDS[cards[0][len("card_"):]]) + "alone, a measurement the card alone")
     return [NEEDS[n] for n in needs]
 
 def needs_compatibility(needs):

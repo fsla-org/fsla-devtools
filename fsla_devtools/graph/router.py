@@ -547,10 +547,10 @@ def desk_runs(router: dict) -> bool:
 
 
 def card_name(device: dict) -> str:
-    """A card's model as a platform's `card` names it (`platforms.invalid`: lowercase letters, digits and _): its
-    nvidia-smi name without the vendor's and the product line's words, `NVIDIA GeForce RTX 3080 Ti` -> `rtx_3080_ti`."""
-    words = re.sub(r"[^a-z0-9]+", " ", device["name"].lower()).split()
-    return "_".join(w for w in words if w not in ("nvidia", "geforce", "tesla", "quadro")) or "gpu"
+    """A card's model as a platform's `card` names it (`platforms.card_of`, a model of `platforms.CARDS`): its nvidia-smi
+    name's model, `NVIDIA GeForce RTX 3080 Ti` -> `rtx_3080_ti`, `NVIDIA H100 80GB HBM3` -> `h100`; a card of no model of
+    the vocabulary is its name's words (it serves no card need)."""
+    return platforms.card_of(device["name"])
 
 
 def desk_gpus(router: dict, offered: list[str] | None = None) -> list[dict]:
@@ -611,15 +611,26 @@ def desk_platforms(router: dict, cards: list[dict] | None = None, gpu_platforms:
     exclusive one (every grant but a quiet host) -- one action at a time on the card, a step there taking the GPU lock
     exclusive -- and, where it grants `host_quiet`, the quiet one (every grant: the machine's quiet lock exclusive
     besides). A need set, never the desk's: named by its needs (`platforms.need_set`, `+` as `_`), served by any
-    provider whose entry names it."""
+    provider whose entry names it. Where a card's model is one of `platforms.CARDS`, the same sets again carrying the
+    model (`card_<model>`, after the architectures' sets), so a target that needs the model resolves onto that card; a
+    declared platform of the same architecture, model and grants stands for it."""
     cards = desk_gpus(router) if cards is None else cards
     declared = config.machine("router.gpu_platforms") if gpu_platforms is None else gpu_platforms
-    have = {(p["arch"], frozenset(p.get("grants", []))) for p in declared or []
-            if not p.get("card") and not p.get("exec_properties")}
+    have = {(p["arch"], p.get("card"), frozenset(p.get("grants", []))) for p in declared or []
+            if not p.get("exec_properties")}
     names = {p["name"] for p in declared or []}
     out: list[dict] = []
+    for named in (False, True):
+        out += _desk_sets(cards, named, have, names)
+    return out
+
+
+def _desk_sets(cards: list[dict], named: bool, have: set, names: set) -> list[dict]:
+    """`desk_platforms`' platforms of the cards' architectures (`named` false) or of their models (true), the sets and
+    names already taken (`have`, `names`) skipped and added to."""
+    out: list[dict] = []
     for card in cards:
-        if not card["arch"]:
+        if not card["arch"] or (named and platforms.CARDS.get(card["card"]) != card["arch"]):
             continue
         exclusive = [g for g in card["grants"] if g == "gpu_exclusive" or platforms.REQUIRES.get(g) == "gpu_exclusive"]
         alone = [g for g in card["grants"] if g != platforms.QUIET]
@@ -630,13 +641,14 @@ def desk_platforms(router: dict, cards: list[dict] | None = None, gpu_platforms:
             sets.append(list(card["grants"]))
         for grants in sets:
             ordered = [g for g in platforms.GRANTS if g in grants]
-            name = platforms.need_set([card["arch"], *ordered]).replace("+", "_")
-            if (card["arch"], frozenset(ordered)) in have or name in names:
+            model = card["card"] if named else None
+            name = platforms.need_set([model and platforms.card_need(model) or card["arch"], *ordered]).replace("+", "_")
+            if (card["arch"], model, frozenset(ordered)) in have or name in names:
                 continue
-            have.add((card["arch"], frozenset(ordered)))
+            have.add((card["arch"], model, frozenset(ordered)))
             names.add(name)
             out.append({"name": name, "arch": card["arch"], "backend": "executor", "grants": ordered,
-                        "exec_properties": {}})
+                        "exec_properties": {}, **({"card": model} if model else {})})
     return out
 
 

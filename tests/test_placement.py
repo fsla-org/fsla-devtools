@@ -1898,9 +1898,9 @@ class DeskCards(_Desk):
         self.gpu("g-3")
         self.assertEqual(self.option("DESK")["card"], 1)
         self.assertAlmostEqual(self.option("DESK")["queue_wait"], 60.0)
-        named = self.placer.step({"properties": {"gpu_arch": "sm_86", "gpu_card": "h100_sxm"}, "timeout_s": 60,
+        named = self.placer.step({"properties": {"gpu_arch": "sm_86", "gpu_card": "h100"}, "timeout_s": 60,
                                   "command_digest": "n"})
-        self.assertIn("no card of it serves the step: card 0: the step names the card h100_sxm",
+        self.assertIn("no card of it serves the step: card 0: the step names the card h100",
                       self.placer._assess("DESK", named).why)
 
     def test_the_one_worker_counts_a_large_need_and_refuses_one_past_its_part(self):
@@ -1938,7 +1938,7 @@ class DeskCards(_Desk):
         self.configure_desk(devices=[CARD, other])
         cards = router.desk_gpus(router.settings(), offered=[])
         self.assertEqual([(c["index"], c["arch"], c["card"]) for c in cards],
-                         [(0, "sm_86", "rtx_3080_ti"), (1, "sm_90a", "h100_80gb_hbm3")])
+                         [(0, "sm_86", "rtx_3080_ti"), (1, "sm_90a", "h100")])
         self.gpu(arch="sm_90a", grants=())
         self.assertEqual(self.option("DESK")["card"], 1)
 

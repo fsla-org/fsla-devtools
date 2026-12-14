@@ -195,8 +195,11 @@ class Needs(unittest.TestCase):
         from fsla_devtools import needs
         from fsla_devtools.graph import platforms
 
-        #: gpu.bzl's `NEEDS` order: the architectures, a device of any of them, the grants
-        self.assertEqual(needs.VOCABULARY, (*platforms.ARCHS.values(), platforms.DEVICE_NEED, *platforms.GRANTS))
+        #: gpu.bzl's `NEEDS` order: the architectures, the card models, a device of any of them, the grants
+        self.assertEqual(needs.VOCABULARY, (*platforms.ARCHS.values(), *platforms.CARD_NEEDS, platforms.DEVICE_NEED,
+                                            *platforms.GRANTS))
+        self.assertEqual(needs.unmet(["card_h200", "gpu_exclusive"], ["sm_90a", "card_h100", "gpu_exclusive"]), ["card_h200"])
+        self.assertEqual(needs.unmet(["card_h100"], ["sm_90a", "card_h100"]), [])
         self.assertEqual(needs.unmet(["sm_90a", "gpu_device", "gpu_exclusive"], ["sm_90a", "gpu_exclusive"]), [])
         self.assertEqual(needs.unmet(["gpu_device", "host_quiet"], needs.TERMINAL), ["gpu_device", "host_quiet"])
         self.assertEqual(needs.needs_of(["@@fsla_devtools+//platforms:sm_86", "//platforms:serves_sm_86", "//x:y"]),

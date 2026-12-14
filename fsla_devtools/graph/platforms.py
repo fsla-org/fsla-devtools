@@ -69,6 +69,15 @@ from fsla_devtools.graph import devices
 #: architecture, the capabilities a platform may grant, and the backend kinds a dev config may name
 ARCHS = {"8.6": "sm_86", "9.0": "sm_90a", "10.0": "sm_100a"}
 GRANTS = ("gpu_counters", "gpu_clock_lock", "gpu_exclusive", "host_quiet")
+#: THE CARD MODELS, each to its architecture (gpu.bzl's `CARDS`, a test holds the two to one list; warpline's card slugs:
+#: a slug starts with its model's word, `h100-80gb-hbm3` is `h100`): the need `card_<model>` (`card_need`) is a target
+#: that must run on one model, told from another of its architecture; a platform's `card` is one of them
+CARDS = {"rtx_3080_ti": "sm_86", "h100": "sm_90a", "h200": "sm_90a", "b200": "sm_100a", "gb200": "sm_100a"}
+CARD_PREFIX = "card_"
+#: the need words of the card models, in `CARDS`' order
+CARD_NEEDS = tuple(CARD_PREFIX + c for c in CARDS)
+#: the words of a device's name that name no model: the vendor and the product line
+_VENDOR_WORDS = ("nvidia", "geforce", "tesla", "quadro")
 #: A QUIET HOST (Blake, 2026-11-29: a declared need, result-changing, in the cache key): a measurement that needs no
 #: other step of ours beside it on its machine. A platform of a machine whose host agent offers the quiet lock grants it
 #: -- a rented box's, the desk's cards' -- the router drains the machine for the step and holds it full while it runs
@@ -166,6 +175,24 @@ RESULTS_IDENTITY_FLAG = "results_store"
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
+def card_need(card: str) -> str:
+    """A card model's need word (`b200` -> `card_b200`)."""
+    return CARD_PREFIX + card
+
+
+def card_of(name: str) -> str:
+    """A card's model from its device's name (nvidia-smi's, `NVIDIA H100 80GB HBM3`): the model of `CARDS` whose words
+    start the name's words once the vendor's and the product line's are dropped (`h100`; `NVIDIA GeForce RTX 3080 Ti` is
+    `rtx_3080_ti`), else the name's words themselves joined by `_` -- a card of no model of the vocabulary, which no
+    need names (the card a platform's `card` names and the desk's cards compare by it)."""
+    words = [w for w in re.sub(r"[^a-z0-9]+", " ", name.lower()).split() if w not in _VENDOR_WORDS]
+    for model in sorted(CARDS, key=lambda m: -len(m.split("_"))):
+        head = model.split("_")
+        if words[:len(head)] == head:
+            return model
+    return "_".join(words) or "gpu"
+
+
 def invalid(value: object) -> str | None:
     """Why a `router.gpu_platforms` value is refused, or None: a list of entries, each a name, an architecture of
     `ARCHS`, a backend of `BACKENDS`, its grants of `GRANTS` and its exec properties (strings)."""
@@ -192,8 +219,10 @@ def invalid(value: object) -> str | None:
         if not isinstance(grants, list) or not set(grants) <= set(GRANTS) or len(set(grants)) != len(grants):
             return f"{name}: grants are distinct ones of {list(GRANTS)}, got {grants!r}"
         card = entry.get("card")
-        if card is not None and (not isinstance(card, str) or not _NAME.fullmatch(card)):
-            return f"{name}: card is a card model in lowercase letters, digits and _ (e.g. h100_sxm), got {card!r}"
+        if card is not None and card not in CARDS:
+            return f"{name}: card is a card model of {sorted(CARDS)} (gpu.bzl's `CARDS`), got {card!r}"
+        if card is not None and CARDS[card] != entry["arch"]:
+            return f"{name}: the card {card} is {CARDS[card]}, and the platform's arch is {entry['arch']}"
         props = entry.get("exec_properties", {})
         if not isinstance(props, dict) or not all(isinstance(k, str) and "=" not in k and isinstance(v, str)
                                                   for k, v in props.items()):
@@ -268,6 +297,10 @@ def local(found: list[dict], grants: list[str] | None = None, offered: list[str]
         own_grants.append(AGENT_GRANT)
     own = {"name": LOCAL, "arch": ARCHS.get(cap) if cap else None, "cap": cap,
            "grants": own_grants, "backend": "local", "results": results}
+    #: ITS CARD MODEL, where its devices are all of one model of the vocabulary: a target that needs the model runs here
+    models = {card_of(d["name"]) for d in found}
+    if len(models) == 1 and models <= set(CARDS) and CARDS[next(iter(models))] == own["arch"]:
+        own["card"] = next(iter(models))
     return own | {"exec_properties": _keyed(own, {DEVICES_PROPERTY: devices.encoded(found)} if found else {})}
 
 
@@ -308,21 +341,25 @@ def remote() -> list[dict]:
 
 
 def need_set(needs: list[str]) -> str:
-    """A need set's name, as gpu.bzl's `need_set` writes it: its architecture, then its grants in `GRANTS`' order, joined
-    by `+`."""
-    return "+".join([n for n in needs if n in ARCHS.values()] + [g for g in (DEVICE_NEED, *GRANTS) if g in needs])
+    """A need set's name, as gpu.bzl's `need_set` writes it: its architecture, its card model, then its grants in
+    `GRANTS`' order, joined by `+`."""
+    return "+".join([n for n in needs if n in ARCHS.values()] + [n for n in CARD_NEEDS if n in needs]
+                    + [g for g in (DEVICE_NEED, *GRANTS) if g in needs])
 
 
 def served(platforms: list[dict]) -> list[str]:
-    """Every need set one of `platforms` satisfies: each non-empty subset of a platform's architecture and grants that
-    a test may declare (none holding a need without the need it needs, `REQUIRES`)."""
+    """Every need set one of `platforms` satisfies: each non-empty subset of a platform's architecture (or its card model,
+    which a need set names instead of the architecture) and grants that a test may declare (none holding a need without
+    the need it needs, `REQUIRES`)."""
     out = set()
     for p in platforms:
-        values = ([p["arch"], DEVICE_NEED] if p["arch"] else []) + list(p["grants"])
-        for bits in range(1, 1 << len(values)):
-            subset = [v for i, v in enumerate(values) if bits & (1 << i)]
-            if all(REQUIRES[n] in subset for n in subset if n in REQUIRES):
-                out.add(need_set(subset))
+        heads = [p["arch"], *([card_need(p["card"])] if p["arch"] and p.get("card") in CARDS else [])]
+        for head in heads:
+            values = ([head, DEVICE_NEED] if head else []) + list(p["grants"])
+            for bits in range(1, 1 << len(values)):
+                subset = [v for i, v in enumerate(values) if bits & (1 << i)]
+                if all(REQUIRES[n] in subset for n in subset if n in REQUIRES):
+                    out.add(need_set(subset))
     return sorted(out)
 
 
@@ -373,7 +410,8 @@ UNSERVED = re.compile(r"no_platform_serves_([A-Za-z0-9_+]+)")
 
 
 def _offer(p: dict) -> str:
-    return f"{p['name']} ({'+'.join(([p['arch']] if p['arch'] else []) + list(p['grants'])) or 'no architecture, no grants'})"
+    head = ([p["arch"]] if p["arch"] else []) + ([card_need(p["card"])] if p.get("card") in CARDS else [])
+    return f"{p['name']} ({'+'.join(head + list(p['grants'])) or 'no architecture, no grants'})"
 
 
 def unserved_hint(output: str, asked: bool = True) -> str | None:
@@ -401,9 +439,15 @@ def unserved_hint(output: str, asked: bool = True) -> str | None:
     named = [e["name"] for e in config.machine("router.gpu_platforms") or []]
     executors = [f"{router.kind_of(e)} -> {', '.join(e['platforms']) or 'none'}"
                  for e in router.settings()["executors"]]
+    asked = sorted({n for need in needs for n in need.split("+") if n in CARD_NEEDS})
+    held = sorted({card_need(p["card"]) for p in offered if p.get("card") in CARDS})
+    cards = [f"  the card model{'s' if len(asked) > 1 else ''} {', '.join(asked)}: no platform carries "
+             f"{'it' if len(asked) == 1 else 'them'} (the card models served: {', '.join(held) or 'none'}); a card "
+             "model is carried by a platform whose `card` names it (`router.gpu_platforms`) or a desk card of that model"
+             ] if [a for a in asked if a not in held] else []
     return "\n".join([
         f"front door: no platform on this machine serves {', '.join(needs)}, so a test that needs it is refused when "
-        "named (a suite skips it).",
+        "named (a suite skips it).", *cards,
         "  this machine's platforms: " + (", ".join(_offer(p) for p in offered) or "none (machine.devices names no device and "
                                           "no remote platform is registered)"),
         "  router.gpu_platforms names: " + (", ".join(named) or "none") + (
@@ -417,7 +461,8 @@ def unserved_hint(output: str, asked: bool = True) -> str | None:
 
 
 def _platform(p: dict) -> str:
-    values = ([f'"{MODULE}:{p["arch"]}"', f'"{MODULE}:{DEVICE_NEED}"'] if p["arch"] else []) + [
+    values = ([f'"{MODULE}:{p["arch"]}"', f'"{MODULE}:{DEVICE_NEED}"'] if p["arch"] else []) + (
+        [f'"{MODULE}:{card_need(p["card"])}"'] if p.get("card") in CARDS else []) + [
         f'"{MODULE}:{g}"' for g in p["grants"]] + [
         f'"{MODULE}:backend_{p["backend"]}"'] + ([f'"{MODULE}:{RESULTS_CONSTRAINT}"'] if p.get("results") else [])
     props = "".join(f"        {json.dumps(k)}: {json.dumps(v)},\n" for k, v in sorted(p["exec_properties"].items()))
@@ -617,9 +662,10 @@ def rc_lines(root: Path, host: Path = Path("/"), mounts: dict[str, str] | None =
             f"common --{MODULE}:dev_config=@{REPO}//:{LOCAL_CONFIG}", *sandbox_lines(found, mounts, host)]
 
 
-__all__ = ["ARCHS", "BACKENDS", "DEVICES_PROPERTY", "DEVICE_NEED", "DRIVER_DIR", "GPU_WORK_FLAG", "GRANTS", "HOST", "LOCAL",
-           "LOCAL_CONFIG", "LOCAL_RESOLVED", "LOCK_KEYS", "QUIET", "REPO", "RESULTS_CONSTRAINT", "RESULTS_DIR", "RESULTS_FLAG",
-           "RESULTS_IDENTITY", "RESULTS_IDENTITY_FLAG", "RESULTS_RECORDS", "SERVED_FLAG", "STORE_MNEMONIC", "STORE_STRATEGY",
-           "build_file", "declared", "driver_mounts", "gpu_work_flag",
-           "invalid", "local", "local_config", "need_set", "rc_lines", "remote", "repository", "results_identity",
-           "results_mount", "sandbox_lines", "served", "served_flags", "serves"]
+__all__ = ["ARCHS", "BACKENDS", "CARDS", "CARD_NEEDS", "CARD_PREFIX", "DEVICES_PROPERTY", "DEVICE_NEED",
+           "DRIVER_DIR", "GPU_WORK_FLAG", "GRANTS", "HOST", "LOCAL", "LOCAL_CONFIG", "LOCAL_RESOLVED", "LOCK_KEYS",
+           "QUIET", "REPO", "RESULTS_CONSTRAINT", "RESULTS_DIR", "RESULTS_FLAG", "RESULTS_IDENTITY",
+           "RESULTS_IDENTITY_FLAG", "RESULTS_RECORDS", "SERVED_FLAG", "STORE_MNEMONIC", "STORE_STRATEGY",
+           "build_file", "card_need", "card_of", "declared", "driver_mounts", "gpu_work_flag", "invalid", "local",
+           "local_config", "need_set", "rc_lines", "remote", "repository", "results_identity", "results_mount",
+           "sandbox_lines", "served", "served_flags", "serves"]

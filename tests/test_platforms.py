@@ -144,8 +144,14 @@ class Platforms(_Config):
         self.assertEqual((own["arch"], own["grants"], own["exec_properties"]), (None, [], {}))
         #: each card kind's need sets are platforms of their own, routed like any need set (the box image theirs)
         remotes = platforms.remote()
+        #: and the same sets carrying each card's model (`card_<model>`), after the architectures' (T688)
         self.assertEqual([p["name"] for p in remotes],
-                         ["sm_86", "sm_86_gpu_exclusive", "sm_90a", "sm_90a_gpu_exclusive"])
+                         ["sm_86", "sm_86_gpu_exclusive", "sm_90a", "sm_90a_gpu_exclusive", "card_rtx_3080_ti",
+                          "card_rtx_3080_ti_gpu_exclusive", "card_h100", "card_h100_gpu_exclusive"])
+        self.assertEqual(remotes[7]["exec_properties"],
+                         {"gpu_arch": "sm_90a", "gpu_card": "h100", "gpu_exclusive": "granted",
+                          "gpu_image": router.box_image()})
+        self.assertIn("card_h100+gpu_exclusive", platforms.served([own, *remotes]))
         self.assertEqual(remotes[1]["exec_properties"],
                          {"gpu_arch": "sm_86", "gpu_exclusive": "granted", "gpu_image": router.box_image()})
         self.assertIn("sm_86+gpu_device", platforms.served([own, *remotes]))
@@ -181,7 +187,8 @@ class Platforms(_Config):
         self.assertIn('"gpu_slots": "1"', text)
         #: this machine's own platform is keyed on its devices, as the config names them, its architecture and grants
         own = platforms.local([CARD])["exec_properties"]
-        self.assertEqual(own, {"gpu_devices": devices.encoded([CARD]), "gpu_arch": "sm_86", "gpu_exclusive": "granted"})
+        self.assertEqual(own, {"gpu_devices": devices.encoded([CARD]), "gpu_arch": "sm_86", "gpu_exclusive": "granted",
+                               "gpu_card": "rtx_3080_ti"})
         local = text.split('platform(\n    name = "local"')[1].split("\n)\n")[0]
         self.assertIn('"gpu_devices": ', local)
         #: another card, or another driver, is another key
@@ -195,9 +202,11 @@ class Platforms(_Config):
 
     def test_the_need_sets_served_are_every_subset_of_a_platform_s_architecture_and_grants(self):
         #: a platform with an architecture has a device of it, the need `gpu_device` of no architecture in particular
+        #: a platform of a card model serves the sets of the model too, in the architecture's place (`card_<model>`)
         self.assertEqual(platforms.served([platforms.local([CARD])]),
-                         ["gpu_device", "gpu_device+gpu_exclusive", "gpu_exclusive", "sm_86", "sm_86+gpu_device",
-                          "sm_86+gpu_device+gpu_exclusive", "sm_86+gpu_exclusive"])
+                         ["card_rtx_3080_ti", "card_rtx_3080_ti+gpu_device", "card_rtx_3080_ti+gpu_device+gpu_exclusive",
+                          "card_rtx_3080_ti+gpu_exclusive", "gpu_device", "gpu_device+gpu_exclusive", "gpu_exclusive",
+                          "sm_86", "sm_86+gpu_device", "sm_86+gpu_device+gpu_exclusive", "sm_86+gpu_exclusive"])
         self.assertEqual(platforms.served([platforms.local([])]), [])
         self.host(gpu_platforms=[H100], router=self.desk_idle(executors=True))
         sets = platforms.served([platforms.local([CARD]), *platforms.remote()])
@@ -244,7 +253,8 @@ class Platforms(_Config):
         with mock.patch.object(devices, "configured", return_value=[CARD]):
             served = platforms.served_flags()
         self.assertEqual(len(served), 1)
-        self.assertTrue(served[0].startswith("--@fsla_devtools//platforms:served=gpu_counters,"))
+        self.assertTrue(served[0].startswith("--@fsla_devtools//platforms:served=card_rtx_3080_ti,"))
+        self.assertIn(",gpu_counters,", served[0])
         self.assertIn(",sm_86+gpu_exclusive,", served[0])
         injected = Path(next(line for line in lines if "--inject_repository=" in line).split("=", 2)[2])
         self.assertTrue((injected / "BUILD.bazel").is_file() and (injected / "REPO.bazel").is_file())
@@ -466,6 +476,30 @@ class Platforms(_Config):
         self.assertEqual([x for x in lines if "--strategy=" in x], [platforms.STORE_STRATEGY])
         self.assertEqual(platforms.STORE_STRATEGY, "build --strategy=ResultsStore=linux-sandbox")
 
+    def test_a_card_model_is_a_need_of_its_architecture_s_platforms_and_the_rules_hold_the_same_list(self):
+        rules = (ROOT / "bazel" / "private" / "build" / "gpu.bzl").read_text()
+        body = rules.split("CARDS = {", 1)[1].split("}", 1)[0]
+        self.assertEqual(dict(re.findall(r'"(\w+)": "(\w+)"', body)), platforms.CARDS)
+        self.assertEqual(set(platforms.CARDS.values()) - set(platforms.ARCHS.values()), set())
+        self.assertEqual(platforms.card_of("NVIDIA H100 80GB HBM3"), "h100")
+        self.assertEqual(platforms.card_of("NVIDIA GB200"), "gb200")
+        self.assertEqual(platforms.card_of("NVIDIA A100-SXM4-80GB"), "a100_sxm4_80gb")
+        self.assertEqual(platforms.need_set(["gpu_exclusive", "card_b200", "gpu_device"]),
+                         "card_b200+gpu_device+gpu_exclusive")
+        #: a platform's card is a model of its own architecture
+        self.assertIn("card is a card model of", platforms.invalid([{**H100, "card": "h100_sxm"}]))
+        self.assertIn("the card b200 is sm_100a", platforms.invalid([{**H100, "card": "b200"}]))
+        self.assertIsNone(platforms.invalid([{**H100, "card": "h100"}]))
+        #: the platform carries the model's constraint value, and the package declares each
+        self.assertIn('"@fsla_devtools//platforms:card_h100"', platforms.build_file(
+            platforms.local([]), [{**H100, "card": "h100", "exec_properties": {}}]))
+        text = (ROOT / "platforms" / "BUILD.bazel").read_text()
+        self.assertIn('name = "card_" + card', text)
+        self.assertIn("analysis_card_", text)
+        h200 = {**H100, "card": "h200", "grants": ["gpu_exclusive"]}
+        self.assertIn("card_h200+gpu_exclusive", platforms.served([h200]))
+        self.assertNotIn("card_h100+gpu_exclusive", platforms.served([h200]))
+
     def test_the_vocabulary_is_the_platforms_package_s(self):
         text = (ROOT / "platforms" / "BUILD.bazel").read_text()
         values = set(re.findall(r'constraint_value\(\n    name = "([^"]+)"', text))
@@ -530,13 +564,25 @@ class UnservedHint(_Config):
         with mock.patch.object(devices, "configured", return_value=[CARD]):
             text = platforms.unserved_hint(self.BAZEL)
         self.assertIn("serves sm_90a", text)
-        self.assertIn("local (sm_86+gpu_exclusive)", text)
+        self.assertIn("local (sm_86+card_rtx_3080_ti+gpu_exclusive)", text)
         self.assertIn("router.gpu_platforms names: h100_shared", text)
         self.assertIn("only while the router serves an executor", text)
         self.assertIn("router executors (router.router.executors): none", text)
         #: a provider's box is the router's to start, at dispatch: nothing to start by hand
         self.assertIn("starts its box on demand", text)
         self.assertNotIn("bazel --gpu start", text)
+
+    def test_a_card_no_platform_carries_is_refused_by_name_with_the_cards_served(self):
+        #: a target that needs one card model, where the machine's platforms carry others (T688)
+        asked = self.BAZEL.replace("no_platform_serves_sm_90a", "no_platform_serves_card_h200+gpu_exclusive")
+        self.host(devices=[CARD], gpu_platforms=[H100])
+        with mock.patch.object(devices, "configured", return_value=[CARD]):
+            text = platforms.unserved_hint(asked)
+        self.assertIn("serves card_h200+gpu_exclusive", text)
+        self.assertIn("the card model card_h200: no platform carries it (the card models served: card_rtx_3080_ti)", text)
+        self.host(devices=[CARD], gpu_platforms=[{**H100, "card": "h200"}], router=self.desk_idle(executors=True))
+        with mock.patch.object(devices, "configured", return_value=[CARD]):
+            self.assertNotIn("no platform carries it", platforms.unserved_hint(asked))
 
     def test_a_machine_with_no_device_says_it_has_no_platform(self):
         with mock.patch.object(devices, "configured", return_value=[]):

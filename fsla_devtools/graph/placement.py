@@ -617,11 +617,14 @@ def needs_of(properties: dict, cpu: bool = False) -> list[str]:
 
 
 def offers_of(properties: dict) -> list[str]:
-    """What a platform offers, from its routing properties: its architecture and each grant it declares (the one
-    capability match's offers, `fsla_devtools.needs.unmet`)."""
+    """What a platform offers, from its routing properties: its architecture, its card model where it names one of the
+    vocabulary (`card_<model>`) and each grant it declares (the one capability match's offers,
+    `fsla_devtools.needs.unmet`)."""
     from fsla_devtools.graph import platforms, router
 
-    return [properties.get(router.ARCH_PROPERTY)] + [g for g in platforms.GRANTS if properties.get(g) == router.GRANTED]
+    card = properties.get(router.CARD_PROPERTY)
+    return ([properties.get(router.ARCH_PROPERTY)] + ([platforms.card_need(card)] if card in platforms.CARDS else [])
+            + [g for g in platforms.GRANTS if properties.get(g) == router.GRANTED])
 
 
 def _secs(value: Any) -> int | None:

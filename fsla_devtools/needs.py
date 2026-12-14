@@ -3,18 +3,19 @@ uses (Blake, 2026-11-29): the router's placement (a desk card's grants, fsla_dev
 platforms, fsla_devtools.graph.placement), the gate over each `runs` entry (fsla_devtools.hermetic: the terminal's
 capabilities, none, `TERMINAL`), and the machine scheduler's refusal of a run whose target declares a need
 (fsla_devtools.graph.placement.Placer.schedule). A need is a word of
-`@fsla_devtools//platforms` (bazel/private/build/gpu.bzl's `NEEDS`): an architecture, a device of any architecture, or a
-grant -- a lock or a capability only a worker of ours grants. Standard library only: the hermetic check runs it on a
-workspace's own interpreter.
+`@fsla_devtools//platforms` (bazel/private/build/gpu.bzl's `NEEDS`): an architecture, a card model, a device of any
+architecture, or a grant -- a lock or a capability only a worker of ours grants. Standard library only: the hermetic
+check runs it on a workspace's own interpreter.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
 
-#: THE VOCABULARY, gpu.bzl's `NEEDS` (its order): the architectures, a device of any of them, and the grants
-#: (fsla_devtools.graph.platforms.ARCHS, GRANTS; a test holds the three to one list)
-VOCABULARY = ("sm_86", "sm_90a", "sm_100a", "gpu_device", "gpu_counters", "gpu_clock_lock", "gpu_exclusive", "host_quiet")
+#: THE VOCABULARY, gpu.bzl's `NEEDS` (its order): the architectures, the card models (`card_<model>`), a device of any
+#: of them, and the grants (fsla_devtools.graph.platforms.ARCHS, CARDS, GRANTS; a test holds the four to one list)
+VOCABULARY = ("sm_86", "sm_90a", "sm_100a", "card_rtx_3080_ti", "card_h100", "card_h200", "card_b200", "card_gb200",
+              "gpu_device", "gpu_counters", "gpu_clock_lock", "gpu_exclusive", "host_quiet")
 #: THE PACKAGE WHOSE CONSTRAINT VALUES ARE NEEDS, as a label names it from this module's workspace or another's
 _PACKAGE = re.compile(r"^@{0,2}(?:fsla_devtools[+~]*)?//platforms:([A-Za-z0-9_]+)$")
 #: A DEVICE OF ANY ARCHITECTURE: every executor with an architecture offers it

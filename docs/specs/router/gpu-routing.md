@@ -15,7 +15,9 @@ applies-to:
 GPU work is routed by Bazel execution platforms and constraints (Blake, 2026-11-29). A device test declares what it
 needs, never where: `pytest_tier(..., needs = ["sm_90a"])`, `device_lane(..., needs = ["sm_90a", "gpu_counters"])`.
 A need is a constraint value of `//platforms` (`bazel/private/build/gpu.bzl`'s `NEEDS`): an architecture (`sm_86`,
-`sm_90a`, `sm_100a`; one a target, so a tier wanted on two is two targets), a device of any architecture (`gpu_device`,
+`sm_90a`, `sm_100a`; one a target, so a tier wanted on two is two targets), a card model (`card_rtx_3080_ti`, `card_h100`,
+`card_h200`, `card_b200`, `card_gb200`: `card_<model>`, gpu.bzl's `CARDS`, each model to its architecture; the model is the word its warpline
+card's slug starts with, `h100-80gb-hbm3` is `h100`) or a device of any architecture (`gpu_device`,
 which every platform with an architecture has: this repository's device tests (`tests/device_*.py`, tagged `gpu`), a
 check of a device's own tooling, run on whichever platform has one first) or a capability granted (`gpu_counters`,
 the profiler reads the counters (Modal withholds it, as it withholds `gpu_clock_lock`: its sandbox delivers no driver activity
@@ -23,7 +25,13 @@ records); `gpu_clock_lock`, a step there may lock the SM clock -- granted exactl
 machine's host agent offers its clock lock ([the host agent](../machine/host-agent.md#the-host-agent)), never a clock held locked, since each
 step that needs a fixed clock locks and unlocks it itself through the agent's counted lock (`fsla_devtools.locks.clock`:
 the first holder locks, the last one out resets, a dead holder's clock is reset at once); `gpu_exclusive`, one action at a time on the
-device). A need may need another (gpu.bzl's `REQUIRES`): `gpu_clock_lock` needs `gpu_exclusive`, since the clock a step
+device). A CARD MODEL IS A NEED: a target that must run on one card -- a timing session, a floor, a recording -- declares `card_<model>` in place of the
+architecture (the model names its architecture: a target naming both is refused at its loading, and a target names one model), and a
+correctness test keeps naming the architecture alone, which any platform of any of its models serves. The constraint value
+`card_<model>` is of the setting `//platforms:gpu_card`, which a platform carries where its card is that model (its `card`; the desk's
+cards by their device's name, `fsla_devtools.graph.platforms.card_of`), so the need sets of a card serve a card's target alone: a platform serves
+every non-empty subset of its architecture's sets and of its model's (`sm_90a+gpu_exclusive`, `card_h100+gpu_exclusive`); a target naming a model no platform carries is refused by name
+(`no_platform_serves_card_h200+gpu_exclusive`), the front door's hint listing the models the machine's platforms carry. A need may need another (gpu.bzl's `REQUIRES`): `gpu_clock_lock` needs `gpu_exclusive`, since the clock a step
 locks is every action's on its device, and a test declaring the lock without exclusivity is refused at its loading. The needs constrain the test's `test` exec group, which runs its test action (Bazel 9.3.1
 runs a test's action on that group, never on the target's default one), and the backend toolchain resolved there gives
 the action how it runs: a platform's `gpu_backend` is `local` (this machine's, written into `@host_platforms` with its
@@ -87,8 +95,8 @@ memory), so a pass on the desk's card is keyed on that card and driver, and one 
 reads `@host_gpu`'s identity file. Bazel's host platform carries none of them, so no action without a GPU moves.
 
 **A command that serves no platform for a test skips it.** Every device test is `target_compatible_with` its own need set
-(each non-empty subset of a platform's architecture and grants, named by its needs in `NEEDS`' order joined by `+`:
-`sm_86+gpu_exclusive`), compatible only while `//platforms:served` holds it, so a target that has a device test or a
+(each non-empty subset of a platform's architecture or card model and grants, named by its needs in `NEEDS`' order joined by `+`:
+`sm_86+gpu_exclusive`, `card_b200+gpu_exclusive`), compatible only while `//platforms:served` holds it, so a target that has a device test or a
 device action among its dependencies is incompatible with it: a pattern skips it (`SKIPPED`), and a command that names it
 is refused by Bazel: `Target //tests/unit:test_planner_device is incompatible ... didn't satisfy constraint @@fsla_devtools+//platforms:need_set.no_platform_serves_sm_90a`.
 <a id="gpu-work-is-opt-in"></a>GPU WORK IS OPT-IN: a command serves no need set unless it asks
@@ -117,8 +125,8 @@ check](../graph/build-graph.md#the-hermetic-check)):
 | platform | from | what it is |
 |---|---|---|
 | Bazel's host platform | always first | every action that needs no GPU, as before: its execution configuration, its cache keys and the executor's default properties (`router.remote_exec_properties`) do not move |
-| `local` | `machine.devices`, `machine.device_grants` | under a router whose desk runs steps, no device (each card is the router's: [the desk's cards](router.md#the-desk-s-cards)), so its cards may be of several architectures; else this machine's device: the architecture of its compute capability, the grants `machine.device_grants` declares (a list of the vocabulary above, trusted and never probed, as any provider's are: a wrong one fails where a test uses it; default `gpu_exclusive`, the GPU lock, with a device and none without; a list with no device is refused), backend `local`; its exec properties its architecture, grants and devices (`gpu_devices`), which key only the device tests that run on it |
-| the need sets of the desk's cards no entry declares, then each entry of `router.gpu_platforms` | the dev config, registered while the router serves an executor (with none, Bazel would run the test on this machine's device): the cards' need sets first (`router.desk_platforms`), so a test whose needs a desk card serves (`gpu_device`) resolves onto the card at 0 and never onto a box Bazel would ask to be started, then the entries in the config's order | ONE PLATFORM PER NEED SET, never a provider's: `{"name", "arch", "backend": "executor", "grants", "exec_properties", "card"?}` -- its architecture, its result-changing grants, a card model where a measurement names one -- e.g. `{"gpu_slots": "1"}` for a providers' platform or `{"Pool": "h100", "use-self-hosted-executors": "true"}` for a BuildBuddy pool's, and the routing properties (`gpu_arch`, each grant, a providers' `gpu_image`, `gpu_card`: [the router](router.md#the-router)), which no entry names itself, nor `gpu_devices` |
+| `local` | `machine.devices`, `machine.device_grants` | under a router whose desk runs steps, no device (each card is the router's: [the desk's cards](router.md#the-desk-s-cards)), so its cards may be of several architectures; else this machine's device: the architecture of its compute capability, the grants `machine.device_grants` declares (a list of the vocabulary above, trusted and never probed, as any provider's are: a wrong one fails where a test uses it; default `gpu_exclusive`, the GPU lock, with a device and none without; a list with no device is refused), backend `local`; its exec properties its architecture, card model, grants and devices (`gpu_devices`), which key only the device tests that run on it; it carries its card model's constraint where its devices are all of one model of `CARDS` |
+| the need sets of the desk's cards no entry declares, then each entry of `router.gpu_platforms` | the dev config, registered while the router serves an executor (with none, Bazel would run the test on this machine's device): the cards' need sets first (`router.desk_platforms`: each card's architecture sets, then the same sets carrying its model, `card_<model>_...`, where its model is one of `CARDS`), so a test whose needs a desk card serves (`gpu_device`) resolves onto the card at 0 and never onto a box Bazel would ask to be started, then the entries in the config's order | ONE PLATFORM PER NEED SET, never a provider's: `{"name", "arch", "backend": "executor", "grants", "exec_properties", "card"?}` -- its architecture, its result-changing grants, a card model (one of `CARDS`, of its architecture) where a measurement names one, which the platform then carries as the constraint `card_<model>` -- e.g. `{"gpu_slots": "1"}` for a providers' platform or `{"Pool": "h100", "use-self-hosted-executors": "true"}` for a BuildBuddy pool's, and the routing properties (`gpu_arch`, each grant, a providers' `gpu_image`, `gpu_card`: [the router](router.md#the-router)), which no entry names itself, nor `gpu_devices` |
 
 No repository names a GPU provider; switching one is a dev config change. A build by a commit's own pins (`OWN_PINS`)
 registers none: an older pin has no `//platforms`.
@@ -144,3 +152,6 @@ held every such target to a `manual` or `gpu` tag was added: "why is this someth
 run configuration just detecting and blokcing anythgin that depends on gpu"; "so did it fix it by tagging thigns
 incorreclty? saying they need gpu when they dont?"; shown a command serving no GPU unless it asks, by a flag of the front
 door or by naming its device targets directly: "ok".
+
+Blake (2026-12-13), told a target can declare an architecture and capabilities but not a card model, so two cards of one
+architecture (B200 and GB200, H100 and H200) cannot be told apart by a target: "'The fix is to make the card model a need' ok".

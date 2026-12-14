@@ -7,7 +7,7 @@ which nothing runs. No repository names a GPU provider. Docs: docs/specs/router/
 Exports: every target of this package, the vocabulary other repositories' macros and rules name."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_flag")
-load("//bazel/private/build:gpu.bzl", "ANALYSIS_ARCHS", "gpu_backend")
+load("//bazel/private/build:gpu.bzl", "ANALYSIS_ARCHS", "CARDS", "gpu_backend")
 load("//bazel/private/macro:gpu.bzl", "need_set_targets")
 
 package(default_visibility = ["//visibility:public"])
@@ -38,6 +38,26 @@ constraint_value(
     name = "sm_100a",
     constraint_setting = ":gpu_arch",
 )
+
+#: THE CARD MODEL (the need `card_<model>`, gpu.bzl's `CARDS`: warpline's card slugs by their model's word), `gpu_card_none` on
+#: a platform that names none (the default): a platform whose card is one of its architecture's models carries that model's
+#: value, so a target that must run on one model (a timing session, a floor, a recording) is told from another of the
+#: same architecture (`h100` from `h200`, `b200` from `gb200`); a correctness test names the architecture alone and runs
+#: on a platform of any model
+constraint_setting(
+    name = "gpu_card",
+    default_constraint_value = ":gpu_card_none",
+)
+
+constraint_value(
+    name = "gpu_card_none",
+    constraint_setting = ":gpu_card",
+)
+
+[constraint_value(
+    name = "card_" + card,
+    constraint_setting = ":gpu_card",
+) for card in CARDS]
 
 #: THE DEVICE, whatever its architecture (the need `gpu_device`): a platform that has one carries `gpu_device`, so a test
 #: that wants a device and no architecture in particular (the checks of a device's own tooling) is routed to the first
@@ -257,6 +277,22 @@ gpu_backend(name = "analysis_backend")
     ],
     parents = [":host"],
 ) for arch in ANALYSIS_ARCHS]
+
+#: and one a card model, its architecture's constraint beside the model's, so a target that needs a model reads on any machine
+[platform(
+    name = "analysis_card_" + card,
+    constraint_values = [
+        ":" + CARDS[card],
+        ":card_" + card,
+        ":backend_analysis",
+        ":gpu_clock_lock",
+        ":gpu_counters",
+        ":gpu_device",
+        ":gpu_exclusive",
+        ":host_quiet",
+    ],
+    parents = [":host"],
+) for card in CARDS]
 
 #: THE DEV CONFIG A CPU TIER READS (tier.bzl): the front door sets this flag to `@host_platforms//:local_config/readers/agent.json`,
 #: the locks' keys of this machine's config, so a tier is keyed on them and reads no other; unset (a build by a commit's own
