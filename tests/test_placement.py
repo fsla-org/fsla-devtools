@@ -35,8 +35,15 @@ from fsla_devtools.graph import (
     providers,
     queue,
     router,
+    routerdb,
     spend,
 )
+
+
+def journal_lines(folder: Path) -> list[str]:
+    """The router's journal (fsla_devtools.graph.routerdb) as JSON lines, in time order: what a test reads it by."""
+    return [json.dumps(r) for r in routerdb.records(folder)]
+
 
 H100 = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [], "exec_properties": {"gpu_slots": "1"}}
 #: a box's clock-locked platform (Modal withholds the clock lock) and a quiet host's
@@ -48,6 +55,31 @@ WHOLE = {"name": "h100_whole", "arch": "sm_90a", "backend": "executor", "grants"
          "exec_properties": {"gpu_slots": "4"}}
 #: Modal's sandbox and a Nebius box, as their settings price them: $5.28 and $2.52 a running hour
 MODAL_DPH, NEBIUS_DPH = 3.95 + 4 * 0.1419 + 32 * 0.024, 2.52
+
+
+def ran(placer: placement.Placer, executor: str, digest: str, secs: float, n: int = routerdb.MIN_SAMPLES,
+        **row) -> None:
+    """`n` finished runs of a step on `executor` in the steps' history, written and its estimates rebuilt."""
+    for _ in range(n):
+        placer.history.record({"command_digest": digest, "executor": executor, "secs": secs, "outcome": "result",
+                               "cut": 0, "cpu": 0, "program": "", **row})
+    placer.history.flush()
+
+
+def ran_done(placer: placement.Placer, executor: str, digest: str, secs: float, n: int = routerdb.MIN_SAMPLES) -> None:
+    """`n` finished runs of a step on `executor`, each the fork's `done` (its executor's last end noted too)."""
+    for k in range(n):
+        placer.handle({"op": "done", "operation": f"ran-{digest}-{k}", "scheduler": executor, "outcome": "result",
+                       "command_digest": digest, "duration_s": secs})
+    placer.history.flush()
+
+
+def last_row(placer: placement.Placer, digest: str) -> dict | None:
+    """The steps' history's last row of a step, written first."""
+    placer.history.flush()
+    row = placer.history.db.execute("SELECT * FROM steps WHERE command_digest = ? ORDER BY id DESC LIMIT 1",
+                                    (digest,)).fetchone()
+    return dict(row) if row else None
 
 
 class FakeProvider:
@@ -65,10 +97,23 @@ class FakeProvider:
 
 
 class Started:
-    """A start on demand, faked: running until `exit` is set."""
+    """A start on demand, faked: running until its `returncode` is set, which ends it as a real start's thread does
+    (`boxctl.Op.ended`: its pool tells the router)."""
 
     def __init__(self):
-        self.returncode = None
+        self.ended = []
+        self._code = None
+
+    @property
+    def returncode(self):
+        return self._code
+
+    @returncode.setter
+    def returncode(self, code):
+        self._code = code
+        if code is not None:
+            for then in list(self.ended):
+                then()
 
     def poll(self):
         return self.returncode
@@ -77,6 +122,8 @@ class Started:
 class _Placement(unittest.TestCase):
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -95,7 +142,7 @@ class _Placement(unittest.TestCase):
         for kind in ("modal", "nebius"):
             self.spent(kind, 0.0)
         self.addCleanup(spend.REPORTS.clear)
-        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
+        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root))
         logged.start()
         self.addCleanup(logged.stop)
         self.states: dict[str, tuple[dict | None, bool]] = {}
@@ -145,10 +192,27 @@ class _Placement(unittest.TestCase):
         return next(p for p in self.placer.providers if p.kind == kind)
 
     def fake_boxes(self) -> None:
-        """Every box pool's boxes read from the test's states (`states`, by instance), never from the router's memory."""
+        """Every box pool's boxes read from the test's states (`states`, by instance), never from the router's memory;
+        a change of them told to the router by its pool as a change of the router's memory is (`BoxPool.box_changed`),
+        before the router looks at its view of the unit."""
+        told: dict[str, tuple] = {}
         for provider in self.placer.providers:
             if isinstance(provider, boxpool.BoxPool):
                 provider.box = lambda name: self.states.get(name, (None, False))
+        looks = self.placer.view
+
+        def view(unit):
+            provider = self.placer.provider_of.get(unit)
+            if isinstance(provider, boxpool.BoxPool):
+                name = self.placer.entries[unit]["name"]
+                state, warm = self.states.get(name, (None, False))
+                ident = ((state or {}).get("box") or {}).get("id")
+                if told.get(unit) != (state is None, ident, warm) and (warm or not provider.starting(name)):
+                    told[unit] = (state is None, ident, warm)
+                    provider.said(name, state, warm)
+            return looks(unit)
+
+        self.placer.view = view
 
     def start(self, kind, argv, log):
         self.started.append((kind, argv))
@@ -174,6 +238,8 @@ class FaultingStep(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -206,7 +272,7 @@ class FaultingStep(_Placement):
             for attempt in range(placement.MAX_RETRIES + 1):
                 r = self.place(operation=f"r{i}", command_digest=f"t{i}", attempt=attempt,
                                tried=["NEBIUS_1"] if attempt else [])
-                logged = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+                logged = [json.loads(line) for line in journal_lines(self.root / "router")]
                 nebius = next(o for o in logged[-1]["options"] if o["scheduler"] == "NEBIUS_1")
                 self.assertEqual(nebius["queue_wait"], 0.0, (i, attempt, r))
                 self.placer.handle({"op": "done", "operation": f"r{i}", "scheduler": r["scheduler"],
@@ -244,6 +310,8 @@ class Affinity(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -260,21 +328,23 @@ class Affinity(_Placement):
         return self.place(operation=operation, properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "box_affinity": key},
                           **more)
 
-    def test_the_journal_is_rotated_at_the_logs_bound_and_keeps_each_record_whole(self):
-        """T485: `placements.jsonl` grew to 0.34 GB with no bound: at `router.router.log_mb` it is `placements.jsonl.1`."""
+    def test_the_journal_is_rows_of_the_router_s_database_pruned_past_its_retention(self):
+        """T485: `placements.jsonl` grew to 0.34 GB with no bound: the journal's rows past `JOURNAL_KEEP_SECS` are
+        deleted, each record whole until then."""
         folder = self.root / "router"
-        with mock.patch.object(router, "log_cap", return_value=400):
-            for i in range(30):
-                self.placer._log("probe", {"i": i})
-        both = [json.loads(line) for name in ("placements.jsonl.1", "placements.jsonl")
-                for line in (folder / name).read_text().splitlines()]
-        self.assertTrue((folder / "placements.jsonl.1").exists())
-        self.assertLess((folder / "placements.jsonl").stat().st_size, 400 + 100)
-        self.assertLess((folder / "placements.jsonl.1").stat().st_size, 400 + 100)
-        self.assertEqual([r["i"] for r in both if r["op"] == "probe"][-1], 29)
+        for i in range(30):
+            self.placer._log("probe", {"i": i})
+        db = routerdb.shared(folder)
+        #: the first ten aged past the retention
+        db.execute("UPDATE placements SET t = t - ? WHERE id IN (SELECT id FROM placements WHERE op = 'probe' "
+                   "ORDER BY id LIMIT 10)", (routerdb.JOURNAL_KEEP_SECS + 60,))
+        self.assertEqual(routerdb.prune(db, self.now), 10)
+        kept = [r["i"] for r in routerdb.records(folder, ops=("probe",))]
+        self.assertEqual(kept, list(range(10, 30)))
+        self.assertEqual(kept[-1], 29)
 
     def lost_log(self) -> list[dict]:
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         return [r for r in map(json.loads, lines) if r["op"] == "affinity_lost"]
 
     def test_every_action_of_a_key_is_placed_on_the_box_the_first_was_though_another_is_cheaper(self):
@@ -387,7 +457,7 @@ class Affinity(_Placement):
 
     def test_a_group_is_logged_with_its_key_and_epoch(self):
         self.keyed("r0")
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         placed = [r for r in map(json.loads, lines) if r["op"] == "place"][-1]
         self.assertEqual((placed["affinity"], placed["affinity_epoch"]), (self.KEY, 0))
 
@@ -401,6 +471,8 @@ class SecondBox(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure(nebius={"max_boxes": 2})
         self.warm("nebius")
@@ -431,7 +503,7 @@ class SecondBox(_Placement):
         self.assertEqual(name, "nebius-2")
         self.assertEqual(argv[argv.index("--provider") + 1], "nebius-2")
         self.assertIn("start", argv)
-        placed = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        placed = [json.loads(line) for line in journal_lines(self.root / "router")]
         self.assertEqual([r["box"] for r in placed if r["op"] == "place"], ["nebius", "nebius-2"])
         self.assertEqual([r["instance"] for r in placed if r["op"] == "start"], ["nebius-2"])
 
@@ -514,7 +586,7 @@ class SecondBox(_Placement):
         self.states["nebius"] = ({**self.states["nebius"][0], "box": {"created": self.now, "id": "replaced"}}, True)
         self.assertEqual(self.place(timeout=60.0, operation="g9", slots="4", candidates=["NEBIUS_1", "NEBIUS_2"],
                                     properties=keyed)["scheduler"], "NEBIUS_2")
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         self.assertEqual([r for r in map(json.loads, lines) if r["op"] == "affinity_lost"], [])
 
     def test_each_box_holds_its_entry_s_configured_idle_hold(self):
@@ -592,18 +664,21 @@ class Objective(_Placement):
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
 
     def test_a_step_s_recorded_runs_are_its_expected_run(self):
-        self.placer.handle({"op": "done", "operation": "op-0", "scheduler": "NEBIUS_1", "outcome": "result",
-                            "command_digest": "step-op-1", "duration_s": 12.5, "exit_code": 0})
-        self.assertEqual(self.placer.history.expected("step-op-1"), 12.5)
+        for n in range(routerdb.MIN_SAMPLES):
+            self.placer.handle({"op": "done", "operation": f"op-{n}", "scheduler": "NEBIUS_1", "outcome": "result",
+                                "command_digest": "step-op-1", "duration_s": 12.5, "exit_code": 0})
+        self.placer.history.flush()
+        self.assertEqual(self.placer.assess("NEBIUS_1", 600, "step-op-1", 30.0).expected, 12.5)
         self.place(timeout=600)
+        #: the executor with no runs of it takes the one with them's (no level of its own to set against it)
         self.assertTrue(all(o["expected"] == 12.5 for o in self.log()[-1]["options"] if o["ok"]))
         #: a fault teaches nothing of the step's run
         self.placer.handle({"op": "done", "operation": "op-9", "scheduler": "NEBIUS_1", "outcome": "fault",
                             "command_digest": "step-x", "duration_s": 1})
-        self.assertNotIn("step-x", self.placer.history.data)
+        self.assertIsNone(last_row(self.placer, "step-x"))
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in journal_lines(self.root / "router")]
 
 
 class Filter(_Placement):
@@ -674,8 +749,8 @@ class Filter(_Placement):
     def test_a_failed_start_faults_its_queued_step_and_its_provider_is_unhealthy(self):
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
         self.assertEqual(self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"}), {})
-        self.procs["modal"].returncode = 3
         (self.root / "router" / "box-modal.log").write_text("gpu: the sandbox was not created\n")
+        self.procs["modal"].returncode = 3
         fault = self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"})["fault"]
         self.assertIn("modal: its start failed (exit 3): gpu: the sandbox was not created", fault)
         #: its retry goes elsewhere
@@ -697,8 +772,8 @@ class Filter(_Placement):
     def test_a_box_warm_after_its_failed_start_is_healthy_again(self):
         #: an on-demand start stops at an image this recipe has not prepared (exit 3): the provider is faulted
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
-        self.procs["modal"].returncode = 3
         (self.root / "router" / "box-modal.log").write_text("gpu: the box's image is not prepared by this recipe\n")
+        self.procs["modal"].returncode = 3
         self.assertIn("unhealthy", self.placer.assess("MODAL_0", 30, "s", 30.0).why)
         #: `bazel --gpu prepare` and a start by hand bring its worker up within the fault's hold: the warm box takes steps
         self.warm("modal")
@@ -744,19 +819,28 @@ class ExpectedRun(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure(nebius={"minutes": 150})
         #: the box ends in 600 s; its steps' timeouts are 1800 s
         self.warm("nebius", minutes=150, age=150 * 60 - 600)
 
-    def learn(self, digest: str, secs: float) -> None:
-        self.placer.handle({"op": "done", "operation": f"learn-{digest}", "scheduler": "NEBIUS_1", "outcome": "result",
-                            "command_digest": digest, "duration_s": secs, "exit_code": 0})
+    def learn(self, digest: str, secs: float, **row) -> None:
+        for n in range(routerdb.MIN_SAMPLES):
+            self.placer.handle({"op": "done", "operation": f"learn-{digest}-{n}", "scheduler": "NEBIUS_1",
+                                "outcome": "result", "command_digest": digest, "duration_s": secs, "exit_code": 0})
+        self.placer.history.flush()
+
+    def expect(self, digest: str, most: float, program: str = "") -> float | None:
+        return self.placer.history.expected(placement.Step(timeout=most, digest=digest, value=30.0, program=program),
+                                            "NEBIUS_1")
 
     def done(self, operation: str, digest: str, outcome: str, secs: float | None) -> dict:
         self.placer.handle({"op": "done", "operation": operation, "scheduler": "NEBIUS_1", "outcome": outcome,
                             "command_digest": digest, "duration_s": secs})
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        self.placer.history.flush()
+        lines = journal_lines(self.root / "router")
         return [r for r in map(json.loads, lines) if r["op"] == "done" and r["operation"] == operation][-1]
 
     def test_a_warm_box_takes_a_step_whose_expected_run_fits_its_life_though_its_timeout_does_not(self):
@@ -775,20 +859,21 @@ class ExpectedRun(_Placement):
 
     def test_a_warm_box_with_an_unseen_step_queued_wins_over_a_start(self):
         """A warm box with one unseen step placed (a 1200 s timeout) is the next step's choice over a box's start: an
-        unseen GPU step's expected run is the GPU steps' median, so the box's queue is what such steps take, never their
-        timeouts."""
+        unseen test's expected run is its program's median there (`test-setup.sh`), so the box's queue is what such
+        steps take, never their timeouts."""
         self.configure(nebius={"minutes": 150})
         self.warm("nebius", minutes=150, age=60)
+        test = "external/bazel_tools/tools/test/test-setup.sh"
         for n in range(3):
-            self.learn(f"seen{n}", 40.0)
-        self.assertEqual(self.placer.history.expected("never-run"), 40.0)
-        #: the median never passes the step's own timeout
-        self.assertEqual(self.placer.history.expected("never-run", most=30.0), 30.0)
-        self.assertEqual(self.place(timeout=1200, operation="first", slots="8", command_digest="unseen-a"),
-                         {"scheduler": "NEBIUS_1"})
+            ran(self.placer, "NEBIUS_1", f"seen{n}", 40.0, n=1, program="test-setup.sh")
+        self.assertEqual(self.expect("never-run", 3600, test), 40.0)
+        #: a level coarser than the step's own digest never passes the step's own timeout
+        self.assertEqual(self.expect("never-run", 30.0, test), 30.0)
+        self.assertEqual(self.place(timeout=1200, operation="first", slots="8", command_digest="unseen-a",
+                                    program=test), {"scheduler": "NEBIUS_1"})
         self.assertAlmostEqual(self.placer.reserved["first"].end - self.placer.reserved["first"].begin, 40.0)
-        chosen = self.place(timeout=1800, operation="second", slots="8", command_digest="unseen-b")
-        logged = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        chosen = self.place(timeout=1800, operation="second", slots="8", command_digest="unseen-b", program=test)
+        logged = [json.loads(line) for line in journal_lines(self.root / "router")]
         self.assertEqual(chosen, {"scheduler": "NEBIUS_1"}, logged[-1]["options"])
         nebius = next(o for o in logged[-1]["options"] if o["scheduler"] == "NEBIUS_1")
         self.assertAlmostEqual(nebius["queue_wait"], 40.0)
@@ -814,7 +899,7 @@ class ExpectedRun(_Placement):
         option = self.placer.assess("MODAL_0", 1800, "fresh", 30.0)
         self.assertIn("a fresh box lives 900 s (minutes 15), short of its start 175 s, its queue 0 s, this step's "
                       "expected run 1800 s", option.why)
-        self.learn("fresh", 300.0)
+        ran(self.placer, "MODAL_0", "fresh", 300.0)
         option = self.placer.assess("MODAL_0", 1800, "fresh", 30.0)
         self.assertTrue(option.ok, option.why)
         self.assertAlmostEqual(option.cut_at, self.now + 900 - boxes.END_MARGIN_SECS)
@@ -830,14 +915,14 @@ class ExpectedRun(_Placement):
         #: a timeout before its own: the box's end killed it
         done = self.done("op-1", "long", "timeout", 512.0)
         self.assertEqual((done["cut_at_box_end"], done["timeout_s"]), (True, 1800))
-        self.assertEqual(self.placer.history.data["long"][-1], {"secs": 512.0, "scheduler": "NEBIUS_1",
-                                                                "at": mock.ANY, "cut": True})
+        row = last_row(self.placer, "long")
+        self.assertEqual((row["secs"], row["executor"], row["cut"], row["outcome"]), (512.0, "NEBIUS_1", 1, "timeout"))
         #: a bound, not a sample: at least twice the run it was allowed, never past its timeout
-        self.assertEqual(self.placer.history.expected("long", most=1800), 1024.0)
-        self.assertEqual(self.placer.history.expected("long", most=900), 900.0)
-        #: a whole run longer than the bound is the expected run again
+        self.assertEqual(self.expect("long", 1800), 1024.0)
+        self.assertEqual(self.expect("long", 900), 900.0)
+        #: whole runs longer than it move the median (120 s and 1500 s: 810 s), still under the bound
         self.learn("long", 1500.0)
-        self.assertEqual(self.placer.history.expected("long", most=1800), 1024.0)
+        self.assertEqual(self.expect("long", 1800), 1024.0)
 
     def test_no_result_once_the_box_s_end_came_is_a_cut_too_and_a_timeout_of_its_own_is_not(self):
         self.learn("a", 120.0)
@@ -847,11 +932,11 @@ class ExpectedRun(_Placement):
         self.now += 600
         done = self.done("op-a", "a", "fault", None)
         self.assertTrue(done["cut_at_box_end"])
-        self.assertTrue(self.placer.history.data["a"][-1]["cut"])
+        self.assertEqual(last_row(self.placer, "a")["cut"], 1)
         #: a step that ran to its own timeout ran its timeout: a run, not a cut
         done = self.done("op-b", "b", "timeout", 1800.0)
         self.assertNotIn("cut_at_box_end", done)
-        self.assertNotIn("cut", self.placer.history.data["b"][-1])
+        self.assertEqual(last_row(self.placer, "b")["cut"], 0)
 
 
 class BoxState(_Placement):
@@ -863,6 +948,78 @@ class BoxState(_Placement):
         gpu.write_state({"kind": "modal", "state": "running", "tunnel": os.getpid(), "box": {"id": "sb"}}, "modal")
         self.assertEqual(self.pool("nebius").box("nebius"), (None, False))
         self.assertTrue(self.pool("modal").box("modal")[1])
+
+
+class UnitEvents(_Placement):
+    """The router's view of a box unit is its pool's `UnitEvent`s alone: each change of the box in the router's memory,
+    and its pool's starts. Here the pools read the router's real memory, not the test's states."""
+
+    def setUp(self):
+        super().setUp()
+        for kind in ("modal", "nebius"):
+            del self.pool(kind).box
+        del self.placer.view
+
+    def write(self, state: str | None, ident: str = "n-1", tunnel: int | None = None) -> None:
+        from fsla_devtools.graph import gpu
+
+        gpu.write_state(None if state is None else {"kind": "nebius", "state": state, "tunnel": tunnel,
+                                                    "box": {"id": ident}}, "nebius")
+
+    def group(self) -> placement.Group:
+        group = placement.Group("k", scheduler="NEBIUS_1")
+        self.placer.group_at["k"] = self.now
+        return group
+
+    def test_a_group_binds_at_up_is_kept_at_a_stop_and_lost_with_its_box_or_its_replacement(self):
+        group = self.group()
+        self.assertIsNone(self.placer._lost(group))
+        self.assertIsNone(group.box)
+        self.write("running", tunnel=os.getpid())
+        self.assertEqual(self.placer.view("NEBIUS_1"), providers.UnitView("up", "n-1"))
+        self.assertIsNone(self.placer._lost(group))
+        self.assertEqual(group.box, "n-1")
+        self.write("stopped")
+        self.assertEqual(self.placer.view("NEBIUS_1").state, "stopped")
+        self.assertIsNone(self.placer._lost(group), "a stopped box resumes: the same box")
+        self.write("running", "n-2", tunnel=os.getpid())
+        self.assertIn("replaced by n-2", self.placer._lost(group))
+        group.box = "n-2"
+        self.write(None, "n-2")
+        self.assertEqual(self.placer.view("NEBIUS_1"), providers.UnitView("lost", None))
+        self.assertIn("gone (no box)", self.placer._lost(group))
+
+    def test_a_start_under_way_stays_starting_through_a_preemption_and_its_failure_faults_its_step_and_group(self):
+        group = self.group()
+        self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
+        pool = self.pool("nebius")
+        self.now += 1
+        proc = self.start("nebius", [], None)
+        pool.starts["nebius"] = proc
+        proc.ended.append(lambda: pool.start_failed("nebius"))
+        pool.unit_event("nebius", "starting")
+        self.write("stopped")
+        self.assertEqual(self.placer.view("NEBIUS_1").state, "starting", "a box stopped by a preemption it retries")
+        self.placer.reserved["op-1"].scheduler = "NEBIUS_1"
+        self.placer.reserved["op-1"].at = self.now - 1
+        self.assertEqual(self.placer.check({"operation": "op-1", "scheduler": "NEBIUS_1"}), {})
+        proc.returncode = 3
+        view = self.placer.view("NEBIUS_1")
+        self.assertEqual((view.state, view.box), ("stopped", "n-1"))
+        self.assertIn("its start failed (exit 3)", view.fault_why)
+        self.assertIn("its start failed", self.placer.check({"operation": "op-1", "scheduler": "NEBIUS_1"})["fault"])
+        group.box = None
+        self.write(None)
+        self.assertIn("start for it failed", self.placer._lost(group))
+
+    def test_the_pools_of_one_account_hold_its_one_cap(self):
+        nebius = self.pool("nebius")
+        other = boxpool.BoxPool(list(nebius.entries.values()), 1.0, account=nebius.account)
+        self.assertIs(other.account, nebius.account)
+        other.quotes["q"] = (self.now, 7.5)
+        nebius.quotes["r"] = (self.now, 2.5)
+        self.assertEqual(nebius.account.holding(), 10.0)
+        self.assertIs(self.placer.accounts["nebius"], nebius.account)
 
 
 class Clock(_Placement):
@@ -889,7 +1046,7 @@ class Command(_Placement):
         self.place(headers={placement.COMMAND_HEADER: "abc123", placement.PID_HEADER: "4242",
                             placement.IDLE_HOLD_HEADER: "0"},
                    properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_exclusive": "granted"})
-        rows = [json.loads(x) for x in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        rows = [json.loads(x) for x in journal_lines(self.root / "router")]
         placed = next(r for r in rows if r["op"] == "place")
         self.assertEqual((placed["command"], placed["pid"], placed["needs"], placed["box"], placed["idle_hold_s"]),
                          ("abc123", "4242", ["gpu_exclusive"], "modal", 0))
@@ -948,7 +1105,7 @@ class Command(_Placement):
     def test_a_start_on_demand_is_logged_for_its_command_with_its_need(self):
         self.place(headers={placement.COMMAND_HEADER: "abc123"},
                    properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_exclusive": "granted"})
-        rows = [json.loads(x) for x in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        rows = [json.loads(x) for x in journal_lines(self.root / "router")]
         start = next(r for r in rows if r["op"] == "start")
         self.assertEqual((start["command"], start["needs"], start["box"]),
                          ("abc123", ["gpu_exclusive"], "fsla-box-modal-<time>-abc123"))
@@ -968,7 +1125,7 @@ class Money(_Placement):
         self.fakes["nebius"]._price = 2.0
         said = self.placer.refresh()
         self.assertTrue(any("nebius: price" in line and "2.0" in line for line in said))
-        dph, source = self.pool("nebius").prices.get("nebius", self.placer.entries["NEBIUS_1"]["settings"],
+        dph, source = self.pool("nebius").account.prices.get("nebius", self.placer.entries["NEBIUS_1"]["settings"],
                                              self.fakes["nebius"], self.now)
         self.assertEqual((dph, source.split(",")[0]), (2.0, "the fake's source"))
         self.configure(nebius={"price_dph": 1.25})
@@ -1094,6 +1251,8 @@ class Holds(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -1107,7 +1266,7 @@ class Holds(_Placement):
         return sum(r.worst for r in self.placer.reserved.values())
 
     def released(self) -> list[dict]:
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         return [r for r in map(json.loads, lines) if r["op"] == "done" and r.get("outcome") == "released"]
 
     def test_a_step_that_ended_releases_its_hold(self):
@@ -1282,11 +1441,94 @@ class Burst(_Placement):
         self.assertEqual(len(self.placer.reserved), 0)
         return sorted(waited)
 
+    def test_places_plans_and_a_box_start_on_demand_at_once_never_wait_on_each_other(self):
+        """The router of 2026-12-13 19:05 stopped placing while a box pool owned the starts: every request kind at once --
+        places and dones from 32 clients, a command's plan, its settles and its end, the fork's checks -- while a box
+        starts on demand in this process (the start holding its instance's lock, reading the router's memory of its box
+        and asking the placer over the socket, as `gpu.start` does) and a minder reads its pool's memory. Each answers
+        inside the client's deadline and no thread is left waiting."""
+        from fsla_devtools.graph import gpu
+
+        folder = self.serve()
+        self.fake_boxes()
+        started: list[threading.Thread] = []
+
+        def start(kind, argv, log):
+            proc = Started()
+
+            def run() -> None:
+                with boxctl.MEMORY.lock(kind):
+                    gpu.write_state({"state": "starting", "box": {"id": "vm-1", "name": "b"}}, kind)
+                    for _ in range(20):
+                        placement.ask(folder, {"op": "box_state", "name": kind}, timeout=self.DEADLINE)
+                        placement.ask(folder, {"op": "reap"}, timeout=self.DEADLINE)
+                        time.sleep(0.01)
+                    self.warm(kind, minutes=100000)
+                proc.returncode = 0
+
+            started.append(threading.Thread(target=run, daemon=True))
+            started[-1].start()
+            return proc
+
+        for pool in self.placer.providers:
+            if isinstance(pool, boxpool.BoxPool):
+                pool.starter = start
+        headers = {placement.COMMAND_HEADER: "c1", placement.PID_HEADER: str(os.getpid())}
+        failed: list[str] = []
+        stop = threading.Event()
+
+        def planner() -> None:
+            placement.ask(folder, {"op": "schedule", "command": "c1", "pid": os.getpid(), "steps": {"sm_90a": 400}},
+                          timeout=self.DEADLINE)
+            while not stop.is_set():
+                placement.ask(folder, {"op": "settle", "command": "c1", "settled": {"sm_90a": 1}},
+                              timeout=self.DEADLINE)
+                placement.ask(folder, {"op": "check", "operation": "g0", "scheduler": "NEBIUS_1"},
+                              timeout=self.DEADLINE)
+                boxpool.book_of("nebius").pending("NEBIUS_1")
+                boxpool.book_of("nebius").placed("NEBIUS_1")
+            placement.ask(folder, {"op": "unschedule", "command": "c1"}, timeout=self.DEADLINE)
+
+        def client(first: int) -> None:
+            for n in range(first, 400, 32):
+                try:
+                    answer = placement.ask(folder, {
+                        "op": "place", "operation": f"g{n}", "candidates": ["MODAL_0", "NEBIUS_1"], "timeout_s": 30,
+                        "properties": {"gpu_arch": "sm_90a", "gpu_slots": "1"}, "command_digest": f"step-g{n}",
+                        "attempt": 1, "tried": [], "headers": headers}, timeout=self.DEADLINE)
+                    if "scheduler" not in answer:
+                        failed.append(str(answer))
+                        continue
+                    placement.ask(folder, {"op": "done", "operation": f"g{n}", "scheduler": answer["scheduler"],
+                                           "outcome": "result", "duration_s": 3.0, "command_digest": f"step-g{n}"},
+                                  timeout=self.DEADLINE)
+                except Exception as error:  # noqa: BLE001 -- a request that did not answer is the failure counted
+                    failed.append(f"{type(error).__name__}: {error}")
+
+        plans = threading.Thread(target=planner, daemon=True)
+        plans.start()
+        clients = [threading.Thread(target=client, args=(i,), daemon=True) for i in range(32)]
+        for t in clients:
+            t.start()
+        for t in clients:
+            t.join(60)
+        stop.set()
+        plans.join(60)
+        for t in started:
+            t.join(60)
+        self.assertFalse([t for t in [*clients, plans, *started] if t.is_alive()], "a thread is still waiting")
+        self.assertEqual(failed, [])
+        self.assertTrue(started, "no box was started on demand")
+        self.assertEqual(len(self.placer.reserved), 0)
+
     def test_a_burst_of_places_answers_every_one_inside_the_clients_deadline(self):
         folder = self.serve()
         self.warm("nebius", minutes=100000)
-        #: the live history's size: 8,384 steps, 2.5 MB
-        self.placer.history.data = {f"old-{n}": [{"secs": 3.0, "scheduler": "NEBIUS_1", "at": 1}] * 5 for n in range(8000)}
+        #: a full window's history: 40,000 steps
+        routerdb.insert_steps(self.placer.history.db, [
+            {"at": self.now, "command_digest": f"old-{n}", "executor": "NEBIUS_1", "secs": 3.0, "outcome": "result",
+             "cut": 0, "cpu": 0, "program": "python3", "mnemonic": f"M{n % 50}"} for n in range(40000)])
+        self.placer.history.flush()
         began = time.perf_counter()
         #: 2,900 placed in two seconds was the live 12-02 burst
         waited = self.burst(folder, 2900)
@@ -1350,24 +1592,19 @@ class Burst(_Placement):
     def test_a_history_write_holds_no_place(self):
         """The property, not a runner's milliseconds: a place is answered while the write is held mid-serialize."""
         self.warm("nebius")
-        self.placer.history.data = {f"old-{n}": [{"secs": 3.0, "scheduler": "NEBIUS_1", "at": 1}] * 5 for n in range(8000)}
-        self.placer.history.dirty = True
+        self.placer.history.record({"command_digest": "old", "executor": "NEBIUS_1", "secs": 3.0, "outcome": "result"})
         inside, gate = threading.Event(), threading.Event()
         self.addCleanup(gate.set)
-        real = placement.json
+        real = routerdb.rebuild
 
-        class Held:
-            def __getattr__(self, name):
-                return getattr(real, name)
-
-            def dumps(self, *args, **kwargs):
-                if threading.current_thread() is write:
-                    inside.set()
-                    gate.wait(30)
-                return real.dumps(*args, **kwargs)
+        def held(db, now):
+            if threading.current_thread() is write:
+                inside.set()
+                gate.wait(30)
+            return real(db, now)
 
         write = threading.Thread(target=self.placer.history.flush)
-        with mock.patch.object(placement, "json", Held()):
+        with mock.patch.object(routerdb, "rebuild", held):
             write.start()
             self.assertTrue(inside.wait(10))
             self.assertIn("scheduler", self.place(operation="during"))
@@ -1515,7 +1752,7 @@ class _Desk(_Placement):
         return next(o for o in self.log()[-1]["options"] if o["scheduler"] == scheduler)
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        return [json.loads(line) for line in journal_lines(self.root / "router")
                 if json.loads(line)["op"] == "place"]
 
 
@@ -1614,10 +1851,8 @@ class DeskCards(_Desk):
 
     def test_two_exclusive_steps_queue_on_the_one_card_and_the_second_is_priced_by_its_wait(self):
         self.configure_desk()
-        self.placer.handle({"op": "done", "operation": "x", "scheduler": "DESK", "outcome": "result",
-                            "command_digest": "step-g-1", "duration_s": 300.0})
-        self.placer.handle({"op": "done", "operation": "y", "scheduler": "DESK", "outcome": "result",
-                            "command_digest": "step-g-2", "duration_s": 300.0})
+        ran(self.placer, "DESK", "step-g-1", 300.0)
+        ran(self.placer, "DESK", "step-g-2", 300.0)
         self.assertEqual(self.gpu("g-1"), {"scheduler": "DESK"})
         #: an exclusive step asks every slot of the card (the GPU lock's shared holders): the second waits the first's
         #: expected run, priced at the time value, and still costs less than a cold box's start
@@ -1631,8 +1866,7 @@ class DeskCards(_Desk):
         """THE ONE WORKER (Blake, 2026-12-02): a GPU step holds its card's slots alone, so CPU steps take the CPU slots
         beside it at once; its memory is the one part's, so a CPU step that does not fit beside it waits."""
         self.configure_desk()
-        self.placer.handle({"op": "done", "operation": "x", "scheduler": "DESK", "outcome": "result",
-                            "command_digest": "step-g-1", "duration_s": 300.0})
+        ran(self.placer, "DESK", "step-g-1", 300.0)
         self.assertEqual(self.gpu("g-1"), {"scheduler": "DESK"})
         cpu = self.placer.step({"properties": {"OSFamily": "Linux"}, "timeout_s": 60, "command_digest": "c"})
         option = self.placer._assess("DESK", cpu)
@@ -1653,8 +1887,7 @@ class DeskCards(_Desk):
         twin = {**CARD, "uuid": "GPU-twin"}
         self.configure_desk(devices=[CARD, twin])
         self.assertEqual([c["uuid"] for c in self.placer.entries["DESK"]["cards"]], [CARD["uuid"], "GPU-twin"])
-        self.placer.handle({"op": "done", "operation": "x", "scheduler": "DESK", "outcome": "result",
-                            "command_digest": "step-g-1", "duration_s": 300.0})
+        ran(self.placer, "DESK", "step-g-1", 300.0)
         self.gpu("g-1")
         self.assertEqual((self.option("DESK")["card"], self.placer.reserved["g-1"].card), (0, 0))
         self.gpu("g-2")
@@ -1714,8 +1947,7 @@ class MarginalMoney(_Placement):
         #: box kept up by a stream of steps was never charged its holds. Now: (new idle end - old idle end) x price
         self.configure(nebius={"idle_secs": 300})
         self.warm("nebius", minutes=720, age=30)
-        self.placer.handle({"op": "done", "operation": "x", "scheduler": "NEBIUS_1", "outcome": "result",
-                            "command_digest": "step-op-1", "duration_s": 100.0})
+        ran_done(self.placer, "NEBIUS_1", "step-op-1", 100.0)
         option = self.placer.assess("NEBIUS_1", 600, "step-op-1", 30.0)
         #: its idle end was now + 300 s; after the step it is now + 100 s + 300 s
         self.assertAlmostEqual(option.extends, 100.0)
@@ -1740,7 +1972,7 @@ class Reload(_Desk):
             self.gpu("g-2", arch="sm_90a", grants=())
         self.assertEqual(self.option("NEBIUS_0")["price_dph"], 9.5)
         self.assertIn("the machine config (price_dph)", self.option("NEBIUS_0")["price_source"])
-        reloads = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        reloads = [json.loads(line) for line in journal_lines(self.root / "router")
                    if json.loads(line)["op"] == "reload"]
         self.assertEqual(len(reloads), 1)
         #: a config the placer refuses leaves the settings as they were
@@ -1822,8 +2054,7 @@ class CpuWork(_Placement):
         self.warm("nebius", minutes=720, age=30)
         #: 200 MB BuildBuddy lacks: 20 s of the home link at $30 an hour; the box's next 10 s are inside its idle hold,
         #: and still move its idle end by their 10 s (the minder restarts the hold after the step): that is its money
-        self.placer.handle({"op": "done", "operation": "x", "scheduler": "NEBIUS_0", "outcome": "result",
-                            "command_digest": "cpu-c-1", "duration_s": 10.0})
+        ran_done(self.placer, "NEBIUS_0", "cpu-c-1", 10.0)
         self.assertEqual(self.cpu(absent=self.lacking(200_000_000)), {"scheduler": "NEBIUS_0"})
         [option] = [o for o in self.log()[-1]["options"] if o["scheduler"] == "NEBIUS_0"]
         self.assertAlmostEqual(option["extends"], 10.0)
@@ -1864,34 +2095,44 @@ class CpuWork(_Placement):
         [option] = [o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK"]
         self.assertEqual(option["why"], "none of the tiers it reads is up")
 
-    def test_a_cpu_step_with_no_runs_of_its_own_expects_the_recent_cpu_steps_median(self):
+    def test_a_cpu_step_with_no_runs_of_its_own_expects_its_mnemonic_s_runs(self):
+        """What Bazel names the step (the fork's place request, from its `RequestMetadata`): a step with no runs of
+        its own expects its mnemonic's median, and an executor with none of the mnemonic takes the one with them's."""
         self.configure_cpu()
         for n, secs in enumerate((2.0, 4.0, 30.0)):
-            self.cpu(f"r{n}")
+            self.cpu(f"r{n}", mnemonic="CppCompile")
             self.placer.handle({"op": "done", "operation": f"r{n}", "scheduler": "DESK", "outcome": "result",
                                 "command_digest": f"cpu-r{n}", "duration_s": secs})
-        self.cpu("new")
-        self.assertTrue(all(o["expected"] == 4.0 for o in self.log()[-1]["options"] if o["ok"]))
+        self.placer.history.flush()
+        self.cpu("new", mnemonic="CppCompile")
+        self.assertTrue(all(o["expected"] == 4.0 and o["expected_from"].startswith("mnemonic")
+                            for o in self.log()[-1]["options"] if o["ok"]))
+        self.assertEqual(self.log()[-1]["mnemonic"], "CppCompile")
+        #: the row carries what the step is
+        row = last_row(self.placer, "cpu-r2")
+        self.assertEqual((row["mnemonic"], row["executor"], row["secs"], row["cpu"]), ("CppCompile", "DESK", 30.0, 1))
 
     def test_a_cpu_step_with_no_runs_of_its_own_expects_its_program_s_runs_on_that_executor(self):
         """T258: the desk's tests (`test-setup.sh`, staging a 6 GB environment) ran 72 s where its CPU steps' median was
         1.7 s, so a gate's new tests were each costed at 1.7 s there and went to its 8 slots, BuildBuddy idle."""
         self.configure_cpu()
         test = "external/bazel_tools/tools/test/test-setup.sh"
-        runs = [("DESK", "gcc", 1.0), ("DESK", "gcc", 2.0), ("DESK", "gcc", 1.5), ("DESK", test, 80.0),
-                ("BUILDBUDDY", test, 5.0)]
+        runs = [("DESK", "gcc", 1.0), ("DESK", "gcc", 2.0), ("DESK", "gcc", 1.5)] + [("DESK", test, 80.0)] * 3 \
+            + [("BUILDBUDDY", test, 5.0)] * 3
         for n, (scheduler, program, secs) in enumerate(runs):
-            self.cpu(f"r{n}", program=program)
+            self.cpu(f"r{n}", program=program, candidates=[scheduler])
             self.placer.handle({"op": "done", "operation": f"r{n}", "scheduler": scheduler, "outcome": "result",
                                 "command_digest": f"cpu-r{n}", "duration_s": secs})
+        self.placer.history.flush()
         self.assertEqual(self.cpu("new", self.lacking(0), program=test), {"scheduler": "BUILDBUDDY"})
         options = {o["scheduler"]: o for o in self.log()[-1]["options"]}
         self.assertEqual((options["DESK"]["expected"], options["BUILDBUDDY"]["expected"]), (80.0, 5.0))
-        #: a compile there expects the compiles' runs; a program never run there, the executor's every CPU step
+        #: a compile there expects the compiles' runs; a program never run anywhere, its timeout
         self.cpu("cc", self.lacking(0), program="external/x/bin/gcc")
         self.assertEqual(next(o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK")["expected"], 1.5)
-        self.cpu("other", self.lacking(0), program="bin/ar")
-        self.assertEqual(next(o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK")["expected"], 1.75)
+        self.cpu("other", self.lacking(0), program="bin/ar", timeout=60)
+        desk = next(o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK")
+        self.assertEqual((desk["expected"], desk["expected_from"]), (60.0, "its timeout"))
         #: and the log names no device need for CPU work
         self.assertEqual(self.log()[-1]["needs"], [])
 
@@ -1899,29 +2140,29 @@ class CpuWork(_Placement):
         """T258: 150 steps placed on the desk's worker and queued there, their 1.7 s expected runs long passed, read as
         a free desk (queue 0 s) while each waited 326 s; held until their ends come back, they queue the next step."""
         self.configure_cpu()
-        self.cpu("seed", self.lacking(0), candidates=["DESK"])
-        self.placer.handle({"op": "done", "operation": "seed", "scheduler": "DESK", "outcome": "result",
-                            "command_digest": "cpu-seed", "duration_s": 60.0})
+        ran(self.placer, "DESK", "cpu-seed", 60.0, cpu=1, mnemonic="Genrule")
         for n in range(6):
-            self.cpu(f"q{n}", self.lacking(0), candidates=["DESK"])
+            self.cpu(f"q{n}", self.lacking(0), candidates=["DESK"], mnemonic="Genrule")
         self.assertEqual([r.scheduler for r in self.placer.reserved.values()].count("DESK"), 6)
         self.now += 600
-        self.cpu("next", self.lacking(0))
+        self.cpu("next", self.lacking(0), mnemonic="Genrule")
         desk = next(o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK")
         #: two slots, six steps of 60 s outstanding: three rounds before a slot frees for this one
         self.assertAlmostEqual(desk["queue_wait"], 180.0)
 
-    def test_the_placer_writes_no_file_a_step(self):
+    def test_the_placer_writes_nothing_a_step(self):
         self.configure_cpu()
-        steps = self.root / "router" / "steps.json"
+        db = routerdb.connect(self.root / "router")
         for n in range(20):
             self.cpu(f"s{n}")
             self.placer.handle({"op": "done", "operation": f"s{n}", "scheduler": "DESK", "outcome": "result",
                                 "command_digest": f"cpu-s{n}", "duration_s": 1.0})
-        self.assertFalse(steps.exists())
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM steps").fetchone()[0], 0)
         #: written by the placer's upkeep thread (`serve`), never by a request (T342)
         self.placer.history.flush()
-        self.assertIn("cpu-s19", json.loads(steps.read_text()))
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM steps").fetchone()[0], 20)
+        self.assertEqual(db.execute("SELECT executor FROM steps WHERE command_digest = 'cpu-s19'").fetchone()[0],
+                         "DESK")
 
     def test_a_test_s_xml_spawn_is_cpu_work_placed_on_the_desk_never_a_box_without_a_timeout(self):
         self.configure_cpu()
@@ -1988,7 +2229,7 @@ class CpuWork(_Placement):
         self.assertEqual((self.placer.reserved["xml"].memory, self.log()[-1]["memory_mb"]), (4, None))
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in journal_lines(self.root / "router")]
 
 
 class QuietHost(_Placement):
@@ -2071,15 +2312,27 @@ class Scheduler(_Placement):
     command's end or with its front door; a run's needs refused, since the terminal offers none. The replay is the
     measured device run of 2026-12-09 (command 4e2fac59558a, 274 device tests, the GPU steps arriving in bursts while
     their inputs built): between bursts the box its steps ran on reads as still wanted by a living command
-    (`boxlog.HoldWatch.pending`, what its minder reads), and only by the box that command used."""
+    (`boxlog.PlanBook.pending`, its box pool's memory, what its minder reads), and only by the box that command used."""
 
     COMMAND = "4e2fac59558a"
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in journal_lines(self.root / "router")]
 
     def schedule(self, steps: dict, pid: int | None = None) -> dict:
         return self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": pid or os.getpid(), "steps": steps})
+
+    def test_a_box_s_minder_reads_the_memory_of_the_pool_the_router_tells_kept_across_a_reload(self):
+        pool = self.pool("nebius")
+        self.assertIs(boxpool.book_of("nebius"), pool.book)
+        self.schedule({"sm_90a": 3})
+        self.assertEqual(pool.book.plans[self.COMMAND]["remaining"], {"sm_90a": 3})
+        #: a reload rebuilds the providers and keeps the ones it held: the minder's pool is still the one told
+        self.placer._derived(self.placer.routing)
+        self.assertIs(boxpool.book_of("nebius"), self.pool("nebius").book)
+        self.assertIs(self.pool("nebius"), pool)
+        self.placer.handle({"op": "unschedule", "command": self.COMMAND})
+        self.assertNotIn(self.COMMAND, pool.book.plans)
 
     def test_a_plan_is_recorded_with_the_boxes_serving_each_need_set(self):
         self.assertEqual(self.placer.handle({"op": "schedule", "probe": True}), {"boxes": True})
@@ -2099,11 +2352,9 @@ class Scheduler(_Placement):
                                              "steps": [{"label": "//x:z", "needs": []}]}), {"planned": 0})
 
     def test_the_measured_burst_keeps_the_box_its_steps_ran_on_wanted_until_its_last_step_is_done(self):
-        from fsla_devtools.graph import boxlog
-
         self.warm("nebius")
         self.schedule({"sm_90a": 274})
-        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        watch = self.pool("nebius").book
         headers = {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: str(os.getpid())}
         #: the first burst: 128 steps placed on the warm box and done (5 s tests)
         for n in range(128):
@@ -2144,12 +2395,10 @@ class Scheduler(_Placement):
         #: the live case of 2026-12-10 (command c948b38fbf86): 3 device tests and 4 comparison batches, device actions
         #: that are no requested target; every step had run, yet Bazel had reported only the tests, and the box was kept
         #: for "the GPU steps still to come" until the command's end
-        from fsla_devtools.graph import boxlog
-
         self.warm("nebius")
         self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": os.getpid(), "steps": {"sm_90a": 7},
                             "actions": {"sm_90a": 4}})
-        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        watch = self.pool("nebius").book
         for n in range(3):
             self.run_on(f"t{n}", self.TEST)
         self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 3}})
@@ -2206,14 +2455,12 @@ class Scheduler(_Placement):
         self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {"sm_90a": 1, "gpu_device": 1})
 
     def test_a_plan_goes_with_its_front_door_and_a_box_is_no_longer_wanted_by_it(self):
-        from fsla_devtools.graph import boxlog
-
         self.warm("nebius")
         self.placer.alive = lambda pid: True
         self.schedule({"sm_90a": 274}, pid=4242)
         headers = {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: "4242"}
         self.place(operation="a0", candidates=["NEBIUS_1"], headers=headers)
-        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        watch = self.pool("nebius").book
         self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: True), [self.COMMAND])
         #: its front door killed: the minder's own look at the process lets the box go at once; the placer's at its next
         self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: False), [])
@@ -2235,6 +2482,8 @@ class Batch(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.placer.alive = lambda pid: True
         self.placer.sleep = lambda secs: self.tick(secs)
@@ -2289,8 +2538,7 @@ class Batch(_Placement):
             self.assertFalse(thread.is_alive(), "a held step was never released")
 
     def released(self):
-        return [r for r in (json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text()
-                            .splitlines()) if r["op"] == "release"]
+        return [r for r in (json.loads(line) for line in journal_lines(self.root / "router")) if r["op"] == "release"]
 
     def test_the_gpu_steps_wait_for_the_cpu_work_and_go_together_with_one_start(self):
         self.schedule(274)
@@ -2355,6 +2603,19 @@ class Batch(_Placement):
         self.assertEqual(self.place(operation="g1", candidates=["NEBIUS_1"],
                                     headers={placement.COMMAND_HEADER: "unplanned"}), {"scheduler": "NEBIUS_1"})
         self.assertEqual(self.released(), [])
+
+    def test_a_planned_step_every_provider_refuses_is_refused_at_once_never_held(self):
+        #: the ruled difference (Blake, 2026-12-13): the batch asks the providers a dry quote; where none takes the step
+        #: (here its provider's spend cap is spent) it is not held for the batch but refused at once, with the reasons
+        self.spent("nebius", 100.0)
+        self.schedule(274)
+        self.cpu("c0")
+        answer = self.place(operation="g0", candidates=["NEBIUS_1"], headers=self.headers())
+        self.assertIn("refused", answer)
+        logged = journal_lines(self.root / "router")
+        self.assertNotIn("hold", [json.loads(line)["op"] for line in logged])
+        #: a dry quote holds nothing of the provider's money
+        self.assertEqual(self.pool("nebius").quotes, {})
 
     def test_a_held_step_goes_with_its_command_and_at_the_holds_bound(self):
         self.schedule(274)

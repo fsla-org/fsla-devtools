@@ -650,37 +650,61 @@ class GpuWorkIsOptIn(unittest.TestCase):
 
 
 class Announced(unittest.TestCase):
-    def test_a_rotated_journal_is_read_from_its_start(self):
+    """The front door's announcements, from the router's journal (fsla_devtools.graph.routerdb)."""
+
+    @staticmethod
+    def write(folder, rows, t0=1_800_000_000.0):
+        from fsla_devtools.graph import routerdb
+
+        for i, row in enumerate(rows):
+            routerdb.append(folder, row.pop("op"), row, t0 + i)
+
+    def test_what_the_journal_held_before_the_command_began_is_not_announced(self):
+        import io
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write(Path(tmp), [{"op": "start", "command": "mine", "provider": "old"}])
+            out = io.BytesIO()
+            note = front_door.Announcer("mine", out, Path(tmp))
+            self.write(Path(tmp), [{"op": "start", "command": "mine", "provider": "nebius"}], 1_800_000_100.0)
+            note.poll()
+            note.poll()
+            text = out.getvalue().decode()
+            self.assertEqual(text.count("gpu: starting"), 1)
+            self.assertNotIn("old", text)
+
+    def test_a_router_of_protocol_1_has_its_journal_file_tailed_from_where_it_was(self):
         import io
         import json
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "placements.jsonl"
-            log.write_text(json.dumps({"op": "place", "command": "x", "pad": "p" * 300}) + "\n")
+            log.write_text(json.dumps({"op": "start", "command": "mine", "provider": "old"}) + "\n")
             out = io.BytesIO()
-            note = front_door.Announcer("mine", out, log)
-            log.write_text(json.dumps({"op": "start", "command": "mine", "provider": "nebius"}) + "\n")
+            note = front_door.Announcer("mine", out, Path(tmp), spoken=1)
+            with open(log, "a") as f:
+                f.write(json.dumps({"op": "start", "command": "mine", "provider": "nebius"}) + "\n")
             note.poll()
-            self.assertEqual(out.getvalue().decode().count("gpu: starting"), 1)
+            log.write_text(json.dumps({"op": "start", "command": "mine", "provider": "modal"}) + "\n")
+            note.poll()
+            text = out.getvalue().decode()
+            self.assertEqual(text.count("gpu: starting"), 2)
+            self.assertNotIn("old", text)
 
     def test_the_hold_in_force_of_a_provider_the_command_was_placed_on_is_printed_once_with_why(self):
         import io
-        import json
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            log.write_text("")
             out = io.BytesIO()
-            note = front_door.Announcer("mine", out, log)
-            rows = [{"op": "box", "event": "hold", "provider": "nebius", "hold": 30, "asked": None},
-                    {"op": "place", "command": "mine", "box": "nebius", "idle_hold_s": 1200},
-                    {"op": "box", "event": "hold", "provider": "modal", "hold": 99, "asked": 99},
-                    {"op": "box", "event": "hold", "provider": "nebius", "hold": 240, "asked": 1200},
-                    {"op": "box", "event": "hold", "provider": "nebius", "hold": 240, "asked": 1200}]
-            log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-            note.at = 0
+            note = front_door.Announcer("mine", out, Path(tmp))
+            self.write(Path(tmp), [{"op": "box", "event": "hold", "provider": "nebius", "hold": 30, "asked": None},
+                                   {"op": "place", "command": "mine", "box": "nebius", "idle_hold_s": 1200},
+                                   {"op": "box", "event": "hold", "provider": "modal", "hold": 99, "asked": 99},
+                                   {"op": "box", "event": "hold", "provider": "nebius", "hold": 240, "asked": 1200},
+                                   {"op": "box", "event": "hold", "provider": "nebius", "hold": 240, "asked": 1200}])
             note.poll()
             text = out.getvalue().decode()
             self.assertEqual(text.count("gpu: the nebius box"), 1)
@@ -690,21 +714,18 @@ class Announced(unittest.TestCase):
 
     def test_a_box_started_for_the_command_is_printed_on_its_output_and_another_command_s_is_not(self):
         import io
-        import json
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            log.write_text(json.dumps({"op": "start", "command": "mine", "provider": "old"}) + "\n")
+            self.write(Path(tmp), [{"op": "start", "command": "mine", "provider": "old"}])
             out = io.BytesIO()
-            note = front_door.Announcer("mine", out, log)
+            note = front_door.Announcer("mine", out, Path(tmp))
             note.start()
-            rows = [{"op": "start", "command": "other", "provider": "modal"},
-                    {"op": "place", "command": "mine"},
-                    {"op": "start", "command": "mine", "provider": "nebius", "program": "//t:h100_recording",
-                     "step": "d" * 20, "needs": ["gpu_counters"], "box": "fsla-box-nebius-<time>-abc"}]
-            with open(log, "a") as f:
-                f.write("".join(json.dumps(r) + "\n" for r in rows))
+            self.write(Path(tmp), [{"op": "start", "command": "other", "provider": "modal"},
+                                   {"op": "place", "command": "mine"},
+                                   {"op": "start", "command": "mine", "provider": "nebius",
+                                    "program": "//t:h100_recording", "step": "d" * 20, "needs": ["gpu_counters"],
+                                    "box": "fsla-box-nebius-<time>-abc"}], 1_800_000_100.0)
             note.finish()
             text = out.getvalue().decode()
             self.assertEqual(text.count("gpu: starting"), 1)

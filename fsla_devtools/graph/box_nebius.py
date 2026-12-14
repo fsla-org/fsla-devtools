@@ -242,6 +242,12 @@ class Nebius:
                                 "disk", time.time())
         return self.price_read
 
+    @property
+    def report_scope(self) -> str:
+        """What its report of its spend covers (`spend.Report.scope`): its project's rows, so an account's pools in two
+        projects sum both and two pools in one project count it once."""
+        return f"project {self.s.get('project')}"
+
     def reported(self) -> Reported:
         """ITS SPEND EVER, BEFORE TAX (the module's docstring): the project's rows of the contract's FOCUS export from
         `BILLING_FROM` to this month, as of the latest end among them."""

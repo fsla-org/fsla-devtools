@@ -696,6 +696,57 @@ class Samples(unittest.TestCase):
         self.assertEqual(slots, 8)
         self.assertIn("header_files", json.dumps(cfg))
 
+    def test_the_box_sample_runs_two_nebius_pools_of_one_account_its_b200_routed_to_the_b200_pool_alone(self):
+        _, settings = self.read("box")
+        with mock.patch.dict(os.environ, {config.POINTER: str(self.SAMPLES / "box")}):
+            config.reload()
+            try:
+                pools = router.providers(settings)
+                cfg = router.nativelink_config(settings)
+            finally:
+                config.reload()
+        self.assertEqual([(p["kind"], p["scheduler"], [x["name"] for x in p["platforms"]]) for p in pools],
+                         [("nebius", "NEBIUS_0", ["h100", "h100_exclusive"]),
+                          ("nebius", "NEBIUS_1", ["h100", "h100_exclusive"]),
+                          ("nebius-b200", "NEBIUS-B200_2", ["b200", "b200_exclusive"])])
+        self.assertEqual([p["reach"]["own"] for p in pools], [["disk"]] * 3)
+        self.assertEqual({p["kind"]: router.vendor_of({p["kind"]: p["settings"]}) for p in pools},
+                         {"nebius": "nebius", "nebius-b200": "nebius"})
+        routes = cfg["schedulers"][0]["platform_router"]["routes"]
+        b200 = [r for r in routes if r["match"].get("gpu_arch") == "sm_100a"]
+        self.assertEqual({tuple(r["place"]) for r in b200}, {("NEBIUS-B200_2",)})
+        self.assertEqual({r["match"]["gpu_card"] for r in b200}, {"b200"})
+
+
+class Pools(unittest.TestCase):
+    """A SECOND POOL OF ONE PROVIDER: an entry whose kind is its own (`nebius-b200`) names its provider (`provider`) and
+    the account it draws on (`account`); a kind no provider names, a kind that reads as an instance's number, and two
+    pools of one account that name two caps or two providers are refused."""
+    SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "dev-config" / "box" / "readers" / "router.json"
+
+    def setUp(self):
+        self.value = json.loads(self.SAMPLE.read_text())["router"]
+        self.pool = self.value["executors"][1]
+
+    def test_the_sample_reads(self):
+        self.assertIsNone(router.invalid(self.value))
+
+    def test_a_pool_naming_no_provider_is_refused(self):
+        del self.pool["nebius-b200"]["provider"]
+        self.assertIn("a pool's kind", router.invalid(self.value))
+
+    def test_a_pool_whose_kind_reads_as_an_instance_number_is_refused(self):
+        self.pool["nebius-2"] = self.pool.pop("nebius-b200")
+        self.assertIn("a pool's kind", router.invalid(self.value))
+
+    def test_two_pools_of_one_account_name_one_cap(self):
+        self.pool["nebius-b200"]["spend_cap_usd"] = 5.0
+        self.assertIn("one spend_cap_usd", router.invalid(self.value))
+
+    def test_a_pool_of_its_own_account_may_name_its_own_cap(self):
+        self.pool["nebius-b200"].update(account="b200", spend_cap_usd=5.0)
+        self.assertIsNone(router.invalid(self.value))
+
 
 class Lifecycle(Machine):
     def setUp(self):

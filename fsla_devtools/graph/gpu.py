@@ -82,6 +82,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -172,7 +173,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
             "connections_per_endpoint": max(1, TUNNEL_CONNECTIONS // TUNNELS)}
     names = [p["name"] for p in provider["platforms"]]
     #: a step's longest run on the box: the box's lifetime (its start's cap), each step's own timeout enforced within it
-    lifetime = boxes.filled(boxes.schemas()[provider["kind"]], provider["settings"])["minutes"] * 60
+    lifetime = boxes.filled(boxes.schema(provider["kind"], provider["settings"]), provider["settings"])["minutes"] * 60
     direct = provider.get("buildbuddy")
     disk = {"filesystem": {"content_path": f"{BOX_ROOT}/cas", "temp_path": f"{BOX_ROOT}/tmp-cas",
                            "eviction_policy": {"max_bytes": BOX_CAS_GB * GIB}}}
@@ -185,7 +186,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
         volume_store = {"name": "VOLUME", "filesystem": {"content_path": f"{volume}/cas", "temp_path": f"{volume}/tmp-cas",
                                                          "eviction_policy": {"max_bytes": 0}}}
         own["volume"] = {"ref_store": {"name": "VOLUME"}}
-    missing = [n for n in provider["reach"]["reads"] if n in cache_reach.OWN[provider["kind"]] and n not in own]
+    missing = [n for n in provider["reach"]["reads"] if n in provider["reach"]["own"] and n not in own]
     if missing:
         raise SystemExit(f"the {provider['kind']} entry reads {missing}, which its boxes do not have")
     bb_cas = {"grpc": {"instance_name": "", "endpoints": [router._endpoint(direct["endpoint"])], "store_type": "cas",
@@ -193,7 +194,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
                        "headers": {router.HEADER: router._key(direct["key_file"])}}} if direct else None
     box_cas = cache_reach.worker_chain(provider["kind"], provider["reach"], own, {"ref_store": {"name": "ROUTER_CAS"}},
                                        bb_cas)
-    settings = boxes.filled(boxes.schemas()[provider["kind"]], provider["settings"])
+    settings = boxes.filled(boxes.schema(provider["kind"], provider["settings"]), provider["settings"])
     gpu_slots = max((int(v["values"][0]) for k, v in router.worker_properties(provider).items()
                      if k in router.CONSUMABLE), default=1)
     return {
@@ -568,7 +569,7 @@ def _kinds() -> list[str]:
     from fsla_devtools.graph import router
 
     routing = router.settings()
-    return [router.kind_of(e) for e in routing["executors"] if router.kind_of(e) in router.PROVIDERS] if routing else []
+    return [router.kind_of(e) for e in routing["executors"] if router.is_provider(e)] if routing else []
 
 
 def _kind(kind: str | None) -> str:
@@ -794,7 +795,8 @@ def _served(kind: str | None = None) -> tuple[str, dict, list[str], dict]:
                          "(docs/specs/router/gpu-boxes.md#gpu-boxes)")
     entry = found[0]
     kind = entry["kind"]
-    return kind, boxes.filled(boxes.schemas()[kind], entry["settings"]), [p["name"] for p in entry["platforms"]], entry
+    settings = boxes.filled(boxes.schema(kind, entry["settings"]), entry["settings"])
+    return kind, settings, [p["name"] for p in entry["platforms"]], entry
 
 
 def _commands(provider: object) -> dict:
@@ -929,14 +931,22 @@ def router_blobs(routing: dict) -> set[str]:
     return out
 
 
-def buildbuddy_egress(settings: dict, address: str, provider: object | None = None) -> dict | None:
+#: THE BUILDBUDDY COUNT'S BOUND AT A STOP (`stop`): the count scans the box's CAS over ssh (six minutes once, while the
+#: box's own guard was powering it off), so a stop counts beside its provider's stop, never before it, for at most this
+EGRESS_STOP_SECS = 60
+
+
+def buildbuddy_egress(settings: dict, address: str, provider: object | None = None, secs: int = 300) -> dict | None:
     """THE BUILDBUDDY COUNT (Blake, 2026-11-29: count and log what the providers read from BuildBuddy): what the box's
     CAS took since its worker started that neither the router's copy nor a Volume held -- read from BuildBuddy
     directly, its egress -- `{"blobs", "bytes"}`; None where the box does not answer."""
     from fsla_devtools.graph import router
 
     volume = getattr(provider, "volume", None) or "-"
-    done = ssh(settings, address, f"python3 -I - {BOX_ROOT} {volume} {STARTED}", 300, stdin=_EGRESS)
+    try:
+        done = ssh(settings, address, f"python3 -I - {BOX_ROOT} {volume} {STARTED}", secs, stdin=_EGRESS)
+    except subprocess.TimeoutExpired:
+        return None
     try:
         taken = json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -946,14 +956,15 @@ def buildbuddy_egress(settings: dict, address: str, provider: object | None = No
     return {"blobs": len(direct), "bytes": sum(direct.values())}
 
 
-def _log_egress(name: str, kind: str, settings: dict, state: dict, provider: object) -> None:
-    """The count, printed and appended to `gpu/<kind>-buildbuddy.log` (one JSON line a reading)."""
+def _log_egress(name: str, kind: str, settings: dict, state: dict, provider: object, secs: int = 300) -> None:
+    """The count, printed and appended to `gpu/<kind>-buildbuddy.log` (one JSON line a reading), the box given `secs`
+    to answer."""
     from fsla_devtools.graph import router
 
     box = state["box"]
     if state.get("state") != "running" or not box.get("address") or not router.direct(router.settings(), kind):
         return
-    count = buildbuddy_egress(settings, box["address"], provider)
+    count = buildbuddy_egress(settings, box["address"], provider, secs)
     if count is None:
         print("gpu: the BuildBuddy count: the box did not answer", file=sys.stderr)
         return
@@ -1057,11 +1068,14 @@ def mind(kind: str | None = None, token: object | None = None) -> int:
     if not first:
         return 0
     box, since, said = first["box"]["id"], time.time(), None
-    #: THE LEASE THE BOX'S OWN GUARD HOLDS while a command's planned GPU steps keep it (`boxlog.HoldWatch.pending`): the
+    #: THE LEASE THE BOX'S OWN GUARD HOLDS while a command's planned GPU steps keep it (`boxlog.PlanBook.pending`): the
     #: hold last written to the box for it, and the commands it was kept for
     lease, kept_for = None, []
-    #: the idle holds commands asked, from the router's log (`--gpu_idle_hold_min`)
-    watch = boxlog.HoldWatch()
+    #: what its box pool knows (`boxpool.book_of`, the router's events in memory): the idle holds commands asked
+    #: (`--gpu_idle_hold_min`), the steps placed on the box and the commands' plans
+    from fsla_devtools.graph import boxpool
+
+    watch = boxpool.book_of(kind)
     shown, shown_busy = "unset", None
     while True:
         time.sleep(MIND_SECS)
@@ -1076,6 +1090,9 @@ def mind(kind: str | None = None, token: object | None = None) -> int:
             return 0
         if not up(state) or state["box"]["id"] != box:
             print(f"gpu: the {name} box {box} is down: the minder ends", flush=True)
+            if state and state["box"]["id"] == box:
+                #: its tunnel closed under it: the router hears the box is not up (its memory still says running)
+                boxpool.box_changed(name, state)
             return 0
         bound = hold_bound(kind, provider, settings, state["box"], state.get("minutes") or settings["minutes"])
         asked = watch.asked(name)
@@ -1157,13 +1174,14 @@ def extra(name: str) -> bool:
     provider's listing (`boxctl.Controller.extra`): another box of the router's was used more recently. False where no
     controller runs in this process or its listing names no box of this router for it: the box is then stopped, its
     disk kept."""
-    from fsla_devtools.graph import boxctl
+    from fsla_devtools.graph import boxctl, router
 
-    return bool(boxctl.CONTROLLER is not None and boxctl.CONTROLLER.extra(name))
+    controller = boxctl.controller_of(router.kind_of_name(name))
+    return bool(controller is not None and controller.extra(name))
 
 
 def commanded(hold: int, asked: tuple[int, float] | None, bound: float | None = None) -> int:
-    """The idle hold a box keeps: the default `hold`, or, where a recent command asked one (`boxlog.HoldWatch.asked`: the
+    """The idle hold a box keeps: the default `hold`, or, where a recent command asked one (`boxlog.PlanBook.asked`: the
     longest), that -- a 0 is `boxlog.ZERO_HOLD_SECS` -- never past `bound` (`hold_bound`)."""
     if asked is None:
         return hold
@@ -1233,18 +1251,33 @@ def start(minutes: int | None, kind: str | None = None, for_secs: int | None = N
           pid: int | None = None, idle_hold: int | None = None) -> int:
     """`_start_once`, a spot preemption under it retried at once (`PREEMPT_RETRIES`); one that outlasts the retries exits
     `boxes.PREEMPTED_EXIT`, which the placer holds no provider unhealthy for (a preemption is no fault)."""
+    from fsla_devtools.graph import boxpool
+
     fresh = False
     for attempt in range(PREEMPT_RETRIES + 1):
+        #: THE START'S ROW (`boxpool.cold_begin`, made where the start asks a box), its outcome written at its end
+        _COLD.row = None
         try:
-            return _start_once(minutes, kind, for_secs, command, pid, idle_hold, new_box=fresh)
+            code = _start_once(minutes, kind, for_secs, command, pid, idle_hold, new_box=fresh)
         except boxes.Preempted as gone:
+            boxpool.cold_finish(_COLD.row, "preempted")
             print(f"gpu: preempted (attempt {attempt + 1} of {PREEMPT_RETRIES + 1}): {gone}", file=sys.stderr)
             if attempt == PREEMPT_RETRIES:
                 raise
             fresh = gone.capacity
             print("gpu: " + ("a new box (the resume was refused for capacity)" if fresh else "resuming it at once"),
                   file=sys.stderr)
+            continue
+        except BaseException as failed:
+            boxpool.cold_finish(_COLD.row, f"failed: {failed}"[:300])
+            raise
+        boxpool.cold_finish(_COLD.row, f"exit {code}" if code else "no worker registered")
+        return code
     return 1
+
+
+#: the start under way in this thread's row of `cold_starts` (`start`, `_start_once`)
+_COLD = threading.local()
 
 
 def listed_box(provider: object, kind: str, settings: dict, name: str, names: list[str],
@@ -1299,6 +1332,8 @@ def listed_box(provider: object, kind: str, settings: dict, name: str, names: li
 
 def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | None = None, command: str | None = None,
                 pid: int | None = None, idle_hold: int | None = None, new_box: bool = False) -> int:
+    from fsla_devtools.graph import boxpool
+
     asked = time.time()
     #: THE STARTING COMMAND's id (`--command`, which the router's placer passes: `placement.COMMAND_HEADER`) and its
     #: process: in the box's name (`boxes.box_name`) and the router's box log (`boxlog`); none owns the box
@@ -1375,6 +1410,8 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             worst = worst_minutes(provider, settings, minutes, for_secs, resume=True, rebuild=rebuild_owed(entry, state))
             spend.refuse(kind, settings, provider.cost(worst, worst))
             cold_now = True
+            _COLD.row = boxpool.cold_begin(kind, name, boxes.start_secs(settings, True, rebuild_owed(entry, state))[1],
+                                           asked)
             box = provider.resume(boxes.Box.from_json(state["box"]))
             state["state"], state["box"] = "running", box.to_json()
             state["command"] = command
@@ -1382,6 +1419,8 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         else:
             spend.refuse(kind, settings, provider.cost(worst, worst))
             cold_now = True
+            _COLD.row = boxpool.cold_begin(kind, name, boxes.start_secs(settings, False, rebuild_owed(entry, state))[1],
+                                           asked)
             #: a provider whose box holds the providers' key itself (`key_env`) is handed the key file's path
             provider.direct = entry.get("buildbuddy")
             try:
@@ -1404,6 +1443,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         write_state(state, name)
         #: RUNNING: its billing begins, and its session (`spend.LOG`) with it
         _session(kind, name, provider, box, "running")
+        boxpool.cold_mark(getattr(_COLD, "row", None), box=box.id, billing_began=time.time())
         boxlog.event("start", kind, box.id, box.name, command=command, pid=pid, minutes=minutes,
                      resumed=resumed)
         print(f"gpu: {kind} box {box.id} ({box.name}) at {box.address}: about ${provider.cost(worst, worst):.2f} at "
@@ -1493,6 +1533,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         else:
             _mark(state, "worker registered")
             boxlog.event("ready", kind, box.id, box.name)
+            boxpool.cold_mark(getattr(_COLD, "row", None), ready=time.time(), outcome="up")
             state["registered_at"] = time.time()
         write_state(state, name)
         _arm_minder(name)
@@ -1521,6 +1562,15 @@ def _box(state: dict | None) -> boxes.Box:
     return boxes.Box.from_json(state["box"])
 
 
+def listed_stopped(kind: str, box_id: str) -> bool:
+    """Whether the router's last listing of `kind`'s boxes (`boxctl.Controller.listed`) has `box_id` STOPPED."""
+    from fsla_devtools.graph import boxctl
+
+    controller = boxctl.controller_of(kind)
+    found = (controller.listed.get(kind) if controller is not None else None) or []
+    return any(i.get("id") == box_id and i.get("state") == "STOPPED" for i in found)
+
+
 def stop(kind: str | None = None) -> int:
     kind, settings, _, entry = _served(kind)
     name = entry["name"]
@@ -1531,9 +1581,18 @@ def stop(kind: str | None = None) -> int:
         if not provider.stops:
             raise SystemExit(f"a {kind} box is not stopped (its provider bills a stopped one, or has none): "
                              f"bazel --gpu --provider {kind} destroy")
-        _log_egress(name, kind, settings, state, provider)
+        #: THE STOP FIRST (2026-12-13: a stop waited six minutes behind the count while the box's guard powered it off):
+        #: the count runs beside the provider's stop, bounded (`EGRESS_STOP_SECS`), and not at all where the provider
+        #: already lists the box stopped
+        counting = None
+        if not listed_stopped(kind, box.id):
+            counting = threading.Thread(target=_log_egress, args=(name, kind, settings, state, provider,
+                                                                  EGRESS_STOP_SECS), daemon=True, name="egress")
+            counting.start()
         close_tunnel(state)
         status = provider.stop(box)
+        if counting is not None:
+            counting.join(EGRESS_STOP_SECS)
         stopped = time.time()
         #: ITS LAST USE ON THE PROVIDER (Blake, 2026-12-10: a `fsla-last-used` label at each of our stops, "Ok"): the
         #: minder's record of the box's last action, else now
@@ -1610,8 +1669,12 @@ def destroy(kind: str | None = None, *, expired: str | None = None, found: dict 
 def _session(kind: str, name: str, provider: object, box: boxes.Box, what: str) -> None:
     """Box `box` of instance `name` reads `what` (`running`, `stopped`) from now: its session in the session log
     (`spend.LOG`), at the provider's price of a running hour, or of a stopped one."""
+    from fsla_devtools.graph import boxpool
+
     running, stopped, source = spend.rates(provider)
     spend.LOG.begin(kind, name, box.id, box.name, what, running if what == "running" else stopped, source)
+    if what == "stopped":
+        boxpool.cold_ended(box.id)
 
 
 def _end_session(kind: str, provider: object, state: dict, box: boxes.Box, gone: bool,
@@ -1623,8 +1686,11 @@ def _end_session(kind: str, provider: object, state: dict, box: boxes.Box, gone:
     if getattr(provider, "ends_at_cap", False) and state.get("minutes"):
         #: a box its provider ends at the cap (Modal's sandbox) ran no longer than the cap, however late its end is seen
         minutes, running = min(minutes, state["minutes"] + 1), min(running, state["minutes"] + 1)
+    from fsla_devtools.graph import boxpool
+
     dollars = provider.cost(running, minutes)
     spend.LOG.end(box.id, why)
+    boxpool.cold_ended(box.id)
     boxlog.event("end", kind, box.id, box.name, minutes=round(minutes, 1), running_minutes=round(running, 1),
                  dollars=dollars, gone=gone, **({"by": "stopped_expiry", "reason": state["destroyed_for"]}
                                                  if state.get("destroyed_for") else {}))
@@ -1822,6 +1888,23 @@ def run(argv: list[str]) -> int:
     return {"status": status, "stop": stop, "destroy": destroy, "prepare": prepare}[a.action](a.provider)
 
 
+def spend_status(kind: str | None, why: str) -> int:
+    """`bazel --gpu status` where no router answers: each pool's spend (or `kind`'s) as the router's database last
+    counted it -- its reports' last reads and its sessions (fsla_devtools.graph.spend) -- and no box's state."""
+    from fsla_devtools.graph import router
+
+    print(f"gpu: no router answered ({why}): each pool's spend from the router's database, no box's state")
+    spend.load_reports()
+    routing = router.settings()
+    entries = router.providers(routing) if routing else []
+    for entry in entries:
+        spend.MEMBERS.setdefault(entry["settings"].get("account") or entry["kind"], set()).add(entry["kind"])
+    for entry in entries:
+        if kind is None or entry["kind"] == kind:
+            print(f"gpu: {spend.summary(entry['kind'], entry['settings'])}")
+    return 0
+
+
 #: how often `bazel --gpu` reads the router's log of an action it follows, and asks whether it has ended
 FOLLOW_SECS = 0.5
 
@@ -1834,6 +1917,9 @@ def _routed(argv: list[str]) -> int:
     folder = router.state_dir()
     answer = placement.ask(folder, {"op": "box_run", "argv": argv}, timeout=30)
     if "refused" in answer:
+        if argv and argv[0] == "status":
+            #: THE SPEND WITH NO ROUTER RUNNING: each pool's from the router's database (`spend.load_reports`)
+            return spend_status(_parser().parse_args(argv).provider, answer["refused"])
         raise SystemExit(f"bazel --gpu: the router did not take the action ({answer['refused']}): the router runs every "
                          "action on a box (`bazel --router start`)")
     log, offset = Path(answer["log"]), int(answer["offset"])

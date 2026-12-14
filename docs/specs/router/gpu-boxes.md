@@ -23,7 +23,7 @@ second) and Nebius (`fsla_devtools.graph.box_nebius`, from the rented-box sessio
 price under a pricing policy's cap, stopped when preempted and never restarted after a guest power-off). A provider is
 a router executor entry ([the router](router.md#the-router)), none ranked over another: which runs a step is the router's at
 dispatch ([placement](placement.md#placement)), from each provider's `price()` (its source of truth where it has one) and what is left under its spend cap. A need set Modal cannot serve is the box's alone (`gpu_clock_lock`: Modal's GPUs lock no clock, and its
-VM runtime takes no GPU; `gpu_counters`: its sandbox delivers no driver activity records). Every provider's entry may also name `price_dph` (its price in place of its own) and `card`
+VM runtime takes no GPU; `gpu_counters`: its sandbox delivers no driver activity records). Every provider's entry may also name `price_dph` (its price in place of its own), `provider` and `account` (a second pool of a provider: its entry's kind its own, `nebius-b200`, its `provider` the provider it rents from, `nebius`, and its `account` the account it draws on, by default its kind; `boxes.vendor`, `boxes.account`) and `card`
 (the card model its boxes hold). A Nebius entry's settings,
 which the router holds to the provider's schema (`box_nebius.SETTINGS`; `samples/dev-config/box/readers/router.json`):
 
@@ -45,7 +45,7 @@ hold it whole -- may as well run on a second box, "the same total time, just on 
 executors of its kind to the router (`router.providers`): the first named by the kind (`nebius`), the others `<kind>-2`, ...
 (`router.instance_name`), each its own VM, memory and logs, scheduler and worker API port (`NEBIUS_<n>`), `own_port`, tunnels
 and minder, and its own platform registration and lock (`gpu._lock`), so a second box starts while the first does. They share the entry's settings and its spend cap: every box's sessions are counted in the one
-spend, and the steps placed on every box hold the one cap (`boxpool.BoxPool.price`); the price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
+spend, and the steps placed on every box hold the one cap: a box pool draws on its provider ACCOUNT (`boxpool.Account`, shared by every pool of that account: the spend cap, what the provider reports of the account's spend, the steps placed and the live quotes of every pool on it, and the price list, read once), so two pools never hold the same dollars (`boxpool.BoxPool.price`); the pools naming one account in their entries (`account`) share it, each pool its own boxes, platforms and settings (the sample's `nebius` H100 pool and `nebius-b200` B200 pool, `samples/dev-config/box/readers/router.json`). Each platform's route is placed among all of them. No other rule is added: the placer's cost
 of a cold box already weighs its start (its entry's `start_secs` of the start it would make: about 2 min resumed or created) against the queue a busy box
 has (`boxpool.BoxPool.queue_wait`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, in the router's process, for a GPU step alone), and a step whose wait is shorter queues; a
@@ -207,9 +207,9 @@ before), bounds one run. A start (`spend.refuse`), and a step the placer would p
 `reported + unreported + held + worst > cap`, all in dollars the provider actually charges (Blake, 2026-12-02: "The
 budget should be actual dollars"):
 - **reported** is the provider's own report of its spend ever (`reported`), read off the dispatch path every entry's
-  `report_secs` by the router's box controller (`boxctl.Controller.report`, a thread of its own) and kept in the router's
+  `report_secs` by its box pool's controller (`boxctl.Controller.report`, a thread of its own; one controller a pool, `boxpool.BoxPool.controller`) and kept in the router's
   memory: Nebius's contract export (`billing v1alpha1 one-time-export`, FOCUS 1.2) from the contract's first month
-  (`box_nebius.BILLING_FROM`) to this one, the project's rows BEFORE TAX (Blake, 2026-12-10: "Before tax"; the monthly
+  (`box_nebius.BILLING_FROM`) to this one, the project's rows BEFORE TAX, and an account's spend each project its pools use counted once (`spend.spent`: each pool's report, by its `report_scope`, and every pool's sessions) (Blake, 2026-12-10: "Before tax"; the monthly
   tax is no row of the project), as of the latest end among them; Modal's cost report of the workspace
   (`Workspace.billing.report`, every object's rows) BEFORE ITS CREDITS (Blake, 2026-12-10: "Ok"), daily from a year back
   -- the farthest Modal reports -- to today, then hourly to the last whole hour. THE HISTORY BEFORE THE CURRENT MONTH IS
@@ -222,9 +222,12 @@ budget should be actual dollars"):
   at that call: the windows read before it stay kept, the report counts as failed, and no call is made for
   `box_modal.BACKOFF_SECS` (30 minutes, doubled at each refusal in a row to 4 hours, kept in the same file so a restart
   does not ask sooner), the report's reason saying when the next read is. A report that fails after one that answered
-  leaves the one that answered.
-- **unreported** is what the router's SESSION LOG (`router/sessions.jsonl`, `spend.SessionLog`; Blake's amendment of
-  2026-12-10) counts that the report may not hold yet: each session's dollars an hour over its overlap with the time
+  leaves the one that answered. Each read is a row of the database's `spend_reports` with when it was read, so the
+  spend is counted with no router running: `bazel --gpu status`, where no router answers, prints each pool's from the
+  last reads and the sessions (`gpu.spend_status`).
+- **unreported** is what the router's SESSION LOG (the `sessions` table of the router's database, `router/router.db`,
+  `spend.SessionLog`; Blake's amendment of 2026-12-10: a row a session, opened once and closed once, the poll's fixes
+  rows of `session_fixes` with why) counts that the report may not hold yet: each session's dollars an hour over its overlap with the time
   since the report's read less the entry's `report_lag_secs` (or since the report's own end, where earlier). The overlap
   may count a span the report already holds, at most `report_lag_secs` at a box's rate (about $4 for a Nebius box):
   the safe side (Blake, 2026-12-10: "Ok").
@@ -259,12 +262,20 @@ survey, its scheduler's queue) is in flight, for `boxlog.PLACED_SECS` after its 
 step was placed on it sent the step to a second, new box and a cold staging); a Modal sandbox is given its hold at its
 start and ends itself at it.
 NO BOX IS ENDED BY ITS HOLD WHILE A LIVING COMMAND THAT USED IT HAS PLANNED GPU STEPS STILL TO RUN that this box can
-serve ([the machine scheduler](scheduler.md#the-machine-scheduler), `boxlog.HoldWatch.pending`): its minder keeps it while what is
+serve ([the machine scheduler](scheduler.md#the-machine-scheduler), `boxlog.PlanBook.pending`): its minder keeps it while what is
 left of its life and money covers one more hold, the box's own guard -- a sandbox's too -- a lease one hold past its
 idle time, renewed by the minder; once none is left to run, or the command ends, the keep ends at once and the hold
 after the box's last step is the one asked, as above.
-**What the placer prices a start at**: its entry's `start_secs` of the start it would make (`boxes.start_secs`,
-`boxpool.BoxPool.start_estimate`), both its wait and its billed part -- a resume of a stopped box (`resume`), a create
+**What the placer prices a start at** (Blake, 2026-12-13: "With proper state management I'm ok to bring back tracking
+cold start times as long as it's done reliably and correctly"): the pool's own starts of the kind it would make, the
+median of the last five complete rows of the router's database's `cold_starts` of that kind under the present worker
+release (`boxpool.COLD_LAST`; the wait from the ask to the first step's own worker start, the billed part from the box
+RUNNING to it; `boxpool.cold_load`, the refresh thread's, a placement reading memory), and under three such rows
+(`boxpool.COLD_MIN`) its entry's `start_secs` of that kind (`boxes.start_secs`, `boxpool.BoxPool.start_estimate`). A
+row is a start (`gpu.start`: its pool, instance, box, kind, the NativeLink release pinned, asked, billing began, worker
+ready, outcome), its first step filled by the pool when a step of its unit ends with the fork's `worker_start_at`; a
+start that failed, was preempted or whose box stopped or ended before a step keeps no first step and is never priced,
+and the poll writes no row. The kinds of start -- a resume of a stopped box (`resume`), a create
 (`create`), and a create or resume that REBUILDS the image first (`rebuild`: `gpu.refreshed` re-prepares and saves it),
 each its provider's default where the entry names none (`box_nebius.START_SECS`: a create 133 s, a resume 122 s, a
 rebuild 374 s; `box_modal.START_SECS`: a sandbox's create 130 s; measured on 2026-12-10 as the idle hold's defaults
@@ -326,20 +337,23 @@ each stop of ours, `gpu.stop`; Blake, 2026-12-10: "Ok"). A label the provider re
 front door sends each build, test and run command's id and process to the router (`x-fsla-command`, `x-fsla-pid`
 headers); it prints on the command's own output each box started on demand for its steps (provider, the step, what sent
 it there: `gpu_counters`, `gpu_clock_lock`, ... else a GPU, and the box's name), reading the placer's `start` records by
-the command's id. THE BOX LOG is `placements.jsonl` in the router's state directory (graph/boxlog.py), the
-placer's own log extended rather than a SQLite beside it: each process that rents a box (the start, its minder, a stop)
-appends one whole line with one `O_APPEND` write, which needs no lock, and the front door already tails it. It holds each
-action placed (`place`: step digest, `program` its mnemonic, `needs`, the `box` provider and `chosen` executor, the
+the command's id. THE BOX LOG is the journal of the router's database (`router/router.db` in the router's state
+directory, WAL mode; graph/boxlog.py, graph/routerdb.py; Blake, 2026-12-13: "Let's just move them all now"), a row a
+record in its table -- `placements`, `plans`, `groups` the router's, `box_events` the box pools' -- each its time, its
+kind, the columns its readers select by and the whole record: the placer's records written by its journal thread, never
+on a request, and each process that rents a box (the start, its minder, a stop, the poll) writing a box event in one
+statement under the database's short busy timeout; rows past 14 days (`routerdb.JOURNAL_KEEP_SECS`) are pruned, and the
+`placements.jsonl` files of before are read in once and left. It holds each action placed (`place`: step digest, `program` its mnemonic, `needs`, the `box` provider and `chosen` executor, the
 `command` and `pid` that asked, the time, the idle hold it asked; `done` ends it) and each box's lifecycle (`box` lines:
 `start`, `ready`, `idle` since and its hold, `busy`, `hold`, `held` with the commands its planned GPU steps keep it for
 (none once the keep ends),
-`stop`, `end` with the session's minutes and dollars), and each command's plan (`schedule`, `settle`, `plan_end`: [the
+`stop`, `end` with the session's minutes and dollars: `box_events`), and each command's plan (`schedule`, `settle`, `plan_end`: [the
 machine scheduler](scheduler.md#the-machine-scheduler)).
 `bazel --gpu boxes [--json]` prints the boxes the log says are up now, each with its state (`starting`, `busy`, `idle`,
 `stopped`), idle time and the commands it is kept for, and flags one idle past its hold (its minder gone: its hold, the guard's 120 s margin, the guard's
 30 s poll and the minder's 15 s, `boxlog.SLACK_SECS`); the machine's box watch reads it.
 <a id="the-router-polls"></a>THE ROUTER READS ITS BOXES LIVE FROM ITS PROVIDERS (Blake, 2026-12-01; 2026-12-10: "anything that is
-related to life state is live queried, potentially with in memory cache"; `boxctl.Controller`, in the placer's process,
+related to life state is live queried, potentially with in memory cache"; `boxctl.Controller`, one a box pool, in the placer's process,
 the router's long-lived one): each provider's listing is read every 60 s (`boxctl.POLL_SECS`: one API call, no money;
 the minute a box can run unlogged is under the 195 s at which a box is called abandoned) and kept in memory, a listing
 that did not answer kept as none, never read as empty. A box is THIS ROUTER'S where its provider lists it labelled with
@@ -349,7 +363,8 @@ listed box without the label is never touched, only flagged. Each read reconcile
 recorded `end` (`by` `poll`; where the router's memory names it, `gpu.settle_gone` closes its session, else its dollars
 are the provider's rate over its minutes, `estimated`: the providers bill by the hour for the whole app or project, never
 by the box); a box the provider lists that the log never knew, seen in two polls running, is recorded as a `start` with
-`found` and flagged by `bazel --gpu boxes`. A START FINDS ITS BOX BY ITS LABELS (`gpu.listed_box`): a box the router's
+`found` and flagged by `bazel --gpu boxes`; a box the log has up that the listing has STOPPED (its own guard powered it
+off) is recorded `stop` (`by` `poll`), so it never shows idle past its hold. A START FINDS ITS BOX BY ITS LABELS (`gpu.listed_box`): a box the router's
 memory names that its provider no longer lists, which the provider's status read confirms gone, has its session closed and is dropped, and
 with none in memory the listed box of this router labelled with the instance is the one resumed or reached.
 <a id="the-routers-memory"></a>THE ROUTER HOLDS ITS BOXES IN MEMORY, NEVER A FILE (Blake (2026-12-10): "anything that is related to life state is live queried, potentially with in memory cache"; "why do we even need to track and state locally".): the box controller
@@ -366,7 +381,7 @@ earlier process of this router left (`gpu.stray_tunnels`: the ssh tunnels to the
 router's) are ended and a start reaches the box again -- its tunnels, its worker, its agent's offer and its minder.
 A COMMAND'S OWN IDLE HOLD: `--gpu_idle_hold_min=<minutes>` on a build or test command (0: none) is how long a box its steps ran
 on stays after its last step, carried as the `x-fsla-idle-hold` header, in seconds (no part of any action's key) and logged on the
-`place` line. The box keeps the longest hold any command asked within the last hour (the log's `HoldWatch`), else the default
+`place` line. The box keeps the longest hold any command asked within the last hour (its box pool's memory, `boxlog.PlanBook`, told by the router's events), else the default
 hold, never past the box's lifetime or the money left; a hold of 0 is 30 s (`ZERO_HOLD_SECS`: the settle between
 a command's steps) and waits for an action that began after the ask. The minder (and a Modal sandbox, given its hold at
 its start by `--idle-hold`, in seconds) ends the box itself, so no recipe starts or destroys one by hand.

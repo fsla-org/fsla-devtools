@@ -155,7 +155,7 @@ class Hold(_Box):
         box = {"created": now - 600, "running_since": now - 600, "running_secs": 0.0}
         settings = boxes.filled(boxes.schemas()["nebius"], self.settings())
         clock = [now - 600]
-        log = spend.SessionLog(self.root / "sessions.jsonl", now=lambda: clock[0])
+        log = spend.SessionLog(self.root, now=lambda: clock[0])
         with mock.patch.object(spend, "LOG", log), mock.patch.dict(spend.REPORTS, clear=True):
             #: its $10 cap, nothing reported spent: the lifetime's 20 minutes left bind
             spend.REPORTS["nebius"] = spend.Report(0.0, now - 600, "a report", read_at=now - 600)
@@ -733,7 +733,8 @@ class StepTimeout(unittest.TestCase):
 
         provider = {"kind": "nebius", "settings": {"minutes": 150}, "worker_port": 50161,
                     "platforms": [{"name": "h100", "properties": {"gpu_arch": "sm_90a", "gpu_slots": "1"}}],
-                    "reach": {"reads": ["disk", "tier"], "writes": ["disk", "tier"], "kinds": {"tier": "local"}}}
+                    "reach": {"reads": ["disk", "tier"], "writes": ["disk", "tier"], "own": ["disk"],
+                              "kinds": {"tier": "local"}}}
         worker = gpu.worker_config(provider)["workers"][0]["local"]
         self.assertEqual(worker["max_action_timeout_s"], 150 * 60)
         self.assertEqual(worker["additional_environment"]["FSLA_STEP_TIMEOUT_S"], {"property": routes.TIMEOUT})
@@ -1100,12 +1101,34 @@ class Poll(unittest.TestCase):
             boxlog.report()
         self.assertIn("FOUND BY THE POLL", out.getvalue())
 
-    def test_a_rotated_log_s_box_events_are_read_from_both_files(self):
+    def test_the_journal_files_of_before_are_read_into_the_database_once_and_left(self):
+        from fsla_devtools.graph import routerdb
+
         with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            (Path(tmp) / "placements.jsonl.1").write_text(json.dumps({"op": "box", "event": "start", "box": "old"}) + "\n")
-            log.write_text(json.dumps({"op": "box", "event": "start", "box": "new"}) + "\n")
-            self.assertEqual([r["box"] for r in boxlog.read(log)], ["old", "new"])
+            folder, now = Path(tmp), 1_800_000_000.0
+            old = now - routerdb.JOURNAL_KEEP_SECS - 60
+            (folder / "placements.jsonl.1").write_text(
+                json.dumps({"t": old, "op": "place", "operation": "gone"}) + "\n"
+                + json.dumps({"t": now - 50, "op": "box", "event": "start", "provider": "modal", "box": "a"}) + "\n")
+            (folder / "placements.jsonl").write_text(
+                json.dumps({"t": now - 40, "op": "plan_end", "command": "c"}) + "\nnot json\n"
+                + json.dumps({"t": now - 30, "op": "place", "operation": "kept", "command": "c"}) + "\n")
+            self.assertEqual(routerdb.import_journal(folder, now), 3)
+            self.assertEqual(routerdb.import_journal(folder, now), 0)
+            self.assertEqual([r["op"] for r in routerdb.records(folder)], ["box", "plan_end", "place"])
+            self.assertEqual([r["operation"] for r in routerdb.records(folder, (routerdb.PLACEMENTS,), command="c")],
+                             ["kept"])
+            self.assertTrue((folder / "placements.jsonl").exists() and (folder / "placements.jsonl.1").exists())
+
+    def test_the_box_events_and_the_plans_ends_are_read_from_the_journal_in_time_order(self):
+        from fsla_devtools.graph import routerdb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            routerdb.append(Path(tmp), "box", {"event": "start", "box": "new"}, 20.0)
+            routerdb.append(Path(tmp), "plan_end", {"command": "c"}, 15.0)
+            routerdb.append(Path(tmp), "box", {"event": "start", "box": "old"}, 10.0)
+            routerdb.append(Path(tmp), "place", {"command": "c"}, 12.0)
+            self.assertEqual([r.get("box") or r["op"] for r in boxlog.read(Path(tmp))], ["old", "plan_end", "new"])
 
     def test_destroying_an_expired_box_closes_its_session_with_its_reason_and_spares_one_resumed_meanwhile(self):
         class Prov:
@@ -1130,7 +1153,7 @@ class Poll(unittest.TestCase):
         events = []
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        log = spend.SessionLog(Path(folder.name) / "sessions.jsonl")
+        log = spend.SessionLog(Path(folder.name))
         log.begin("nebius", "nebius", "a", "n-a", "stopped", 0.02, "a rate")
         for seen, calls, code in (("RUNNING", 0, 1), ("STOPPED", 1, 0)):
             prov = Prov(seen)

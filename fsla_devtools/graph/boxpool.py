@@ -7,17 +7,26 @@ box's end, a fresh one's `minutes`, `boxes.END_MARGIN_SECS`), no second box for 
 spend cap's room less every step placed on any of its boxes and every live quote, and the money: a warm box's marginal
 idle end, a cold one's start and run, at its price (`Prices`, refreshed off the dispatch path). Placed where its unit
 must start, it starts the box on demand (`bazel --gpu --provider <instance> start --for-secs`, a thread of the router's
-process: `boxctl.run_op`) and logs the start for its command."""
+process: `boxctl.run_op`) and logs the start for its command.
+
+THE POOL TELLS THE ROUTER WHAT BECOMES OF ITS UNITS (`providers.UnitEvent`, `Provider.tell`): `starting` when it starts
+a box on demand; `start_failed` when that start fails (a fault, or none for a preemption past its retries), and at its end the
+box it left; and every change of an instance's box in the router's memory (`boxctl.Memory.put`, `memory_changed`): `up`
+(running, its tunnel open: `gpu.up`), `stopped` (a box kept but not up) and `lost` (no box any more). A box's minder that
+finds its tunnel closed says so the same way (`box_changed`). So `gpu.start`'s success, `gpu.settle_gone`, a destroy, a
+preemption and the minder's stop each reach the router as the memory write they make."""
 from __future__ import annotations
 
+import sqlite3
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fsla_devtools.graph import queue, spend
-from fsla_devtools.graph.providers import QUEUED_LOGGED, Option, Provider, Reserved, Step
+from fsla_devtools.graph import boxlog, queue, spend
+from fsla_devtools.graph.providers import QUEUED_LOGGED, Option, Provider, Reserved, Step, UnitEvent
 
 #: a provider whose start failed is not placed on for this long
 FAULT_SECS = 600
@@ -27,6 +36,9 @@ PRICE_SECS = 86400
 ROUTER_COMMAND = "router"
 #: how stale the pool's reading of a box's state may be
 LOOK_SECS = 0.5
+#: each provider kind's box pool the router's placer holds in this process (`placement.Placer`, kept across a reload): a
+#: box's minder reads its pool's memory (`book_of`)
+POOLS: dict[str, BoxPool] = {}
 
 
 class BoxPool(Provider):
@@ -36,17 +48,26 @@ class BoxPool(Provider):
 
     def __init__(self, entries: list[dict], copy_rate: float, now: Callable[[], float] = time.time,
                  folder: Path | None = None, starter: Callable[[str, list[str], Path], Any] | None = None,
-                 log: Callable[[str, dict], None] | None = None):
+                 log: Callable[[str, dict], None] | None = None, account: Account | None = None):
         self.kind = entries[0]["kind"]
         self.folder = folder or Path(".")
         self.starter = starter or self.spawn
         self.log = log or (lambda what, record: None)
-        self.prices = Prices()
+        #: THE ACCOUNT it draws on (`Account`, shared by every pool of that account): its money and its price list
+        self.account = account if account is not None else Account(self.kind)
+        self.account.pools.append(self)
+        spend.MEMBERS.setdefault(self.account.ident, set()).add(self.kind)
         self.starts: dict[str, Any] = {}
         self.ready: dict[str, float] = {}
         self.faults: dict[str, tuple[float, str]] = {}
         self.last_end: dict[str, float] = {}
         self.boxes: dict[str, tuple[float, dict | None, bool]] = {}
+        #: what the router told it that its minders keep a box by (`boxlog.PlanBook`): its boxes' minders read it
+        self.book = boxlog.PlanBook()
+        #: one start's end is told once, from its thread or from a quote, whichever looks first
+        self.guard = threading.Lock()
+        #: the pool's box controller (`boxctl.Controller`): its listing, poll and spend report, started by the router
+        self.controller: Any = None
         super().__init__(entries, copy_rate, now)
 
     def refuses(self, entry: dict, s: Step) -> str | None:
@@ -76,6 +97,13 @@ class BoxPool(Provider):
         self.starts[name] = self.starter(name, start_command(name, s.timeout, replace, s.command, s.pid, s.idle_hold),
                                          self.folder / f"box-{name}.log")
         self.ready[name] = self.now() + offer.start_wait
+        self.unit_event(name, "starting")
+        op = self.starts[name]
+        ended = getattr(op, "ended", None)
+        if ended is not None:
+            ended.append(lambda: self.start_failed(name))
+            if op.poll() is not None:
+                self.start_failed(name)
         from fsla_devtools.graph import placement
 
         self.log("start", {"command": s.command, "provider": self.kind, "step": s.digest, "program": s.program,
@@ -83,12 +111,19 @@ class BoxPool(Provider):
                            "box": boxes.box_name(self.kind, "<time>", s.command, name)})
 
     def on(self, event: Any) -> None:
-        """A step of one of its units ended: its hold let go and its instance's last step's end noted."""
+        """Every event into its memory (`book`); a step of one of its units ended: its hold let go and its instance's
+        last step's end noted."""
         from fsla_devtools.graph.providers import StepEnded
 
         super().on(event)
+        self.book.on(event)
         if isinstance(event, StepEnded) and event.unit in self.entries:
             self.last_end[self.entries[event.unit]["name"]] = self.now()
+            if event.worker_start_at:
+                #: THE FIRST STEP OF ITS UNIT'S LAST START (its row of `cold_starts`), off the router's lock
+                threading.Thread(target=cold_first_step, args=(self.entries[event.unit]["name"],
+                                                               float(event.worker_start_at)),
+                                 daemon=True, name="cold start's first step").start()
 
     def reconfigure(self, entries: list[dict], copy_rate: float) -> None:
         super().reconfigure(entries, copy_rate)
@@ -118,6 +153,10 @@ class BoxPool(Provider):
 
         stopped = bool(state and state.get("state") == "stopped")
         secs, kind = boxes.start_secs(entry["settings"], stopped, gpu.rebuild_owed(entry, state))
+        #: ITS OWN STARTS' TIMES, where its kind has `COLD_MIN` complete ones under the present release (amendment 2)
+        measured = COLD.get((entry["kind"], kind))
+        if measured is not None and measured[2] >= COLD_MIN:
+            return measured[0], measured[1], kind
         return secs, secs, kind
 
     def starting(self, name: str) -> bool:
@@ -125,22 +164,55 @@ class BoxPool(Provider):
         return proc is not None and proc.poll() is None
 
     def start_failed(self, name: str) -> str | None:
-        """Why the box's last start failed (and the fault recorded), or None."""
-        proc = self.starts.get(name)
-        if proc is None or proc.poll() in (None, 0):
+        """Why the box's last start failed, or None; where it has ended, its end told to the router: `up` where its box is
+        up, else `start_failed` (a fault recorded unless it was preempted past its retries, or ended with no box up)."""
+        with self.guard:
+            proc = self.starts.get(name)
+            if proc is None or proc.poll() is None:
+                return None
+            del self.starts[name]
+            self.ready.pop(name, None)
+        from fsla_devtools.graph import boxes
+
+        state, warm = self.box(name)
+        if proc.returncode == 0:
+            self.said(name, state, warm)
             return None
         log = self.folder / f"box-{name}.log"
         tail = log.read_text(errors="replace").strip().splitlines()[-3:] if log.exists() else []
         why = f"its start failed (exit {proc.returncode}): {' / '.join(tail)[-300:]}"
-        from fsla_devtools.graph import boxes
-
-        if proc.returncode != boxes.PREEMPTED_EXIT:
-            self.faults[name] = (self.now(), why)
         #: A PREEMPTION IS NO FAULT (T373): a start that ended preempted past its retries holds no provider unhealthy; the
         #: step's next placement starts again
-        del self.starts[name]
-        self.ready.pop(name, None)
+        fault = proc.returncode != boxes.PREEMPTED_EXIT
+        if fault:
+            self.faults[name] = (self.now(), why)
+        self.unit_event(name, "start_failed", why=why, fault=fault)
+        if not warm:
+            #: the box the failed start left (none, or one not up): the router's view names it
+            self.said(name, state, warm)
         return why
+
+    def unit_event(self, name: str, what: str, box: str | None = None, why: str = "", fault: bool = True) -> None:
+        """A `UnitEvent` about instance `name`'s unit, told to the router."""
+        unit = next((u for u, e in self.entries.items() if e["name"] == name), None)
+        if unit is not None:
+            self.tell(UnitEvent(unit, what, box, why, fault, self.now()))
+
+    def box_changed(self, name: str, state: dict | None) -> None:
+        """Instance `name`'s box as the router's memory now holds it, told to the router (`said`); while a start of the
+        pool's runs, only its box up is told, and the rest at the start's end (`start_failed`): a box stopped by a
+        preemption it retries, or destroyed before its replacement, is still a start under way."""
+        from fsla_devtools.graph import gpu
+
+        self.boxes.pop(name, None)
+        warm = gpu.up(state)
+        if warm or not self.starting(name):
+            self.said(name, state, warm)
+
+    def said(self, name: str, state: dict | None, warm: bool) -> None:
+        """The box `state` (`warm`: up) told to the router: `up`, `stopped` (a box not up), `lost` (none)."""
+        ident = str(((state or {}).get("box") or {}).get("id") or "") or None
+        self.unit_event(name, "lost" if state is None else "up" if warm else "stopped", ident)
 
     def healthy(self, entry: dict) -> str | None:
         """Why the unit is unhealthy, or None: its key file not usable, or a start of it failed within `FAULT_SECS`
@@ -206,9 +278,8 @@ class BoxPool(Provider):
             return out
         lifetime = settings["minutes"] * 60.0
         wait, billed, out.start_kind = self.start_estimate(entry, state)
-        #: the steps placed on this box; its provider's spend cap is held by every box's (`max_boxes`)
+        #: the steps placed on this box; its account's spend cap is held by every box's (`Account.holding`)
         held = list(self.holds.by_scheduler.get(entry["scheduler"], {}).values())
-        elsewhere = [r for r in self.holds.by_kind.get(kind, {}).values() if r.scheduler != entry["scheduler"]]
         #: WHEN ITS WORKER IS READY: now where it is warm; where its start is under way, when that start should end
         #: (its money already held by the step that began it); else after a cold start of its own
         if warm:
@@ -273,7 +344,7 @@ class BoxPool(Provider):
         minutes = (timeout + out.start_billed) / 60.0
         out.worst = float(provider.cost(minutes, minutes))
         #: the steps placed on every box of the pool, and every quote of it neither placed nor released yet
-        holding = sum(r.worst for r in [*held, *elsewhere]) + sum(worst for _, worst in self.quotes.values())
+        holding = self.account.holding()
         if s.joins:
             #: A GROUP NEVER SPLITS FOR MONEY (T402): the rounds of a timing session are placed in one burst and run
             #: one at a time, each with a timeout of 30 minutes (worst case $2.64 on Modal) that the real run (a minute)
@@ -284,7 +355,7 @@ class BoxPool(Provider):
         else:
             #: THE SPEND CAP (fsla_devtools.graph.spend; Blake, 2026-12-10: "Total spend ever on that provider"): what is
             #: left under it, less the worst cases of every step placed on its provider's boxes
-            room, how = spend.left(kind, settings, now)
+            room, how = self.account.left(settings, now)
             if room is None:
                 out.why = how
                 return out
@@ -292,7 +363,7 @@ class BoxPool(Provider):
                 out.why = (f"its provider has ${room - holding:.2f} left under its spend cap (placed steps hold "
                            f"${holding:.2f}), this step's worst case ${out.worst:.2f} ({how})")
                 return out
-        out.price_dph, out.price_source = self.prices.get(kind, settings, provider, now)
+        out.price_dph, out.price_source = self.account.prices.get(kind, settings, provider, now)
         if out.warm:
             #: MARGINAL MONEY (Blake, 2026-11-29): a box already up costs only the time the step extends its life -- its
             #: idle end after the step less its idle end before it. Its idle end is when it last works (its steps'
@@ -323,10 +394,14 @@ class BoxPool(Provider):
                 continue
             kind, settings, provider = entry["kind"], entry["settings"], entry["provider"]
             try:
-                price = self.prices.refresh(kind, settings, provider, self.now())
+                price = self.account.prices.refresh(kind, settings, provider, self.now())
                 said.append(f"{kind}: price {'from the machine config' if price is None else price}")
             except (OSError, SystemExit, ValueError) as unread:
                 said.append(f"{kind}: price unread ({unread})")
+        try:
+            cold_load()
+        except sqlite3.Error as unread:
+            said.append(f"{self.kind}: the cold starts unread ({unread})")
         return said
 
     def spawn(self, kind: str, argv: list[str], log: Path) -> Any:
@@ -342,6 +417,30 @@ class BoxPool(Provider):
             else:
                 argvs[-1].append(word)
         return boxctl.run_op(kind, argvs, log)
+
+
+class Account:
+    """ONE PROVIDER ACCOUNT, shared by every box pool that draws on it (composition: each pool holds a reference, and
+    keeps what is its own -- its boxes, minders, box log and `max_boxes`): the MONEY (the provider's report of the
+    account's spend ever, the session log's unreported dollars and the one spend cap, `spend.left`, against the worst
+    cases of the steps placed on every pool of the account and every live quote of each, `holding`) and the PRICE LIST
+    (`Prices`, read once). A quote of any of its pools reads the account's room under the router's lock, so two pools
+    never hold the same dollars. The router makes one an account and keeps it across a reload (`providers.build`'s
+`accounts`); today an account is a provider kind's, one pool each."""
+
+    def __init__(self, ident: str) -> None:
+        self.ident = ident
+        self.pools: list[BoxPool] = []
+        self.prices = Prices()
+
+    def holding(self) -> float:
+        """The dollars held against the account: every pool's placed steps' worst cases and its live quotes'."""
+        return sum(sum(r.worst for r in pool.holds.by_kind.get(pool.kind, {}).values())
+                   + sum(worst for _, worst in pool.quotes.values()) for pool in self.pools)
+
+    def left(self, settings: dict, now: float) -> tuple[float | None, str]:
+        """What is left under the account's spend cap (`spend.left`) and how it was counted."""
+        return spend.left(self.ident, settings, now)
 
 
 class Prices:
@@ -388,4 +487,142 @@ def start_command(kind: str, timeout: float, replace: str | None, command: str =
     return start if not replace else [*gpu, replace, "&&", *start]
 
 
-__all__ = ["FAULT_SECS", "PRICE_SECS", "ROUTER_COMMAND", "BoxPool", "Prices", "start_command"]
+#: THE COLD STARTS (Blake, 2026-12-13: "With proper state management I'm ok to bring back tracking cold start times as long
+#: as it's done reliably and correctly"; the router's database's `cold_starts`, fsla_devtools.graph.routerdb): a row a
+#: start, its one writer the start that made it (`cold_begin`, `cold_mark`, `cold_finish`: `gpu.start`) -- its pool,
+#: instance and box, its kind (`boxes.START_KINDS`), the worker's release (`cold_release`), when it was asked, its
+#: billing began (the box RUNNING), its worker was ready and its outcome (`up`, `preempted`, a failure's words) -- and its
+#: first step's worker start (the fork's `done`, `worker_start_at`) filled by the pool that hears that step end
+#: (`cold_first_step`). A start whose box ends before a step is marked so (`cold_ended`) and never priced; the poll writes
+#: no row. A pool prices a start of a kind by the median of its last `COLD_LAST` complete rows under the present release
+#: (`cold_load`, the refresh thread's, into `COLD`), its configured seconds under `COLD_MIN` (`BoxPool.start_estimate`)
+COLD_LAST, COLD_MIN = 5, 3
+COLD: dict[tuple[str, str], tuple[float, float, int]] = {}
+#: the medians of each pool's kinds of start: the last `COLD_LAST` complete rows of each under the release
+COLD_MEDIANS = f"""
+WITH complete AS (
+    SELECT provider, kind, first_step - asked AS wait, first_step - COALESCE(billing_began, asked) AS billed,
+           ROW_NUMBER() OVER (PARTITION BY provider, kind ORDER BY id DESC) AS recent
+    FROM cold_starts WHERE release = :release AND outcome = 'up' AND first_step IS NOT NULL
+), last AS (
+    SELECT * FROM complete WHERE recent <= {COLD_LAST}
+), ranked AS (
+    SELECT provider, kind, wait, billed,
+           ROW_NUMBER() OVER (PARTITION BY provider, kind ORDER BY wait) AS by_wait,
+           ROW_NUMBER() OVER (PARTITION BY provider, kind ORDER BY billed) AS by_billed,
+           COUNT(*) OVER (PARTITION BY provider, kind) AS n
+    FROM last
+)
+SELECT provider, kind,
+       AVG(CASE WHEN by_wait IN ((n + 1) / 2, (n + 2) / 2) THEN wait END) AS wait,
+       AVG(CASE WHEN by_billed IN ((n + 1) / 2, (n + 2) / 2) THEN billed END) AS billed,
+       MAX(n) AS n
+FROM ranked GROUP BY provider, kind
+"""
+
+
+def _cold_db() -> sqlite3.Connection:
+    from fsla_devtools.graph import router, routerdb
+
+    return routerdb.shared(router.state_dir())
+
+
+def cold_release() -> str:
+    """THE WORKER'S RELEASE a box runs: the NativeLink release pinned (`pins/nativelink_pin.json`'s version)."""
+    from fsla_devtools import pinned
+
+    try:
+        return str(pinned.read_pin("nativelink")["version"])
+    except (OSError, ValueError, KeyError):
+        return ""
+
+
+def cold_begin(pool: str, instance: str, kind: str, asked: float) -> int | None:
+    """A start's row, at its ask: its id, or None where the database refused (the start goes on, unrecorded)."""
+    try:
+        return int(_cold_db().execute(
+            "INSERT INTO cold_starts (provider, instance, kind, release, asked) VALUES (?, ?, ?, ?, ?)",
+            (pool, instance, kind, cold_release(), asked)).lastrowid)
+    except sqlite3.Error as unwritten:
+        print(f"gpu: the start's row not written ({unwritten})", file=sys.stderr)
+        return None
+
+
+def cold_mark(row: int | None, **columns: object) -> None:
+    """The start's row's `billing_began` (with its `box`), `ready` or `outcome`, one statement; a column once set is
+    kept."""
+    if row is None:
+        return
+    names = [c for c in columns if c in ("box", "billing_began", "ready", "outcome")]
+    try:
+        _cold_db().execute(f"UPDATE cold_starts SET {', '.join(f'{c} = COALESCE({c}, :{c})' for c in names)} "
+                           "WHERE id = :id", {**{c: columns[c] for c in names}, "id": row})
+    except sqlite3.Error as unwritten:
+        print(f"gpu: the start's row not marked ({unwritten})", file=sys.stderr)
+
+
+def cold_finish(row: int | None, outcome: str) -> None:
+    """The start's outcome where it has none yet (a failure, a preemption, a start that ended unready)."""
+    cold_mark(row, outcome=outcome)
+
+
+def cold_first_step(instance: str, at: float) -> None:
+    """A step of the unit `instance` ended whose worker began it at `at` (the fork's `worker_start_at`): its last start's
+    row, up, ready before `at` and with no earlier first step, takes it -- one statement -- and the medians are read
+    again."""
+    try:
+        changed = _cold_db().execute(
+            "UPDATE cold_starts SET first_step = :at WHERE id = (SELECT MAX(id) FROM cold_starts WHERE instance = :i) "
+            "AND outcome = 'up' AND ready IS NOT NULL AND ready <= :at AND (first_step IS NULL OR first_step > :at)",
+            {"at": at, "i": instance}).rowcount
+        if changed:
+            cold_load()
+    except sqlite3.Error as unwritten:
+        print(f"placer: the cold start's first step not written ({unwritten})", file=sys.stderr, flush=True)
+
+
+def cold_ended(box: str) -> None:
+    """The box `box` stopped or ended: its start that reached no first step is marked so, never priced."""
+    try:
+        _cold_db().execute("UPDATE cold_starts SET outcome = 'ended before a step' WHERE box = ? AND outcome = 'up' "
+                           "AND first_step IS NULL", (box,))
+    except sqlite3.Error as unwritten:
+        print(f"gpu: the start's end not marked ({unwritten})", file=sys.stderr)
+
+
+def cold_load(db: sqlite3.Connection | None = None) -> dict[tuple[str, str], tuple[float, float, int]]:
+    """Each pool's kinds of start's medians under the present release into `COLD` (`COLD_MEDIANS`)."""
+    rows = (db or _cold_db()).execute(COLD_MEDIANS, {"release": cold_release()}).fetchall()
+    found = {(r["provider"], r["kind"]): (float(r["wait"]), float(r["billed"]), int(r["n"])) for r in rows}
+    COLD.clear()
+    COLD.update(found)
+    return found
+
+
+__all__ = ["COLD", "COLD_LAST", "COLD_MIN", "FAULT_SECS", "PRICE_SECS", "ROUTER_COMMAND", "Account", "BoxPool", "Prices",
+           "cold_begin", "cold_ended", "cold_finish", "cold_first_step", "cold_load", "cold_mark", "cold_release",
+           "start_command"]
+
+
+def memory_changed(name: str, old: dict | None, new: dict | None) -> None:
+    """A change of instance `name`'s box in the router's memory (`boxctl.Memory.put`), told by its pool to the router."""
+    if old is None and new is None:
+        return
+    box_changed(name, new)
+
+
+def box_changed(name: str, state: dict | None) -> None:
+    """Instance `name`'s box as it now is, told to the router by its kind's pool (`BoxPool.box_changed`); nothing where
+    this process runs no pool of that kind."""
+    from fsla_devtools.graph import router
+
+    pool = POOLS.get(router.kind_of_name(name))
+    if pool is not None:
+        pool.box_changed(name, state)
+
+
+def book_of(kind: str) -> boxlog.PlanBook:
+    """The memory of `kind`'s box pool in this process (`BoxPool.book`), which its boxes' minders read; an empty one
+    where this process runs no pool of that kind."""
+    pool = POOLS.get(kind)
+    return pool.book if pool is not None else boxlog.PlanBook()

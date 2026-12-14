@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -19,7 +20,22 @@ from unittest import mock
 from test_boxes import FakeProvider, _Box
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, boxpool, gpu, router, spend
+from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, boxpool, gpu, providers, router, spend
+
+
+def placed(operation: str, unit: str, at: float, box: str = "", command: str = "", cpu: bool = False,
+           idle_hold: int | None = None) -> providers.StepPlaced:
+    """The router's event of a step placed on `unit` at `at`."""
+    return providers.StepPlaced(operation, unit, box, command, cpu, idle_hold, at)
+
+
+def told(*events, book: boxlog.PlanBook | None = None) -> boxlog.PlanBook:
+    """A box pool's memory (`boxlog.PlanBook`) told `events`, in order, as the router tells it."""
+    book = book or boxlog.PlanBook()
+    for event in events:
+        book.on(event)
+    return book
+
 
 IDENT = "router-id"
 
@@ -35,6 +51,8 @@ def box(ident: str, state: str = "STOPPED", instance: str | None = None, used: f
 class _Controlled(unittest.TestCase):
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         patcher = mock.patch.object(router, "ident", return_value=IDENT)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -132,6 +150,16 @@ class Poll(_Controlled):
         self.assertEqual([(e["event"], e["box"], e["by"], e["gone"], e["dollars"]) for e in events],
                          [("end", "lost", "poll", True, 0.5)])
 
+    def test_a_box_the_listing_has_stopped_that_the_log_has_up_is_recorded_stopped_by_the_poll(self):
+        #: 2026-12-13 18:45: the box's own guard powered it off while the log still had it idle past its hold
+        listed = {"modal": [{"id": "up", "name": "", "state": "STOPPED"}, {"id": "lost", "name": "", "state": "RUNNING"}]}
+        events = self.run_poll(listed, gone=False)
+        self.assertEqual([(e["event"], e["box"], e["by"]) for e in events], [("stop", "up", "poll")])
+        #: once the log has it stopped, the poll writes nothing more
+        stopped = [*self.records(), {"t": self.T + 1, "op": "box", "event": "stop", "provider": "modal", "box": "up"}]
+        with mock.patch.object(self, "records", lambda: stopped):
+            self.assertEqual(self.run_poll(listed, gone=False), [])
+
     def test_a_listing_that_did_not_answer_or_a_status_that_does_not_confirm_ends_nothing(self):
         self.assertEqual(self.run_poll({"modal": None}), [])
         self.assertEqual(self.run_poll({"modal": [{"id": "up", "name": ""}]}, gone=False), [])
@@ -167,12 +195,12 @@ class Poll(_Controlled):
                 return round(minutes / 60, 3)
 
         with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            lines = [{"t": time.time() - 600, "op": "box", "event": "start", "provider": "modal", "box": "lost",
-                      "name": "n", "minutes": 70}]
-            log.write_text("".join(json.dumps(r) + "\n" for r in lines))
+            from fsla_devtools.graph import routerdb
+
+            routerdb.append(Path(tmp), "box", {"event": "start", "provider": "modal", "box": "lost", "name": "n",
+                                               "minutes": 70}, time.time() - 600)
             c = boxctl.Controller(kinds=["modal"])
-            with mock.patch.object(boxlog, "path", return_value=log), \
+            with mock.patch.object(boxlog, "folder", return_value=Path(tmp)), \
                     mock.patch.object(gpu, "read_state", return_value=None), \
                     mock.patch.object(boxctl.Controller, "names", return_value=["modal"]), \
                     redirect_out():
@@ -182,7 +210,7 @@ class Poll(_Controlled):
                 c.cache["modal"] = ({}, Provider([]))
                 events = c.poll()
                 self.assertEqual([(e["box"], e["by"], e["estimated"]) for e in events], [("lost", "poll", True)])
-                self.assertEqual(boxlog.current(boxlog.read(log), time.time()), [])
+                self.assertEqual(boxlog.current(boxlog.read(Path(tmp)), time.time()), [])
                 self.assertEqual(c.poll(), [])
 
     def test_the_poll_asks_each_provider_to_reconcile_its_own_resources_and_a_failure_fails_nothing(self):
@@ -204,12 +232,10 @@ class Poll(_Controlled):
                 return []
 
         with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            log.write_text("")
             c = boxctl.Controller(kinds=["modal", "nebius", "bad"])
             good, bad = Provider(), Provider(fails=True)
             c.cache.update({"modal": ({}, good), "nebius": ({}, Plain()), "bad": ({}, bad)})
-            with mock.patch.object(boxlog, "path", return_value=log), \
+            with mock.patch.object(boxlog, "folder", return_value=Path(tmp)), \
                     mock.patch.object(gpu, "read_state", return_value=None), \
                     mock.patch.object(boxctl.Controller, "names", side_effect=lambda kind: [kind]), redirect_out():
                 self.assertEqual(c.poll(), [])
@@ -244,10 +270,11 @@ class Poll(_Controlled):
 
 class Socket(_Controlled):
     def test_the_minder_asks_the_controller_of_its_own_process_whether_its_box_is_extra(self):
-        self.assertIsNone(boxctl.CONTROLLER)
+        self.assertIsNone(boxctl.controller_of("nebius"))
         self.assertFalse(gpu.extra("nebius"))
         c = self.controller({"nebius": [box("a", instance="nebius", used=100), box("b", instance="nebius-2", used=900)]})
-        with mock.patch.object(boxctl, "CONTROLLER", c):
+        #: its box pool's controller, one a provider kind
+        with mock.patch.dict(boxctl.CONTROLLERS, {"nebius": c}):
             self.assertTrue(gpu.extra("nebius"))
             self.assertFalse(gpu.extra("nebius-2"))
 
@@ -298,9 +325,11 @@ class Lifecycle(_Box):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         #: the session log of the test's own, and the provider's report: nothing spent of its $10 cap
-        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
+        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root))
         logged.start()
         self.addCleanup(logged.stop)
         self.spent(0.0)
@@ -397,7 +426,8 @@ class Lifecycle(_Box):
         clock = iter(range(now, now + 10**6, 400))
         #: the router's controller reads the listing: the second box is the extra one, the first the kept one
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
-                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"):
+                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"), \
+                mock.patch.object(gpu, "_log_egress"):
             self.assertEqual(gpu.mind("nebius-2"), 0)
         #: THE SCALER'S DOWN (T415): the extra box, its idle hold ended, is destroyed, never stopped; the first is not
         self.assertIn(("destroy", "vm-2"), self.fake.calls)
@@ -407,7 +437,8 @@ class Lifecycle(_Box):
         #: the first box, now the provider's last, is stopped at its hold: its running session closed
         #: the router's controller reads the listing: the second box is the extra one, the first the kept one
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
-                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"):
+                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"), \
+                mock.patch.object(gpu, "_log_egress"):
             self.assertEqual(gpu.mind("nebius"), 0)
         self.assertIn(("stop", "vm-1"), self.fake.calls)
         self.assertNotIn(("destroy", "vm-1"), self.fake.calls)
@@ -451,6 +482,29 @@ class Lifecycle(_Box):
             self.assertTrue(gpu.settle_gone("nebius", self.fake, gpu._served("nebius")[1], "vm-1"))
         self.assertIsNone(gpu.read_state())
         self.assertEqual(len(self.closed()), before + 1)
+
+    def test_a_stop_is_sent_before_the_buildbuddy_count_ends_and_waits_for_it_only_as_long_as_its_bound(self):
+        #: 2026-12-13 18:43: the count scanned the box over ssh for six minutes before the provider's stop was sent
+        self.assertEqual(gpu.start(30), 0)
+        counted, stopped_first = threading.Event(), []
+
+        def slow_count(*args, **kwargs):
+            stopped_first.append(("stop", "vm-1") in self.fake.calls)
+            counted.wait(5)
+
+        with mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "_log_egress", slow_count), \
+                mock.patch.object(gpu, "EGRESS_STOP_SECS", 0.2):
+            began = time.monotonic()
+            self.assertEqual(gpu.stop(), 0)
+            self.assertLess(time.monotonic() - began, 3)
+        counted.set()
+        self.assertIn(("stop", "vm-1"), self.fake.calls)
+        self.assertEqual(gpu.read_state()["state"], "stopped")
+        #: a box the provider already lists stopped is not counted at all
+        self.assertEqual(gpu.start(30), 0)
+        with mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "listed_stopped", lambda kind, box: True), \
+                mock.patch.object(gpu, "_log_egress", side_effect=AssertionError("counted")):
+            self.assertEqual(gpu.stop(), 0)
 
     def test_start_stop_resume_destroy_keeps_the_session_log(self):
         self.assertEqual(gpu.start(30), 0)
@@ -849,15 +903,12 @@ class Lifecycle(_Box):
         self.assertEqual(len(idle), 1)
 
     def test_a_commands_idle_hold_replaces_the_default_the_longest_of_the_recent_asks(self):
-        log = Path(self.tmp.name) / "holds.jsonl"
         now = time.time()
-        rows = [{"t": now - 10, "op": "place", "box": "nebius", "idle_hold_s": 0},
-                {"t": now - 5, "op": "place", "box": "nebius", "idle_hold_s": 600},
-                {"t": now - 5, "op": "place", "box": "modal", "idle_hold_s": 5},
-                {"t": now - 99999, "op": "place", "box": "nebius", "idle_hold_s": 9000},
-                {"t": now - 1, "op": "place", "box": "nebius", "idle_hold_s": None}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(placed("a", "NEBIUS_0", now - 99999, box="nebius", idle_hold=9000),
+                     placed("b", "NEBIUS_0", now - 10, box="nebius", idle_hold=0),
+                     placed("c", "NEBIUS_0", now - 5, box="nebius", idle_hold=600),
+                     placed("d", "MODAL_1", now - 5, box="modal", idle_hold=5),
+                     placed("e", "NEBIUS_0", now - 1, box="nebius"))
         self.assertEqual(watch.asked("nebius", now)[0], 600)
         self.assertIsNone(watch.asked("buildbuddy", now))
         self.assertEqual(gpu.commanded(320, None), 320)
@@ -867,23 +918,15 @@ class Lifecycle(_Box):
 
     def test_a_step_placed_on_the_box_and_not_yet_begun_there_is_in_flight_to_its_minder(self):
         #: T404 run A: the minder stopped the box 25 s after a step was placed on it, before the step reached it
-        log = Path(self.tmp.name) / "placed.jsonl"
         now = time.time()
-        rows = [{"t": now - 20, "op": "place", "operation": "a", "chosen": "NEBIUS_0", "box": "nebius"},
-                {"t": now - 40, "op": "place", "operation": "b", "chosen": "NEBIUS_0", "box": "nebius"},
-                {"t": now - 30, "op": "done", "operation": "b", "scheduler": "NEBIUS_0", "outcome": "result"},
-                {"t": now - 10, "op": "place", "operation": "c", "chosen": "NEBIUS_1", "box": "nebius"},
-                {"t": now - boxlog.PLACED_SECS - 5, "op": "place", "operation": "d", "chosen": "NEBIUS_0"}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(placed("b", "NEBIUS_0", now - 40), placed("a", "NEBIUS_0", now - 20),
+                     providers.StepEnded("b", "NEBIUS_0", "result"), placed("c", "NEBIUS_1", now - 10),
+                     placed("d", "NEBIUS_0", now - boxlog.PLACED_SECS - 5))
         #: a's place is open; b's done closed it; c is another box's; d is past PLACED_SECS (its done never came)
         self.assertEqual(watch.placed("NEBIUS_0", now), 1)
         self.assertEqual(watch.placed("NEBIUS_1", now), 1)
         #: re-placed on another box: the first box's place is the re-place's, not the first's
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": now - 5, "op": "done", "operation": "a", "scheduler": "NEBIUS_0",
-                                "outcome": "fault"}) + "\n")
-            f.write(json.dumps({"t": now - 4, "op": "place", "operation": "a", "chosen": "NEBIUS_1"}) + "\n")
+        told(providers.StepEnded("a", "NEBIUS_0", "fault"), placed("a", "NEBIUS_1", now - 4), book=watch)
         self.assertEqual(watch.placed("NEBIUS_0", now), 0)
         self.assertEqual(watch.placed("NEBIUS_1", now), 2)
 
@@ -894,7 +937,7 @@ class Lifecycle(_Box):
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"{now - 5000}\n\n{now}\n", stderr="")
         polls = iter([1, 1, 0])
         clock = iter(range(now, now + 10**6, 400))
-        with mock.patch.object(boxlog.HoldWatch, "placed", lambda self, scheduler, now=None: next(polls)), \
+        with mock.patch.object(boxlog.PlanBook, "placed", lambda self, scheduler, now=None: next(polls)), \
                 mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
                 mock.patch.object(gpu, "close_tunnel"):
             self.assertEqual(gpu.mind(), 0)
@@ -910,8 +953,8 @@ class Lifecycle(_Box):
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"{now - 5000}\n\n{now}\n", stderr="")
         looks = iter([["4e2fac59558a"], ["4e2fac59558a"], []])
         clock = iter(range(now, now + 10**6, 400))
-        with mock.patch.object(boxlog.HoldWatch, "pending", lambda self, scheduler, alive=None, serves=None: next(looks)), \
-                mock.patch.object(boxlog.HoldWatch, "placed", lambda self, scheduler, now=None: 0), \
+        with mock.patch.object(boxlog.PlanBook, "pending", lambda self, scheduler, alive=None, serves=None: next(looks)), \
+                mock.patch.object(boxlog.PlanBook, "placed", lambda self, scheduler, now=None: 0), \
                 mock.patch.object(gpu, "hold_bound", lambda *a, **k: 10**6), \
                 mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
                 mock.patch.object(gpu, "close_tunnel"):
@@ -933,16 +976,11 @@ class Lifecycle(_Box):
         self.assertNotIn("held_for", boxlog.current(records, time.time())[0])
 
     def test_a_box_is_not_kept_for_a_step_it_cannot_serve(self):
-        log = Path(self.tmp.name) / "serve.jsonl"
         clocked = "sm_90a+gpu_clock_lock+gpu_exclusive"
-        rows = [{"t": 1, "op": "schedule", "command": "c1", "pid": 11,
-                 "gpu": {clocked: {"count": 2, "served_by": ["NEBIUS_0"]},
-                         "sm_86": {"count": 2, "served_by": ["NEBIUS_0"]}}},
-                {"t": 2, "op": "place", "operation": "o1", "chosen": "NEBIUS_0", "command": "c1", "cpu": False},
-                {"t": 2, "op": "place", "operation": "o2", "chosen": "MODAL_1", "command": "c1", "cpu": False},
-                {"t": 3, "op": "settle", "command": "c1", "remaining": {clocked: 2}}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(providers.CommandPlanned("c1", 11, {clocked: 2, "sm_86": 2},
+                                              {clocked: ["NEBIUS_0"], "sm_86": ["NEBIUS_0"]}),
+                     placed("o1", "NEBIUS_0", 2, command="c1"), placed("o2", "MODAL_1", 2, command="c1"),
+                     providers.PlanProgress("c1", {clocked: 2}))
         alive = {11: True}.get
         #: the clock lock its platforms declare, its own agent does not offer: the step runs on no such box
         bare = {"agent": {"offers": ["gpu_lock", "quiet_lock"]}}
@@ -969,11 +1007,15 @@ class Lifecycle(_Box):
         #: the minder's own word that the keep ended
         released = [*rows, {"t": 27, "op": "box", "event": "held", "provider": "modal", "box": "sb-1", "commands": []}]
         self.assertNotIn("held_for", boxlog.current(released, 30)[0])
-        #: and the log reads the plans' ends with its box events
-        log = Path(self.tmp.name) / "display.jsonl"
-        log.write_text("".join(json.dumps(r) + "\n" for r in [*ended, {"t": 28, "op": "place", "operation": "x"}]))
-        self.assertEqual([r["op"] for r in boxlog.read(log)], ["box", "box", "box", "plan_end"])
-        self.assertEqual(boxlog.current(boxlog.read(log), 30)[0]["held_for"], ["c2"])
+        #: and the journal reads the plans' ends with its box events
+        from fsla_devtools.graph import routerdb
+
+        folder = Path(self.tmp.name) / "display"
+        for r in [*ended, {"t": 28, "op": "place", "operation": "x"}]:
+            r = dict(r)
+            routerdb.append(folder, r.pop("op"), r, r.pop("t"))
+        self.assertEqual([r["op"] for r in boxlog.read(folder)], ["box", "box", "box", "plan_end"])
+        self.assertEqual(boxlog.current(boxlog.read(folder), 30)[0]["held_for"], ["c2"])
 
     def test_a_commands_end_ends_its_keep_at_once_and_the_box_holds_its_own_hold_from_its_last_step(self):
         #: the plan let go while the box was kept: the lease is no longer renewed, the box's own hold is written back
@@ -981,25 +1023,22 @@ class Lifecycle(_Box):
         self.assertEqual(gpu.start(30), 0)
         now = int(time.time())
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"{now - 5000}\n\n{now}\n", stderr="")
-        log = boxlog.path()
         state = gpu.read_state()
         scheduler = next(e["scheduler"] for e in router.providers(router.settings()) if e["name"] == "nebius")
-        rows = [{"t": now, "op": "schedule", "command": "c1", "pid": os.getpid(),
-                 "gpu": {"sm_90a": {"count": 3, "served_by": [scheduler]}}},
-                {"t": now, "op": "place", "operation": "o1", "chosen": scheduler, "command": "c1", "cpu": False},
-                {"t": now, "op": "done", "operation": "o1", "scheduler": scheduler, "outcome": "result"}]
-        with open(log, "a") as f:
-            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        #: what the router told the box's pool -- its memory, which the minder reads; the log holds none of it, so
+        #: the keep below is read from no file
+        book = told(providers.CommandPlanned("c1", os.getpid(), {"sm_90a": 3}, {"sm_90a": [scheduler]}),
+                    placed("o1", scheduler, now, command="c1"), providers.StepEnded("o1", scheduler, "result"))
         looks = iter(range(3))
 
         def sleep(_):
             #: the command ends after the minder's first look
             if next(looks) == 1:
-                with open(log, "a") as f:
-                    f.write(json.dumps({"t": now, "op": "plan_end", "command": "c1", "released": "ended"}) + "\n")
+                book.on(providers.CommandEnded("c1", "ended"))
 
         clock = iter(range(now, now + 10**6, 400))
         with mock.patch.object(gpu, "hold_bound", lambda *a, **k: 10**6), \
+                mock.patch.object(boxpool, "book_of", lambda kind: book), \
                 mock.patch.object(gpu.time, "sleep", sleep), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
                 mock.patch.object(gpu, "close_tunnel"):
             self.assertEqual(gpu.mind(), 0)
@@ -1013,32 +1052,23 @@ class Lifecycle(_Box):
         self.assertNotIn("held_for", boxlog.current(boxlog.read(), time.time())[0])
 
     def test_a_command_that_never_used_the_box_or_whose_plan_is_done_keeps_nothing(self):
-        log = Path(self.tmp.name) / "plans.jsonl"
-        rows = [{"t": 1, "op": "schedule", "command": "c1", "pid": 11,
-                 "gpu": {"sm_90a": {"count": 3, "served_by": ["NEBIUS_0", "MODAL_1"]},
-                         "sm_86": {"count": 2, "served_by": []}}},
-                {"t": 2, "op": "place", "operation": "o1", "chosen": "NEBIUS_0", "command": "c1", "cpu": False},
-                {"t": 2, "op": "place", "operation": "o2", "chosen": "BUILDBUDDY", "command": "c1", "cpu": True},
-                {"t": 3, "op": "schedule", "command": "c2", "pid": 12,
-                 "gpu": {"sm_90a": {"count": 1, "served_by": ["NEBIUS_0"]}}}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(providers.CommandPlanned("c1", 11, {"sm_90a": 3, "sm_86": 2},
+                                              {"sm_90a": ["NEBIUS_0", "MODAL_1"], "sm_86": []}),
+                     placed("o1", "NEBIUS_0", 2, command="c1"), placed("o2", "BUILDBUDDY", 2, command="c1", cpu=True),
+                     providers.CommandPlanned("c2", 12, {"sm_90a": 1}, {"sm_90a": ["NEBIUS_0"]}))
         alive = {11: True, 12: True}
         #: c2 never placed a GPU step on the box; c1's CPU step went elsewhere
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), ["c1"])
         self.assertEqual(watch.pending("MODAL_1", alive.get), [])
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": 4, "op": "settle", "command": "c1", "remaining": {"sm_86": 2}}) + "\n")
+        told(providers.PlanProgress("c1", {"sm_86": 2}), book=watch)
         #: what is left needs no box this executor serves
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": 5, "op": "settle", "command": "c1", "remaining": {"sm_90a": 1}}) + "\n")
+        told(providers.PlanProgress("c1", {"sm_90a": 1}), book=watch)
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), ["c1"])
         alive[11] = False
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
         alive[11] = True
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": 6, "op": "plan_end", "command": "c1", "released": "ended"}) + "\n")
+        told(providers.CommandEnded("c1", "ended"), book=watch)
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
 
     def test_a_start_past_the_cap_rents_nothing(self):
@@ -1185,7 +1215,7 @@ class Spend(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.now = [1_800_000_000.0]
-        self.log = spend.SessionLog(Path(self.tmp.name) / "sessions.jsonl", now=lambda: self.now[0])
+        self.log = spend.SessionLog(Path(self.tmp.name), now=lambda: self.now[0])
         logged = mock.patch.object(spend, "LOG", self.log)
         logged.start()
         self.addCleanup(logged.stop)
@@ -1195,6 +1225,60 @@ class Spend(unittest.TestCase):
 
     def report(self, dollars, as_of, read_at):
         spend.REPORTS["modal"] = spend.Report(dollars, as_of, "a report", read_at=read_at)
+
+    def test_a_session_is_a_row_closed_once_and_a_box_has_one_open_session(self):
+        import sqlite3
+
+        from fsla_devtools.graph import routerdb
+
+        self.log.begin("modal", "modal", "sb-1", "a", "running", 3.6, "a rate")
+        self.now[0] += 60
+        self.log.end("sb-1", "destroyed")
+        db = routerdb.shared(Path(self.tmp.name))
+        row = db.execute("SELECT * FROM sessions").fetchone()
+        self.assertEqual((row["box"], row["kind"], row["ended"] - row["start"], row["why"]), ("sb-1", "running", 60.0,
+                                                                                            "destroyed"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("UPDATE sessions SET ended = ended + 1, why = 'again' WHERE id = ?", (row["id"],))
+        self.log.begin("modal", "modal", "sb-2", "b", "running", 3.6, "a rate")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO sessions (provider, instance, box, kind, start, dph) "
+                       "VALUES ('modal', 'modal', 'sb-2', 'running', 0, 1)")
+
+    def test_the_json_session_log_is_read_once_into_the_table_and_left_as_a_file(self):
+        folder = Path(self.tmp.name) / "old"
+        folder.mkdir()
+        t0 = self.now[0]
+        lines = [{"t": t0, "op": "open", "provider": "modal", "instance": "modal", "box": "sb-1", "name": "a",
+                  "kind": "running", "start": t0, "dph": 3.6, "dph_source": "a rate"},
+                 {"t": t0 + 3600, "op": "close", "box": "sb-1", "kind": "running", "end": t0 + 3600, "why": "gone",
+                  "corrected": "its box is no longer listed"},
+                 {"t": t0 + 3600, "op": "open", "provider": "modal", "instance": "modal", "box": "sb-2", "name": "b",
+                  "kind": "running", "start": t0 + 3600, "dph": 3.6, "dph_source": "a rate"}]
+        (folder / "sessions.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+        log = spend.SessionLog(folder, now=lambda: t0 + 7200)
+        #: an hour closed and an hour open, $3.60 each
+        self.assertAlmostEqual(log.unreported("modal", t0), 7.2, places=3)
+        self.assertEqual((list(log.open), [s["box"] for s in log.closed]), (["sb-2"], ["sb-1"]))
+        self.assertTrue((folder / "sessions.jsonl").exists())
+        self.assertEqual([f["corrected"] for f in spend.corrections(0.0, folder)], ["its box is no longer listed"])
+        again = spend.SessionLog(folder, now=lambda: t0 + 7200)
+        self.assertAlmostEqual(again.unreported("modal", t0), 7.2, places=3)
+
+    def test_each_report_read_is_a_row_and_a_process_with_none_counts_the_spend_from_it(self):
+        class Provider:
+            report_scope = ""
+
+            def reported(self):
+                return spend.Report(12.0, self.at, "a report")
+
+        provider = Provider()
+        provider.at = self.now[0]
+        spend.read("modal", provider, self.now[0])
+        spend.REPORTS.clear()
+        self.assertIsNone(spend.spent("modal", self.settings, self.now[0])[0])
+        self.assertEqual(spend.load_reports(Path(self.tmp.name)), ["modal"])
+        self.assertEqual(spend.spent("modal", self.settings, self.now[0])[0], 12.0)
 
     def test_the_spend_is_the_report_and_the_sessions_since_its_read_less_its_lag(self):
         t0 = self.now[0]
@@ -1213,6 +1297,26 @@ class Spend(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, r"this box up to \$9.00, \$8.50 left"):
             spend.refuse("modal", self.settings, 9.0, t0 + 7200)
         spend.refuse("modal", self.settings, 8.0, t0 + 7200)
+
+    def test_an_accounts_spend_is_each_projects_report_once_and_every_pools_sessions(self):
+        #: two Nebius pools of one account in two projects, and a third pool of the account in the first project
+        self.addCleanup(spend.MEMBERS.clear)
+        spend.MEMBERS["nebius"] = {"nebius", "nebius-b200", "nebius-h100b"}
+        t0 = self.now[0]
+        spend.REPORTS["nebius"] = spend.Report(30.0, t0, "a report", read_at=t0, scope="project 1")
+        spend.REPORTS["nebius-h100b"] = spend.Report(30.0, t0, "a report", read_at=t0, scope="project 1")
+        b200 = {**self.settings, "account": "nebius"}
+        with self.subTest("a pool's report not yet read counts nothing"):
+            self.assertIsNone(spend.spent("nebius-b200", b200, t0)[0])
+            self.assertIn("the account's pool nebius-b200", spend.spent("nebius", b200, t0)[1])
+        spend.REPORTS["nebius-b200"] = spend.Report(12.0, t0, "a report", read_at=t0, scope="project 2")
+        self.log.begin("nebius-b200", "nebius-b200", "vm-1", "a", "running", 3.6, "a rate")
+        self.now[0] = t0 + 1000
+        total, how = spend.spent("nebius-b200", b200, t0 + 1000)
+        #: project 1 once ($30), project 2 ($12), and the B200 pool's session since its report: 1000 s at $3.60
+        self.assertEqual(total, 43.0)
+        self.assertIn("project 2", how)
+        self.assertEqual(spend.left("nebius", b200, t0 + 1000)[0], 7.0)
 
     def test_a_report_that_fails_keeps_the_last_that_answered_and_none_refuses(self):
         class Provider:
@@ -1247,7 +1351,7 @@ class Spend(unittest.TestCase):
         #: a box of this router listed with no open session gets one, its instance from its label; a box CREATING none
         self.assertEqual((self.log.open["vm-2"]["kind"], self.log.open["vm-2"]["instance"]), ("running", "nebius-2"))
         self.assertNotIn("vm-3", self.log.open)
-        fixes = spend.corrections(0.0, self.log.path)
+        fixes = spend.corrections(0.0, self.log.folder)
         self.assertEqual(len(fixes), 4)
         self.assertTrue(all(f["corrected"] for f in fixes))
         #: held again, nothing more to fix
@@ -1260,11 +1364,11 @@ class Spend(unittest.TestCase):
         self.log.end("old", "destroyed")
         self.log.begin("modal", "modal", "open", "b", "running", 1.0, "a rate")
         self.now[0] = t0 + spend.KEEP_SECS + 60
-        again = spend.SessionLog(self.log.path, now=lambda: self.now[0])
+        again = spend.SessionLog(self.log.folder, now=lambda: self.now[0])
         again.unreported("modal", t0)
         self.assertEqual((list(again.open), [s["box"] for s in again.closed]), (["open"], ["old"]))
         self.assertEqual(again.compact(), 1)
-        third = spend.SessionLog(self.log.path, now=lambda: self.now[0])
+        third = spend.SessionLog(self.log.folder, now=lambda: self.now[0])
         #: the open session keeps counting from its start
         self.assertAlmostEqual(third.unreported("modal", t0), (spend.KEEP_SECS + 60) / 3600, places=3)
         self.assertEqual((list(third.open), third.closed), (["open"], []))
@@ -1285,3 +1389,98 @@ class Spend(unittest.TestCase):
         self.now[0] += 400
         self.assertEqual(len(controller.report()), 1)
         self.assertEqual((Provider.reads, spend.REPORTS["modal"].dollars), (2, 3.0))
+
+
+class ColdStarts(unittest.TestCase):
+    """THE COLD STARTS (fsla_devtools.graph.boxpool): a row a start, its first step filled from the step's own worker
+    start, a start priced by the median of its kind's last five complete rows under the present release, its configured
+    seconds under three; a start that reached no first step, or failed, never priced."""
+
+    def setUp(self):
+        from fsla_devtools.graph import routerdb
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for patch in (mock.patch.object(router, "state_dir", return_value=Path(self.tmp.name)),
+                      mock.patch.object(boxpool, "cold_release", return_value="1.9.0-fsla.12"),
+                      mock.patch.dict(boxpool.COLD, clear=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.db = routerdb.shared(Path(self.tmp.name))
+        self.entry = {"kind": "nebius", "settings": {"start_secs": {"create": 300, "resume": 120}}}
+
+    def start(self, at, wait, box="vm", kind="create", instance="nebius", first=True):
+        row = boxpool.cold_begin("nebius", instance, kind, at)
+        boxpool.cold_mark(row, box=box, billing_began=at + 10)
+        boxpool.cold_mark(row, ready=at + wait - 5, outcome="up")
+        if first:
+            boxpool.cold_first_step(instance, at + wait)
+        return row
+
+    def estimate(self, state=None):
+        with mock.patch.object(gpu, "rebuild_owed", return_value=False):
+            return boxpool.BoxPool.start_estimate(self.entry, state)
+
+    def test_a_kind_with_three_complete_starts_is_priced_by_their_median_and_another_kind_by_its_setting(self):
+        self.start(0, 100)
+        self.start(1000, 200)
+        self.assertEqual(self.estimate(), (300.0, 300.0, "create"))
+        self.start(2000, 150)
+        self.assertEqual(self.estimate(), (150.0, 140.0, "create"))
+        self.assertEqual(self.estimate({"state": "stopped"}), (120.0, 120.0, "resume"))
+
+    def test_the_last_five_complete_starts_of_the_present_release_alone_are_counted(self):
+        with mock.patch.object(boxpool, "cold_release", return_value="1.9.0-fsla.11"):
+            for i in range(3):
+                self.start(i * 1000, 900)
+        boxpool.cold_load()
+        self.assertEqual(self.estimate()[0], 300.0)
+        for i, wait in enumerate((5000, 5000, 100, 110, 120, 130, 140)):
+            self.start(10_000 + i * 1000, wait)
+        self.assertEqual(self.estimate()[0], 120.0)
+
+    def test_a_start_that_failed_or_whose_box_ended_before_a_step_is_never_priced(self):
+        failed = boxpool.cold_begin("nebius", "nebius", "create", 0)
+        boxpool.cold_finish(failed, "failed: no capacity")
+        boxpool.cold_first_step("nebius", 50)
+        self.start(1000, 100, box="vm-a", first=False)
+        boxpool.cold_ended("vm-a")
+        #: a step that ends later on another start's box fills that start, never the ended one
+        boxpool.cold_first_step("nebius", 1200)
+        rows = self.db.execute("SELECT outcome, first_step FROM cold_starts ORDER BY id").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("failed: no capacity", None), ("ended before a step", None)])
+        self.assertEqual(boxpool.cold_load(), {})
+
+    def test_the_earliest_worker_start_after_the_worker_was_ready_is_the_first_step(self):
+        row = self.start(0, 100, first=False)
+        boxpool.cold_first_step("nebius", 90)
+        boxpool.cold_first_step("nebius", 130)
+        boxpool.cold_first_step("nebius", 99)
+        boxpool.cold_first_step("nebius", 120)
+        self.assertEqual(self.db.execute("SELECT first_step FROM cold_starts WHERE id = ?", (row,)).fetchone()[0], 99)
+
+    def test_the_poll_s_corrections_write_no_start(self):
+        from fsla_devtools.graph import routerdb
+
+        class Provider:
+            ends_at_cap = True
+
+            def listing(self):
+                return []
+
+            def status(self, box):
+                return boxes.Status("GONE", None, True)
+
+            def cost(self, running, minutes):
+                return 0.0
+
+        #: a box the log has up and the listing lacks: the poll records its end, and no start's row
+        routerdb.append(Path(self.tmp.name), "box", {"event": "start", "provider": "modal", "box": "lost", "name": "n",
+                                                     "minutes": 70}, time.time() - 600)
+        c = boxctl.Controller(kinds=["modal"])
+        with mock.patch.object(boxlog, "folder", return_value=Path(self.tmp.name)), \
+                mock.patch.object(gpu, "read_state", return_value=None), \
+                mock.patch.object(boxctl.Controller, "names", return_value=["modal"]), redirect_out():
+            c.cache["modal"] = ({}, Provider())
+            self.assertEqual([e["by"] for e in c.poll()], ["poll"])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM cold_starts").fetchone()[0], 0)

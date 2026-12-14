@@ -54,12 +54,9 @@ THE RULE, for each step the router asks about (`Placer.place`):
    the start its provider would make, its entry's configured seconds of that kind: `boxes.start_secs`, a resume, a
    create, a rebuild of the image), THE DATA MOVEMENT (the inputs none of the executor's reads
    holds, which the presence rule copies before the step goes there: their bytes at `cache_reach.copy_rate`) and the
-   expected run (the step's
-   recorded durations' median, else for CPU work the recent CPU steps' median of its program on that executor (a test's
-   `test-setup.sh`, a compile's `gcc`: `program_class`), else of every program there, else its own runs on any, else
-   every executor's recent CPU steps, and for GPU
-   work the recent GPU steps' median (`GPU_CLASS`, never past its timeout), else its timeout, the default only with no
-   run recorded) -- plus THE MONEY, MARGINAL: the desk 0; BuildBuddy its
+   expected run (`History.expected_all`: per executor the median of the first level with enough recent runs there --
+   the command's digest, the target and its mnemonic, the mnemonic, the program -- the executors of one comparison on
+   one level, else its timeout) -- plus THE MONEY, MARGINAL: the desk 0; BuildBuddy its
    plan's price of the run and of the copy's transfer; a warm box only the time the step extends its life -- its idle
    end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
    ends, or its last activity, plus its idle hold, never before now), each within its cap -- at its price, a cold one
@@ -81,7 +78,8 @@ under `boxes.XML_SECS` by an executor's entrypoint.
 
 FAST ENOUGH FOR EVERY ACTION (the budget, workflows/c7074ef4/placement-all-progress.md): the placer reads no file on
 the dispatch path (`_Cached`: the key files' rows for `KEY_SECS`; the boxes and the spend are the router's memory) and
-keeps the steps' durations in memory (`History`, written at most every `HISTORY_WRITE_SECS`).
+keeps the steps' estimates in memory (`History`: the router's database's `steps` written and its `estimates` rebuilt and
+loaded every `HISTORY_WRITE_SECS`, fsla_devtools.graph.routerdb).
 """
 from __future__ import annotations
 
@@ -100,8 +98,21 @@ from typing import Any
 
 from fsla_devtools import config
 from fsla_devtools.agent import server as _server
-from fsla_devtools.graph import providers, queue
-from fsla_devtools.graph.providers import BUILDBUDDY, DESK, HERE, Ask, Option, Reserved, Step, StepEnded
+from fsla_devtools.graph import providers, queue, routerdb
+from fsla_devtools.graph.providers import (
+    BUILDBUDDY,
+    DESK,
+    HERE,
+    Ask,
+    CommandEnded,
+    CommandPlanned,
+    Option,
+    PlanProgress,
+    Reserved,
+    Step,
+    StepEnded,
+    StepPlaced,
+)
 from fsla_devtools.graph.queue import (
     MEMORY_UNIT_MB,
     Held,
@@ -133,8 +144,6 @@ IDLE_HOLD_HEADER = "x-fsla-idle-hold"
 HEADERS = (TIME_VALUE_HEADER, COMMAND_HEADER, PID_HEADER, IDLE_HOLD_HEADER)
 #: `--gpu_urgency_dph`'s words: `batch`, the cheapest money alone
 URGENCIES = {"batch": 0.0}
-#: a step's recorded durations kept, the median of which is its expected run
-HISTORY = 5
 #: A RUN KILLED AT ITS BOX'S END (T140) bounds the step's run from below: its expected run is at least this many times
 #: the longest such run kept (never past its timeout), so the next placement asks a box of more life than it had
 CUT_GROWTH = 2.0
@@ -187,20 +196,16 @@ DRAIN_SLACK_SECS = 60
 #: inside a drain of drain.log: 13:07, 13:19, 13:57, 14:10), and while a command's GPU steps wait in its batch (`_batch`, up
 #: to `HOLD_MAX_SECS`); an answer is otherwise from memory in well under a ms
 PLACE_ANSWER_SECS = max(DRAIN_SECS + DRAIN_SLACK_SECS, HOLD_MAX_SECS) + 30
-#: THE SPEED OF THE DISPATCH PATH: the steps' durations are written at most this often (a key file's row is read again
-#: after `providers.KEY_SECS`)
+#: THE SPEED OF THE DISPATCH PATH: the steps' history is written and its estimates rebuilt and loaded this often
+#: (`History.flush`, the upkeep thread's; a key file's row is read again after `providers.KEY_SECS`)
 HISTORY_WRITE_SECS = 5
+#: how often the upkeep prunes the journal past its retention (`routerdb.prune`)
+PRUNE_SECS = 3600
 #: THE EXIT OF A STEP ITS WORKER REFUSED BEFORE IT RAN (fsla_devtools.agent.server.REFUSED, every action's entrypoint): a
 #: need its machine can never grant, a routing bug (`Placer.done`)
 REFUSED_EXIT = _server.REFUSED
 #: a quiet host's property (fsla_devtools.graph.platforms.QUIET): the step asks every slot of its executor
 QUIET = "host_quiet"
-#: the history's key of every CPU step's runs, the expected run of a CPU step with none of its own; `CPU_CLASS` plus an
-#: executor's scheduler its CPU steps', and plus `:` and a program's name its CPU steps of that program (`program_class`)
-CPU_CLASS = "cpu:"
-#: THE GPU STEPS' RUNS, the expected run of a GPU step with none of its own -- so a warm box's queue is what its steps
-#: take, not their timeouts: their median, never past the step's timeout; the timeout only with no GPU run recorded
-GPU_CLASS = "gpu:"
 #: a Unix socket's path is at most this long
 SOCKET_MAX = 107
 
@@ -263,6 +268,13 @@ class Group:
     epoch: int = 0
     placed: set = field(default_factory=set)
     finished: dict = field(default_factory=dict)
+
+
+def _float(value: object) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _pid(text: object) -> int:
@@ -431,90 +443,124 @@ def hold_in_force(asked: int, event: dict) -> str:
 
 
 class History:
-    """THE STEPS' DURATIONS, by the step (its command's digest), in the router's state directory: the last `HISTORY`
-    runs of each, any executor's, and the last of every CPU step's (`CPU_CLASS`) and every GPU step's (`GPU_CLASS`). Kept
-    in memory, read once and written
-    at most every `HISTORY_WRITE_SECS` (`flush`), never once a step."""
+    """THE STEPS' HISTORY AND THEIR ESTIMATES (fsla_devtools.graph.routerdb): each finished attempt a row of the router's
+    database's `steps`, queued in memory by `record` and written with the estimates' rebuild by `flush` -- the upkeep
+    thread's, every `HISTORY_WRITE_SECS`, never a request's -- after which the estimates (`routerdb.load`) are this
+    object's memory, all a placement reads (`expected`, `expected_all`)."""
 
-    #: the CPU steps' runs kept, and the GPU steps': the expected run of a step with none of its own is its class's median
-    CLASS_RUNS = 50
+    def __init__(self, folder: Path, now: Callable[[], float] = time.time):
+        from fsla_devtools.graph import routerdb
 
-    def __init__(self, path: Path, now: Callable[[], float] = time.time):
-        self.path = path
+        self.folder = folder
         self.now = now
-        self.data = self.read()
-        self.written = now()
-        self.dirty = False
+        self.db = routerdb.connect(folder)
+        #: the JSON history of before the database, read once into its rows and left beside it
+        routerdb.import_history(self.db, folder / "steps.json")
+        self.pending: list[dict] = []
+        self.queued = threading.Lock()
         self.flushing = threading.Lock()
+        self.estimates: dict[tuple[str, str], dict[str, tuple[float, int]]] = {}
+        self.written = 0.0
+        self.flush()
 
-    def read(self) -> dict:
-        try:
-            return json.loads(self.path.read_text())
-        except (OSError, ValueError):
-            return {}
-
-    def expected(self, step: str, cpu: bool = False, scheduler: str | None = None,
-                 most: float | None = None, program: str = "") -> float | None:
-        """A step's expected run, a median: a GPU step's own runs, any executor's, else the recent GPU steps' (never past
-        `most`, its timeout); CPU work's own runs on the executor
-        asked about (`scheduler`), else the recent CPU steps OF ITS PROGRAM there (`program_class`; T258: a test's
-        input tree, its runfiles' 6 GB environment, is no compile's -- the desk's tests ran 72 s, its CPU steps' median
-        1.7 s), else every recent CPU step there (an executor's start of an action is its own: the
-        desk's docker start is not BuildBuddy's), else its own runs anywhere, else every executor's recent CPU steps.
-        A run killed at its box's end (`cut`) is no sample, only a bound: the step runs longer than it did, so its
-        expected run is at least `CUT_GROWTH` times its longest such run, at most `most` (its timeout)."""
-        from fsla_devtools.graph import boxes
-
-        own = self.data.get(step or "", [])
-        whole = [r for r in own if not r.get("cut")]
-        if cpu:
-            runs = ([r for r in whole if r.get("scheduler") == scheduler]
-                    or self.data.get(program_class(scheduler or "", program) or "")
-                    or self.data.get(CPU_CLASS + (scheduler or "")) or whole or self.data.get(CPU_CLASS, []))
-        else:
-            runs = whole or self.data.get(GPU_CLASS, [])
-        found = boxes.median([r["secs"] for r in runs]) if runs else None
-        if found is not None and not whole and most is not None:
-            found = min(found, most)
-        cut = [r["secs"] for r in own if r.get("cut")]
-        if not cut:
-            return found
-        bound = CUT_GROWTH * max(cut)
-        return max(found or 0.0, bound if most is None else min(bound, most))
-
-    def record(self, step: str, secs: float, scheduler: str, cpu: bool = False, cut: bool = False,
-               program: str = "") -> None:
-        """A run of a step: its seconds and executor (and, CPU work, among its executor's CPU steps and those of its
-        `program` there); `cut`, a run killed at its box's end (a bound, never a sample, and never among the CPU
-        steps')."""
-        if not step:
+    def record(self, row: dict) -> None:
+        """A finished attempt's row (`routerdb.STEP_COLUMNS`), written at the next `flush`."""
+        if not row.get("command_digest"):
             return
-        entry = {"secs": round(secs, 2), "scheduler": scheduler, "at": round(time.time()), **({"cut": True} if cut else {})}
-        self.data[step] = [*self.data.get(step, []), entry][-HISTORY:]
-        if cpu and not cut:
-            for key in (CPU_CLASS, CPU_CLASS + scheduler, program_class(scheduler, program)):
-                if key:
-                    self.data[key] = [*self.data.get(key, []), entry][-self.CLASS_RUNS:]
-        elif not cut:
-            self.data[GPU_CLASS] = [*self.data.get(GPU_CLASS, []), entry][-self.CLASS_RUNS:]
-        self.dirty = True
+        with self.queued:
+            self.pending.append({"at": self.now(), **row})
 
     def flush(self) -> None:
-        """Written from a snapshot (`record` replaces a step's list and never edits one), so a request is never held for
-        the serializing and the file write (T342: 90 ms of the 2.5 MB state, every `HISTORY_WRITE_SECS`)."""
+        """The rows recorded since written, the estimates rebuilt from the window and loaded: off the dispatch path."""
+        from fsla_devtools.graph import routerdb
+
         with self.flushing:
-            if not self.dirty:
-                return
-            self.dirty = False
-            snapshot = dict(self.data)
-            tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+            with self.queued:
+                rows, self.pending = self.pending, []
             try:
-                tmp.write_text(json.dumps(snapshot, indent=1, sort_keys=True) + "\n")
-                tmp.replace(self.path)
-            except OSError:
-                self.dirty = True
+                routerdb.insert_steps(self.db, rows)
+            except Exception:
+                with self.queued:
+                    self.pending[:0] = rows
                 raise
+            routerdb.rebuild(self.db, self.now())
+            self.estimates = routerdb.load(self.db)
             self.written = self.now()
+
+    @staticmethod
+    def keys(s: Step) -> list[tuple[str, str]]:
+        """A step's keys, most specific first (`routerdb.LEVELS`): its command's digest, its target and mnemonic, its
+        mnemonic, its program's name -- a level the step does not name (an older fork's place request carries no
+        mnemonic or target) left out."""
+        from fsla_devtools.graph import routerdb
+
+        program = os.path.basename(s.program or "")
+        return [(level, key) for level, key in (
+            (routerdb.DIGEST, s.digest),
+            (routerdb.TARGET, f"{s.target} {s.mnemonic}" if s.target and s.mnemonic else ""),
+            (routerdb.MNEMONIC, s.mnemonic),
+            (routerdb.PROGRAM, program)) if key]
+
+    def _at(self, estimates: dict, key: tuple[str, str], executor: str) -> float | None:
+        from fsla_devtools.graph import routerdb
+
+        found = estimates.get(key, {}).get(executor)
+        return found[0] if found and found[1] >= routerdb.MIN_SAMPLES else None
+
+    def expected_all(self, s: Step, executors: list[str]) -> dict[str, tuple[float | None, str]]:
+        """THE LOOKUP over a comparison's executors: each one's expected run and where it came from. Per executor the
+        first level with `routerdb.MIN_SAMPLES` recent runs there; and A COMPARISON NEVER SETS A FINE KEY AGAINST A
+        COARSE ONE: the executors use the most specific level they all have, else the most specific level any has --
+        an executor without it takes another's, scaled by the two executors' ratio at the mnemonic level where both
+        have it (unscaled where they do not). None: no level known anywhere (the caller takes its timeout). A level
+        other than the step's own digest is never past its timeout; a run its box's end cut is a bound from below
+        (`CUT_GROWTH` its longest such run, never past its timeout)."""
+        from fsla_devtools.graph import routerdb
+
+        estimates = self.estimates
+        keys = self.keys(s)
+        have = {e: [i for i, key in enumerate(keys) if self._at(estimates, key, e) is not None] for e in executors}
+        out: dict[str, tuple[float | None, str]] = {}
+        common = next((i for i in range(len(keys)) if executors and all(i in have[e] for e in executors)), None)
+        if common is not None:
+            level = keys[common][0]
+            for e in executors:
+                out[e] = (self._at(estimates, keys[common], e), level)
+        else:
+            finest = min((i for e in executors for i in have[e]), default=None)
+            if finest is None:
+                return {e: self._bounded(None, "", s, estimates) for e in executors}
+            key = keys[finest]
+            holders = [e for e in executors if finest in have[e]]
+            mnemonic = (routerdb.MNEMONIC, s.mnemonic) if s.mnemonic else None
+            for e in executors:
+                if e in holders:
+                    out[e] = (self._at(estimates, key, e), key[0])
+                    continue
+                own = self._at(estimates, mnemonic, e) if mnemonic else None
+                ref = next((r for r in holders if own and self._at(estimates, mnemonic, r)), None)
+                if ref is not None:
+                    ratio = own / self._at(estimates, mnemonic, ref)
+                    out[e] = (self._at(estimates, key, ref) * ratio, f"{key[0]} of {ref}, scaled by the mnemonic's ratio")
+                else:
+                    out[e] = (self._at(estimates, key, holders[0]), f"{key[0]} of {holders[0]}")
+        return {e: self._bounded(secs, why, s, estimates) for e, (secs, why) in out.items()}
+
+    def _bounded(self, secs: float | None, why: str, s: Step, estimates: dict) -> tuple[float | None, str]:
+        from fsla_devtools.graph import routerdb
+
+        if secs is not None and not why.startswith(routerdb.DIGEST) and s.timeout:
+            secs = min(secs, s.timeout)
+        cut = estimates.get((routerdb.CUT, s.digest), {}).get(routerdb.ANY) if s.digest else None
+        if not cut:
+            return secs, why
+        bound = CUT_GROWTH * cut[0]
+        bound = min(bound, s.timeout) if s.timeout else bound
+        return max(secs or 0.0, bound), (why + ", " if why else "") + "a cut run's bound"
+
+    def expected(self, s: Step, scheduler: str) -> float | None:
+        """One executor's expected run of the step (`expected_all` over it alone)."""
+        return self.expected_all(s, [scheduler])[scheduler][0]
 
 
 class _Cached:
@@ -551,13 +597,6 @@ def command_flags(command: str, pid: int | None = None) -> list[str]:
     and the router's log of the actions placed for it."""
     return [f"--remote_exec_header={COMMAND_HEADER}={command}",
             *([f"--remote_exec_header={PID_HEADER}={pid}"] if pid else [])]
-
-
-def program_class(scheduler: str, program: str) -> str | None:
-    """The history's key of an executor's recent CPU steps of one program (its file's name: a test's `test-setup.sh`,
-    `python3`, `gcc`), or None for a step that names none."""
-    name = os.path.basename(program or "")
-    return f"{CPU_CLASS}{scheduler}:{name}" if name else None
 
 
 def needs_of(properties: dict, cpu: bool = False) -> list[str]:
@@ -611,10 +650,13 @@ class Placer:
         self.watch = watch
         self.watched = (time.monotonic(), self._stamp())
         self._derived(routing)
-        self.history = History(folder / "steps.json", now)
+        self.history = History(folder, now)
         self.reserved = Held()
         #: THE AFFINITY GROUPS, by key (`Group`): where each key's actions are placed
         self.groups: dict[str, Group] = {}
+        #: THE ROUTER'S VIEW OF EACH UNIT, from its provider's `UnitEvent`s alone (`unit_event`, `view`)
+        self.units: dict[str, providers.UnitView] = {}
+        self.units_lock = threading.Lock()
         #: when each group was first placed (a start that failed since is its box never come)
         self.group_at: dict[str, float] = {}
         #: THE PLANS of the commands that scheduled their GPU steps, by command id (`schedule`)
@@ -623,7 +665,9 @@ class Placer:
         #: `MAX_RETRIES` + 1 kept, cleared by a result
         self.step_faults: dict[str, list[tuple[float, str]]] = {}
         self.cache = _Cached()
-        self.log_file: Any = None
+        #: THE JOURNAL (fsla_devtools.graph.routerdb: `placements`, `plans`, `groups`, `box_events`), written by its own
+        #: thread once served (`serve`), never on a request
+        self.journal = routerdb.Journal(folder, now)
         self.left = 0
         self.lock = threading.RLock()
         #: set while the router admits new steps; cleared by a drain (`drain`), when `place` holds a first attempt
@@ -653,7 +697,7 @@ class Placer:
                 capacity = {"gpu": 0, "cpu": int(config.machine("router.remote_jobs") or 80)}
                 entries[entry["scheduler"]] = {**entry, "capacity": capacity}
                 continue
-            settings = boxes.filled(boxes.schemas()[kind], entry["settings"])
+            settings = boxes.filled(boxes.schema(kind, entry["settings"]), entry["settings"])
             slots = [int(v) for p in entry["platforms"] for k, v in p["properties"].items() if k in router.CONSUMABLE]
             capacity = {"gpu": max(slots, default=1), "cpu": int(settings["cpu_slots"]) if entry.get("cpu") else 0}
             entries[entry["scheduler"]] = {**entry, "settings": settings, "capacity": capacity["gpu"],
@@ -672,17 +716,28 @@ class Placer:
         self.copy_rate = cache_reach.copy_rate(routing, cache_reach.DESK) if routing else cache_reach.COPY_MB_S["local"]
         #: THE PROVIDERS (fsla_devtools.graph.providers): the desk's and BuildBuddy's units, each its provider's, its
         #: entries the placer's own (reconfigured in place where the machine config changed, their steps kept)
+        from fsla_devtools.graph import boxpool
+
         held = getattr(self, "providers", [])
-        made = providers.build(list(self.entries.values()), self.copy_rate, self.now, folder=self.folder,
-                               starter=self.starter, log=self._log)
+        #: each provider account's money and prices, shared by its pools and kept across a reload
+        self.accounts = getattr(self, "accounts", {})
+        made = providers.build(list(self.entries.values()), self.copy_rate, self.now, accounts=self.accounts,
+                               folder=self.folder, starter=self.starter, log=self._log)
         for provider in held:
             fresh = next((m for m in made if m.kind == provider.kind), None)
             if fresh is not None:
                 provider.reconfigure(list(fresh.entries.values()), self.copy_rate)
         kept = {p.kind for p in held}
+        for fresh in made:
+            if fresh.kind in kept and isinstance(fresh, boxpool.BoxPool):
+                #: a pool made only to read its entries draws on nothing
+                fresh.account.pools.remove(fresh)
         self.providers = [*[p for p in held if any(m.kind == p.kind for m in made)],
                           *[m for m in made if m.kind not in kept]]
         self.provider_of = {unit: p for p in self.providers for unit in p.units}
+        boxpool.POOLS.update({p.kind: p for p in self.providers if isinstance(p, boxpool.BoxPool)})
+        for provider in self.providers:
+            provider.tell = self.unit_event
 
     def _stamp(self) -> tuple[int, int] | None:
         if self.watch is None:
@@ -741,12 +796,19 @@ class Placer:
         """One executor's offer, its time value's term and its total: its provider's answer for the unit
         (`providers.Provider.assess`)."""
         provider = self.provider_of[scheduler]
-        return self._total(provider.assess(scheduler, Ask(s, (scheduler,), {scheduler: self._expected(scheduler, s)})), s)
+        return self._total(provider.assess(scheduler, self._ask(s, (scheduler,))), s)
 
-    def _expected(self, scheduler: str, s: Step) -> float:
-        """THE EXPECTED RUN of the step on an executor: its recorded runs' median, else its class's
-        (`History.expected`), its timeout only with none -- the router's, handed to every provider's quote."""
-        return self.history.expected(s.digest, s.cpu, scheduler, s.timeout, s.program) or s.timeout
+    def _expected(self, scheduler: str, s: Step) -> tuple[float, str]:
+        """THE EXPECTED RUN of the step on an executor and where it came from: the lookup's (`History.expected_all`,
+        once a place for its candidates), its timeout only where no level is known -- the router's, handed to every
+        provider's quote."""
+        secs, why = s.expected.get(scheduler) or self.history.expected_all(s, [scheduler])[scheduler]
+        return (secs, why) if secs else (s.timeout, "its timeout")
+
+    def _ask(self, s: Step, units: tuple[str, ...]) -> Ask:
+        """The router's question about the step to one provider over its candidate units, with its expected runs."""
+        expected = {u: self._expected(u, s) for u in units}
+        return Ask(s, units, {u: e[0] for u, e in expected.items()}, {u: e[1] for u, e in expected.items()})
 
     @staticmethod
     def _total(out: Option, s: Step) -> Option:
@@ -856,7 +918,7 @@ class Placer:
             if why is None:
                 continue
             del self.reserved[operation]
-            self._ended(StepEnded(operation, held.scheduler, "released", why))
+            self._tell(StepEnded(operation, held.scheduler, "released", why))
             if held.command in self.plans:
                 self.plans[held.command].cpu_ops.discard(operation)
             let_go.append(operation)
@@ -885,19 +947,33 @@ class Placer:
     # -- the machine scheduler: a command's plan ------------------------------------------------------------------
 
     def _would_start(self, request: dict, s: Step) -> bool:
-        """Whether placing the GPU step now would start a box: no candidate that serves it is the desk with a card
-        serving it, nor a box already up or starting."""
-        for c in request.get("candidates") or []:
-            entry = self.entries.get(c)
-            if entry is None:
-                continue
-            if entry["kind"] == DESK:
-                if entry.get("cards") and self.provider_of[c].cards_refuse(entry, s) is None:
-                    return False
-            elif entry["kind"] not in HERE and (self.provider_of[c].box(entry["name"])[1]
-                                                or self.provider_of[c].starting(entry["name"])):
-                return False
-        return True
+        """Whether placing the GPU step now would start a box, by a DRY QUOTE of every provider owning a candidate (each
+        quote released at once: it reserves nothing and starts nothing): no offer that takes the step is warm or a box
+        already starting, and one that takes it would start a box. Where no offer takes it, it is not held: its place
+        refuses it at once, naming each executor's reason."""
+        quotes: dict[str, Any] = {}
+        try:
+            offers = self._offers([c for c in request.get("candidates") or [] if c in self.entries], s, quotes)
+        finally:
+            for provider in self.providers:
+                if provider.kind in quotes:
+                    provider.release(quotes[provider.kind].id)
+        taken = [o for o in offers if o.ok]
+        return bool(taken) and not any(o.warm or self._starting(o.scheduler) for o in taken)
+
+    def unit_event(self, event: providers.UnitEvent) -> None:
+        """A provider's word about one of its units (`providers.UnitEvent`), into the router's view of it. A box's own
+        threads tell it, so it takes only the view's lock, never the placer's."""
+        with self.units_lock:
+            self.units[event.unit] = providers.view_after(self.units.get(event.unit, providers.UnitView()), event)
+
+    def view(self, unit: str) -> providers.UnitView:
+        """The router's view of `unit` (`providers.UnitView`): nothing heard yet, a view of no box."""
+        return self.units.get(unit) or providers.UnitView()
+
+    def _starting(self, unit: str) -> bool:
+        """Whether `unit`'s box is starting (its provider's start under way), by the router's view of it."""
+        return self.view(unit).state == "starting"
 
     def _release_due(self, plan: Plan) -> str:
         """Why the command's batch goes now, or "": every GPU step still to come is held (`all_held`); it holds its
@@ -997,6 +1073,7 @@ class Placer:
                     served={s: self.boxes_serving(s) for s in steps}, jobs=_jobs(request.get("jobs")),
                     cpu_at=self.now(), actions=actions)
         self.plans[command] = plan
+        self._tell(CommandPlanned(command, plan.pid, dict(steps), {s: list(plan.served[s]) for s in steps}))
         self._log("schedule", {"command": command, "pid": plan.pid, "jobs": plan.jobs, "batch_bound": plan.batch_bound(),
                                "gpu": {s: {"count": n, "served_by": plan.served[s],
                                            **({"actions": actions[s]} if s in actions else {})}
@@ -1017,6 +1094,7 @@ class Placer:
             if s in plan.actions:
                 plan.settled_actions[s] = min(plan.actions[s], plan.settled_actions.get(s, 0) + int(n))
         self._log("settle", {"command": plan.command, "settled": request.get("settled"), "remaining": plan.remaining()})
+        self._tell(PlanProgress(plan.command, plan.remaining()))
         return {"remaining": plan.remaining()}
 
     def _ran(self, held: Reserved, request: dict) -> None:
@@ -1038,6 +1116,7 @@ class Placer:
         plan.ran.setdefault(sets[0], set()).add(held.step)
         self._log("settle", {"command": plan.command, "ran": {sets[0]: 1}, "operation": held.operation,
                              "remaining": plan.remaining()})
+        self._tell(PlanProgress(plan.command, plan.remaining()))
 
     def unschedule(self, request: dict) -> dict:
         """`unschedule`: the command ended; its plan goes."""
@@ -1048,6 +1127,7 @@ class Placer:
         plan = self.plans.pop(command, None)
         if plan is not None:
             self._log("plan_end", {"command": command, "pid": plan.pid, "released": why, "remaining": plan.remaining()})
+            self._tell(CommandEnded(command, why))
 
     def step(self, request: dict) -> Step:
         """The step a place request asks about (`Step`): CPU work where it carries no GPU architecture or is a test's
@@ -1069,34 +1149,34 @@ class Placer:
                     clock=props.get("gpu_clock_lock") == router.GRANTED or bool(props.get(router.CLOCK_MHZ)), cpu=cpu,
                     quiet=props.get(QUIET) == router.GRANTED, absent=request.get("absent") or {},
                     properties=dict(props), exclusive=props.get("gpu_exclusive") == router.GRANTED,
-                    memory_mb=None if xml else memory.memory_mb(props.get(memory.MEMORY)))
+                    memory_mb=None if xml else memory.memory_mb(props.get(memory.MEMORY)),
+                    mnemonic=str(request.get("mnemonic") or ""), target=str(request.get("target") or ""),
+                    configuration=str(request.get("configuration") or ""))
 
     # -- affinity ------------------------------------------------------------------------------------------------------
 
     def _lost(self, group: Group) -> str | None:
-        """Why the group's box is lost (its executor gone from the router, its box destroyed, preempted or replaced by
-        another, or a start that never brought one), or None. A box that is only stopped, or resumed with a new worker
-        process, is the same box: its provider's id is the same."""
+        """Why the group's box is lost, by the router's view of its unit (its provider's `UnitEvent`s), or None: its
+        executor gone from the router, its box lost or replaced by another, or a start begun for it that failed while no
+        box was bound. A box that is only stopped, or resumed with a new worker process, is the same box: its provider's
+        id is the same. An unbound group takes its unit's box once one is known."""
         if not group.scheduler:
             return None
         entry = self.entries.get(group.scheduler)
         if entry is None:
             return f"its executor {group.scheduler} is gone from the router"
-        kind = name = entry["name"]
         if entry["kind"] in HERE:
             return None
-        pool = self.provider_of[group.scheduler]
-        state, _ = pool.box(name)
-        ident = ((state or {}).get("box") or {}).get("id")
+        view = self.view(group.scheduler)
         if group.box is None:
-            if ident:
-                group.box = str(ident)
+            if view.box:
+                group.box = view.box
                 return None
-            if pool.start_failed(kind) or (pool.faults.get(kind) and pool.faults[kind][0] >= self.group_at.get(group.key, 0)):
-                return f"{kind}'s start for it failed and no box came"
+            if view.fault_at and view.fault_at >= self.group_at.get(group.key, 0):
+                return f"{entry['name']}'s start for it failed and no box came"
             return None
-        if str(ident or "") != group.box:
-            return f"its box {group.box} is gone ({'no box' if not ident else 'replaced by ' + str(ident)})"
+        if (view.box or "") != group.box:
+            return f"its box {group.box} is gone ({'no box' if not view.box else 'replaced by ' + view.box})"
         return None
 
     def _invalidate(self, group: Group, why: str) -> None:
@@ -1121,8 +1201,10 @@ class Placer:
                 if provider.kind in quotes:
                     provider.release(quotes[provider.kind].id)
 
-    def _ended(self, event: StepEnded) -> None:
-        """A step ended, or its hold let go: every provider told (`providers.Provider.on`)."""
+    def _tell(self, event: Any) -> None:
+        """What the router learns, told to every provider (`providers.Provider.on`), each acting on what concerns it: a
+        step placed or ended (or its hold let go), a command's plan, its progress and its end. Told under the placer's
+        lock, before the request is answered, so a provider's memory is never behind the router's answer."""
         for provider in self.providers:
             provider.on(event)
 
@@ -1137,7 +1219,7 @@ class Placer:
         for provider, units in mine.items():
             if provider.kind in quotes:
                 provider.release(quotes.pop(provider.kind).id)
-            quote = provider.quote(Ask(s, tuple(units), {u: self._expected(u, s) for u in units}))
+            quote = provider.quote(self._ask(s, tuple(units)))
             quotes[provider.kind] = quote
             offered.update({o.scheduler: self._total(o, s) for o in quote.offers})
         return [offered[c] for c in candidates]
@@ -1170,6 +1252,7 @@ class Placer:
                                        f"its candidates"}
         #: a member joining a group already on its box (one placed or finished there) rides it: no money of its own
         s.joins = group is not None and bool(group.scheduler) and bool(group.placed or group.finished)
+        s.expected = self.history.expected_all(s, list(candidates))
         options = self._offers(candidates, s, quotes)
         if group is not None and group.scheduler and not any(o.ok for o in options) \
                 and self.entries[group.scheduler]["kind"] not in HERE:
@@ -1183,7 +1266,7 @@ class Placer:
         #: filter refuses it: unhealthy); otherwise the cheapest takes it, the tried one included (the measured device
         #: run: three steps faulted on a warm box costing $0.30 were placed on a cold start costing $1.76)
         gone = {o.scheduler for o in options if o.scheduler in tried and o.kind not in HERE and not o.warm
-                and not self.provider_of[o.scheduler].starting(self.entries[o.scheduler]["name"])}
+                and not self._starting(o.scheduler)}
         takers = [o for o in options if o.ok and o.scheduler not in gone] or [o for o in options if o.ok]
         if not takers:
             reasons = [f"{o.kind}: {o.why}" for o in options] + [f"{c}: not an executor of this router" for c in unknown]
@@ -1201,8 +1284,7 @@ class Placer:
             if not group.scheduler:
                 group.scheduler = chosen.scheduler
                 #: a box about to be replaced is no box of the group's: it binds to the one that comes
-                state, _ = self.provider_of[chosen.scheduler].box(name) if kind not in HERE else (None, False)
-                group.box = None if chosen.replace or not state else str((state.get("box") or {}).get("id") or "") or None
+                group.box = None if chosen.replace or kind in HERE else self.view(chosen.scheduler).box
                 self.group_at[key] = self.now()
             group.placed.add(operation)
         begin = self.now() + chosen.start_wait + chosen.queue_wait + chosen.transfer
@@ -1221,6 +1303,8 @@ class Placer:
                                             slots=gpu_slots, begin=begin, end=begin + chosen.expected, cpu=cpu_slots,
                                             timeout=s.timeout, cut_at=chosen.cut_at, properties=s.properties,
                                             program=s.program, pid=_pid(s.pid), command=s.command,
+                                            mnemonic=s.mnemonic, target=s.target, configuration=s.configuration,
+                                            memory_mb=s.memory_mb,
                                             memory=queue.memory_units(self.entries[chosen.scheduler], s),
                                             card=chosen.card, quiet=s.quiet, affinity=key,
                                             epoch=group.epoch if group is not None else 0, step=s.digest)
@@ -1231,9 +1315,11 @@ class Placer:
                 if other is not provider:
                     other.holds.pop(operation, None)
             provider.place(quotes[provider.kind].id, self.reserved[operation], chosen, s)
+        self._tell(StepPlaced(operation, chosen.scheduler, name, s.command, s.cpu, s.idle_hold, round(self.now(), 1)))
         self._log("place", {"operation": operation, "step": s.digest, "timeout_s": s.timeout, "time_value_dph": s.value,
                             "waited_us": getattr(self, "waited_us", 0),
                             "cpu": s.cpu, "quiet": s.quiet, "program": request.get("program"), "memory_mb": s.memory_mb,
+                            "mnemonic": s.mnemonic or None, "target": s.target or None,
                             "needs": needs_of(s.properties, s.cpu), "command": s.command, "pid": s.pid,
                             "idle_hold_s": s.idle_hold, "box": name, "chosen": chosen.scheduler,
                             **({"affinity": key, "affinity_epoch": group.epoch, "affinity_box": group.box}
@@ -1242,26 +1328,26 @@ class Placer:
         return {"scheduler": chosen.scheduler}
 
     def check(self, request: dict) -> dict:
-        """A step waiting in its provider's queue: a fault where that provider's start failed, or where its box is gone
-        -- no worker up and no start under way (a lost box: its scheduler re-queued the step, which no worker will
-        take). The desk and BuildBuddy are never faulted here."""
+        """A step waiting in its provider's queue, by the router's view of its unit: a fault where a start of its unit
+        failed after it was placed, where its affinity group moved, or where its box is gone -- not up and no start under
+        way (a lost box: its scheduler re-queued the step, which no worker will take). The desk and BuildBuddy are never
+        faulted here."""
         entry = self.entries.get(request.get("scheduler"))
         if entry is None or entry["kind"] in HERE:
             return {}
         kind = entry["name"]
-        pool = self.provider_of[entry["scheduler"]]
-        why = pool.start_failed(kind)
-        fault = pool.faults.get(kind)
+        view = self.view(entry["scheduler"])
         held = self.reserved.get(str(request.get("operation")))
-        if why or (fault and held and fault[0] >= held.at):
-            return {"fault": f"{kind}: {why or fault[1]}"}
+        if view.fault_at and held and view.fault_at >= held.at:
+            return {"fault": f"{kind}: {view.fault_why}"}
         group = self.groups.get(held.affinity) if held and held.affinity else None
         if group is not None and held.epoch < group.epoch:
             #: its group's box was lost after it was placed (the fork asks while it waits in the queue): the fork places
             #: it again, with the rest of the group, on the group's new box
             return {"fault": f"{kind}: its affinity group {held.affinity!r} moved to another box"}
-        _, warm = pool.box(kind)
-        if not warm and not pool.starting(kind):
+        if view.state == "start_failed":
+            return {"fault": f"{kind}: {view.fault_why}"}
+        if view.state not in ("up", "starting"):
             return {"fault": f"{kind}: its box is gone (no worker is up and no start is under way)"}
         return {}
 
@@ -1289,7 +1375,8 @@ class Placer:
         entry = self.entries.get(request.get("scheduler"))
         if entry is not None:
             #: its unit's provider lets its hold go and notes the unit's last step's end
-            self._ended(StepEnded(operation, entry["scheduler"], str(request.get("outcome") or "")))
+            self._tell(StepEnded(operation, entry["scheduler"], str(request.get("outcome") or ""),
+                                 worker_start_at=_float(request.get("worker_start_at"))))
         digest = request.get("command_digest") or ""
         if request.get("outcome") == "fault" and digest and NO_STORE_UP not in str(request.get("error") or ""):
             kept = self.step_faults.setdefault(digest, [])
@@ -1297,13 +1384,19 @@ class Placer:
             del kept[:-(MAX_RETRIES + 1)]
         elif request.get("outcome") in ("result", "timeout", "cached"):
             self.step_faults.pop(digest, None)
-        if request.get("outcome") in ("result", "timeout") and request.get("duration_s"):
-            self.history.record(digest, float(request["duration_s"]), str(request.get("scheduler")), cpu, cut,
-                                held.program if held else "")
-        elif cut and held:
+        secs = float(request["duration_s"]) if request.get("outcome") in ("result", "timeout") \
+            and request.get("duration_s") else None
+        if secs is None and cut and held:
             #: no result came back (the box ended before it was told): the time it ran is the bound
-            self.history.record(digest, max(0.0, self.now() - held.begin), str(request.get("scheduler")), cpu, cut,
-                                held.program)
+            secs = max(0.0, self.now() - held.begin)
+        if secs is not None:
+            self.history.record({
+                "command_digest": digest, "executor": str(request.get("scheduler")), "cpu": int(cpu), "secs": secs,
+                "cut": int(cut), "outcome": str(request.get("outcome")),
+                "command_s": request.get("run_s"), "staging_s": request.get("staging_s"),
+                **({"mnemonic": held.mnemonic or None, "target": held.target or None,
+                    "configuration": held.configuration or None, "memory_mb": held.memory_mb,
+                    "program": os.path.basename(held.program or "")} if held else {"program": ""})})
         self._log("done", {**{k: request.get(k) for k in ("operation", "scheduler", "attempt", "outcome", "exit_code",
                                                             "duration_s", "retried", "error")},
                            "box": entry["name"] if entry is not None else None,
@@ -1365,8 +1458,7 @@ class Placer:
 
     def refresh(self) -> list[str]:
         """Each box pool's price read again where a day passed (`boxpool.BoxPool.refresh`); what was done, one line a
-        provider. The steps' durations written where they changed."""
-        self.history.flush()
+        provider."""
         return [line for provider in self.providers for line in getattr(provider, "refresh", list)()]
 
     @property
@@ -1383,18 +1475,8 @@ class Placer:
             print("placer: a client left before its answer (counted; not said again)", file=sys.stderr, flush=True)
 
     def _log(self, what: str, record: dict) -> None:
-        from fsla_devtools.graph import router
-
-        path = self.folder / "placements.jsonl"
-        cap = router.log_cap(self.routing)
-        if self.log_file is not None and self.log_file.tell() >= cap:
-            #: THE JOURNAL'S BOUND (`router.router.log_mb`): at the cap it is `placements.jsonl.1` and a new one begins
-            self.log_file.close()
-            self.log_file = None
-            router.rotate(path, cap)
-        if self.log_file is None:
-            self.log_file = open(path, "a", buffering=1)  # noqa: SIM115 -- the placer's life, reopened after a rotation
-        self.log_file.write(json.dumps({"t": round(self.now(), 1), "op": what, **record}, default=str) + "\n")
+        """One record of the journal, queued for its thread (`routerdb.Journal`)."""
+        self.journal.put(what, record)
 
 
 # -- the server ------------------------------------------------------------------------------------------------------
@@ -1484,8 +1566,14 @@ def main(argv: list[str]) -> int:
 
 def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
     """The placer on its socket in `folder`, served by threads of this process (the router's supervisor), and its
-    providers' prices refreshed off the dispatch path (`Placer.refresh`, its first at once)."""
+    providers' prices refreshed off the dispatch path (`Placer.refresh`, its first at once). The journal of before the
+    database (`placements.jsonl`) is read into it first, once (`routerdb.import_journal`)."""
+    imported = routerdb.import_journal(folder, time.time())
+    if imported:
+        print(f"placer: the journal's {imported} records of placements.jsonl read into the router's database (the files "
+              "are left)", flush=True)
     placer = Placer(routing, folder, watch=config.file("router"))
+    placer.journal.start()
     path = socket_path(folder)
     path.unlink(missing_ok=True)
     server = _Server(str(path), _Handler)
@@ -1499,34 +1587,47 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
             time.sleep(refresh_secs)
 
     threading.Thread(target=refresh, daemon=True, name="placer refresh").start()
-    #: THE BOX CONTROLLER (fsla_devtools.graph.boxctl): its providers' listings in this process's memory, the spare rule
-    #: over them and the poll that keeps them
-    from fsla_devtools.graph import boxctl, router
+    #: EACH BOX POOL'S CONTROLLER (fsla_devtools.graph.boxctl): its provider's listing in this process's memory, the spare
+    #: rule over it, the poll that keeps it and the report of its spend, threads of their own
+    from fsla_devtools.graph import boxctl, boxpool
 
-    if routing and router.providers(routing):
+    pools = [p for p in placer.providers if isinstance(p, boxpool.BoxPool)]
+    if pools:
         boxctl.route_output()
-        placer.controller = boxctl.Controller(placer)
-        placer.controller.start()
+    for pool in pools:
+        pool.controller = boxctl.Controller(placer, kinds=[pool.kind])
+        pool.controller.start()
 
     def upkeep() -> None:
-        """What a request never waits on: the history, written every `HISTORY_WRITE_SECS`."""
+        """What a request never waits on: the steps' history written and its estimates rebuilt, every
+        `HISTORY_WRITE_SECS`."""
+        import sqlite3
+
+        pruned = 0.0
         while True:
             try:
                 placer.history.flush()
-            except OSError as unwritten:
-                print(f"placer: the steps' durations unwritten ({unwritten})", file=sys.stderr, flush=True)
+            except (OSError, sqlite3.Error) as unwritten:
+                print(f"placer: the steps' history unwritten ({unwritten})", file=sys.stderr, flush=True)
+            if time.time() - pruned > PRUNE_SECS:
+                #: THE JOURNAL'S RETENTION (`routerdb.JOURNAL_KEEP_SECS`)
+                try:
+                    routerdb.prune(routerdb.shared(folder), time.time())
+                    pruned = time.time()
+                except sqlite3.Error as unpruned:
+                    print(f"placer: the journal unpruned ({unpruned})", file=sys.stderr, flush=True)
             time.sleep(HISTORY_WRITE_SECS)
 
     threading.Thread(target=upkeep, daemon=True, name="placer upkeep").start()
     return server
 
 
-__all__ = ["BUILDBUDDY", "COMMAND_HEADER", "CPU_CLASS", "GPU_CLASS", "DEFAULT_STEP_SECS", "DESK", "HEADERS", "History",
+__all__ = ["BUILDBUDDY", "COMMAND_HEADER", "DEFAULT_STEP_SECS", "DESK", "HEADERS", "History",
            "IDLE_HOLD_HEADER", "MAX_RETRIES", "Option", "PID_HEADER", "PLAN_MAX_SECS", "Placer", "Plan", "QUIET",
            "SOCKET", "Step", "DRAIN_SECS", "PLACE_ANSWER_SECS", "ask",
            "TIME_VALUE_HEADER", "command_flags", "idle_hold_flags",
            "needs_of", "offers_of", "TEST_PROGRAM",
-           "overdue_ends", "pid_alive", "program_class", "queue_wait", "serve", "socket_path", "spawn",
+           "overdue_ends", "pid_alive", "queue_wait", "serve", "socket_path", "spawn",
            "step_timeout", "time_value", "urgency_flags"]
 
 

@@ -52,7 +52,8 @@ What a provider may add (fsla_devtools.graph.gpu reads each where it is present)
 A PROVIDER'S CONSTANTS ARE ITS CONFIGURATION (Blake, 2026-12-10: "any constants of the provider is part of its
 configuration we need to tune properly"; "why measure things"): its idle hold (`idle_secs`) and the seconds each kind of
 its starts takes (`start_secs`: a create, a resume of a stopped box, a start that rebuilds the image), each with the
-provider's own default, tuned in its entry; nothing is sampled (`hold`, `start_secs`).
+provider's own default, tuned in its entry (`hold`, `start_secs`); a start's seconds are its pool's measured starts
+once three of its kind are complete (`boxpool.BoxPool.start_estimate`, the router's database's `cold_starts`).
 
 THE IDLE GUARD ON THE BOX (`IDLE_GUARD`): the box ends itself once no action is in flight and none began for its idle
 hold (written on the box at its start and at each change, `HOLD_FILE`) plus `IDLE_MARGIN_SECS`, whatever becomes of
@@ -223,6 +224,10 @@ PLACEMENT_SETTINGS = {
     "price_dph": Setting("float?", None, "the list price of a running hour of its box, in place of the provider's own "
                          "(its API's, else its estimate)"),
     "card": Setting("str?", None, "the card model its boxes hold, as a router.gpu_platforms entry's `card` names it"),
+    "provider": Setting("str?", None, "the provider the entry's boxes are rented from (`nebius`, `modal`), where its kind "
+                        "names another pool of that provider (`nebius-b200`); none: its kind is the provider"),
+    "account": Setting("str?", None, "the provider account the entry's pool draws on: pools naming one account share its "
+                       "spend cap, its report of its spend and its prices (`boxpool.Account`); none: its kind"),
     "max_boxes": Setting("int", 1, "the boxes the entry runs at once (T401: each its own VM, state, tunnels and worker; the "
                          "placer starts another where steps wait on a busy one longer than a box starts, under this "
                          "count; the spend cap is the entry's, every box's spend counted)"),
@@ -465,6 +470,22 @@ def _modules() -> dict:
     return {"modal": (box_modal.SETTINGS, box_modal.Modal), "nebius": (box_nebius.SETTINGS, box_nebius.Nebius)}
 
 
+def vendor(kind: str, settings: dict) -> str:
+    """The provider a pool's entry rents its boxes from: its `provider` setting, else its kind (`nebius-b200` of
+    provider `nebius` is a second Nebius pool)."""
+    return settings.get("provider") or kind
+
+
+def account(kind: str, settings: dict) -> str:
+    """The provider account a pool's entry draws on: its `account` setting, else its kind."""
+    return settings.get("account") or kind
+
+
+def schema(kind: str, settings: dict) -> dict[str, Setting]:
+    """The settings of a pool's entry: its provider's (`vendor`)."""
+    return schemas()[vendor(kind, settings)]
+
+
 def schemas() -> dict[str, dict[str, Setting]]:
     """Each provider kind's settings (its own, its constants among them: `hold_settings`), with every provider's."""
     return {kind: settings | STOPPED_SETTINGS | SPEND_SETTINGS | PLACEMENT_SETTINGS
@@ -509,11 +530,12 @@ def median(values: list[float]) -> float:
 
 
 def provider(kind: str, settings: dict) -> BoxApi:
-    """The provider of `kind` on its (validated) settings."""
-    makers = {kind: maker for kind, (_, maker) in _modules().items()}
-    if kind not in makers:
-        raise SystemExit(f"no box provider of kind {kind!r}; the kinds are {sorted(makers)}")
-    return makers[kind](filled(schemas()[kind], settings))
+    """The provider of the pool `kind` (its `vendor`) on its (validated) settings."""
+    makers = {name: maker for name, (_, maker) in _modules().items()}
+    name = vendor(kind, settings)
+    if name not in makers:
+        raise SystemExit(f"no box provider {name!r}; the providers are {sorted(makers)}")
+    return makers[name](filled(schemas()[name], settings))
 
 
 # -- the watchdog ----------------------------------------------------------------------------------------------------

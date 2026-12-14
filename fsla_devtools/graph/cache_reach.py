@@ -98,13 +98,22 @@ def entry_name(entry: dict) -> str:
     return next(k for k in entry if k not in ("platforms", "reads", "writes"))
 
 
+def own_tiers(e: dict) -> tuple[str, ...]:
+    """An executor entry's own tiers (`OWN`), its provider's: a pool of a provider (`nebius-b200`, whose `provider` is
+    `nebius`) has the provider's."""
+    name = entry_name(e)
+    value = e[name]
+    return OWN[(value.get("provider") if isinstance(value, dict) else None) or name]
+
+
 def table(router: dict) -> dict[str, Any]:
     """THE REACH TABLE of a valid router value (the module docstring's shape)."""
     entries = {DESK: {"reads": list(router["desk"]["reads"]), "writes": list(router["desk"]["writes"])}}
+    own = {DESK: list(OWN[DESK])}
     for e in router.get("executors", []):
         entries[entry_name(e)] = {"reads": list(e["reads"]), "writes": list(e["writes"])}
-    return {"tiers": _shared(router["cache"]), "own": {name: list(OWN[name]) for name in entries},
-            "entries": entries}
+        own[entry_name(e)] = list(own_tiers(e))
+    return {"tiers": _shared(router["cache"]), "own": own, "entries": entries}
 
 
 def _names_invalid(what: str, value: Any, own: tuple[str, ...], shared: dict[str, dict]) -> str | None:
@@ -156,7 +165,7 @@ def invalid(router: dict, kinds: list[str]) -> str | None:
         what = f"executor {i} ({kind})"
         if kind == BUILDBUDDY and not bb:
             return f"{what} needs the BuildBuddy cache tier last: its actions read their inputs from BuildBuddy's CAS"
-        why = _names_invalid(what, e, OWN[kind], shared)
+        why = _names_invalid(what, e, own_tiers(e), shared)
         if why:
             return why
         reads, writes = e["reads"], e["writes"]
@@ -283,7 +292,7 @@ def reads_buildbuddy(router: dict, entry: str) -> bool:
 def entry_reach(router: dict, entry: str) -> dict:
     """What a box's worker is given of the table: its entry's `reads` and `writes`, and each shared tier's kind."""
     t = table(router)
-    return {**t["entries"][entry], "kinds": {n: v["kind"] for n, v in t["tiers"].items()}}
+    return {**t["entries"][entry], "own": t["own"][entry], "kinds": {n: v["kind"] for n, v in t["tiers"].items()}}
 
 
 def worker_chain(entry: str, reach: dict, own: dict[str, dict], router_cas: dict, buildbuddy_cas: dict | None) -> dict:
@@ -300,7 +309,7 @@ def worker_chain(entry: str, reach: dict, own: dict[str, dict], router_cas: dict
     for n in reach["reads"]:
         if n == "disk":
             continue
-        if n in OWN[entry]:
+        if n in reach["own"]:
             tiers.append((own[n], n in reach["writes"], True))
         elif kinds[n] == LOCAL:
             if not desk_seen:
