@@ -104,6 +104,30 @@ class Asserted(unittest.TestCase):
         self.assertIn("NOW DEAD", why)
 
 
+class ToolOptions(unittest.TestCase):
+    OPTIONS = {"synccheck": ["--num-cuda-barriers", "512"]}
+
+    def line(self, tool: str, options: dict) -> list[str]:
+        return sanitize.tool_command("/cs", "py", "t.py::a", tool, options)
+
+    def test_a_tool_without_options_has_the_bare_command_line(self):
+        self.assertEqual(self.line("memcheck", {}),
+                         ["/cs", "--tool=memcheck", "--error-exitcode=1", "py", "-m", "pytest", "t.py::a", "-x", "-q"])
+
+    def test_options_are_on_their_tools_line_alone_and_as_given(self):
+        self.assertEqual(self.line("synccheck", self.OPTIONS),
+                         ["/cs", "--tool=synccheck", "--error-exitcode=1", "--num-cuda-barriers", "512",
+                          "py", "-m", "pytest", "t.py::a", "-x", "-q"])
+        self.assertEqual(self.line("memcheck", self.OPTIONS), self.line("memcheck", {}))
+
+    def test_a_tool_the_lane_does_not_run_is_refused(self):
+        self.assertEqual(sanitize.tool_options_of(self.OPTIONS), self.OPTIONS)
+        with self.assertRaisesRegex(ValueError, "does not run"):
+            sanitize.tool_options_of({"valgrind": ["--x"]})
+        with self.assertRaises(ValueError):
+            sanitize.tool_options_of({"synccheck": "--num-cuda-barriers"})
+
+
 class Toolkit(unittest.TestCase):
     def test_the_sanitizer_is_the_pins_by_path_and_by_version_text(self):
         root = Path(tempfile.mkdtemp())

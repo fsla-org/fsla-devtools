@@ -4,7 +4,7 @@
 target (`bazel/private/build/tier.bzl`) a kernel's package declares beside its `:time`.
 
     python3 -m fsla_devtools.sanitize --sanitizer PATH --pin PIN.json --test NODE [--test NODE ...]
-        [--tool memcheck|racecheck|synccheck|initcheck ...] [--timeout SECONDS] [--exceptions JSON]
+        [--tool memcheck|racecheck|synccheck|initcheck ...] [--timeout SECONDS] [--exceptions JSON] [--tool-options JSON]
 
 Each (test, tool) pair runs `pytest NODE` under `compute-sanitizer --tool=TOOL --error-exitcode=1`, as its own process in its
 own session, so a hang or an error in one pair blocks no other, and exits 0 iff every pair is CLEAN or DECLARED.
@@ -198,10 +198,29 @@ def exceptions_of(blob: dict) -> Exceptions:
     return Exceptions(allowed, asserted)
 
 
+def tool_options_of(raw: object) -> dict[str, list[str]]:
+    """The options a kernel declares for each tool (`device_sanitize(tool_options = ...)`): a tool name to its list of
+    options, each passed to compute-sanitizer as given, never parsed. A tool this module does not run is refused."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"tool options are a JSON object of tool to option list, not {raw!r}")
+    for tool, options in raw.items():
+        if tool not in TOOLS:
+            raise ValueError(f"tool options name {tool!r}, which the lane does not run (one of {', '.join(TOOLS)})")
+        if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
+            raise ValueError(f"tool options for {tool} are a list of strings, not {options!r}")
+    return raw
+
+
+def tool_command(sanitizer: str, python: str, test: str, tool: str, options: dict[str, list[str]]) -> list[str]:
+    """The command line of one pair: the tool's own options go on its line alone, before the wrapped program."""
+    return [sanitizer, f"--tool={tool}", "--error-exitcode=1", *options.get(tool, []),
+            python, "-m", "pytest", test, "-x", "-q"]
+
+
 def run_one(sanitizer: str, python: str, test: str, tool: str, timeout: int, exceptions: Exceptions,
-            root: Path) -> tuple[bool, str]:
-    """One pair: `pytest TEST` under `compute-sanitizer --tool=TOOL`, judged."""
-    cmd = [sanitizer, f"--tool={tool}", "--error-exitcode=1", python, "-m", "pytest", test, "-x", "-q"]
+            root: Path, options: dict[str, list[str]] | None = None) -> tuple[bool, str]:
+    """One pair: `pytest TEST` under `compute-sanitizer --tool=TOOL` and the tool's declared options, judged."""
+    cmd = tool_command(sanitizer, python, test, tool, options or {})
     #: ITS OWN SESSION, killed whole on a timeout: compute-sanitizer runs the target under a subreaper, so killing the
     #: direct child left the target running on the GPU under the next pair
     proc = subprocess.Popen(cmd, cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -256,7 +275,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sanitizer", required=True, help="the toolkit's compute-sanitizer: an absolute path")
     ap.add_argument("--pin", type=Path, required=True, help="the CUDA toolkit pin, whose version text the sanitizer must be")
     ap.add_argument("--exceptions", default="{}", help="the kernel's declared exceptions, JSON (`exceptions_of`)")
+    ap.add_argument("--tool-options", default="{}", help="the options for each tool's own run, JSON (`tool_options_of`)")
     args = ap.parse_args(argv)
+    try:
+        options = tool_options_of(json.loads(args.tool_options))
+    except ValueError as err:
+        ap.error(str(err))
     refusal = check_sanitizer(Path(args.sanitizer), args.pin)
     if refusal:
         ap.error(refusal)
@@ -267,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     for test in args.test:
         for tool in tools:
             print(f"RUN  {test}/{tool} ...", flush=True)
-            ok, tail = run_one(args.sanitizer, args.python, test, tool, args.timeout, exceptions, root)
+            ok, tail = run_one(args.sanitizer, args.python, test, tool, args.timeout, exceptions, root, options)
             print(f"{('DECLARED' if (test, tool) in exceptions.asserted else 'CLEAN') if ok else 'FAIL'} {test}/{tool}")
             if tail:
                 print(tail)

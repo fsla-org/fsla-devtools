@@ -57,7 +57,17 @@ device_lane = macro(
     attrs = {"needs": attr.string_list(mandatory = True, configurable = False, doc = "what the lane needs of its platform")},
 )
 
-def _device_sanitize_impl(name, visibility, tests, sanitizer, pin, exceptions, tool_names, timeout, size, **kwargs):
+_SANITIZER_TOOLS = ["memcheck", "racecheck", "synccheck", "initcheck"]
+_SANITIZER_DEFAULT_TOOLS = ["memcheck", "synccheck", "initcheck"]
+
+def _device_sanitize_impl(name, visibility, tests, sanitizer, pin, exceptions, tool_names, tool_options, timeout, size, **kwargs):
+    run = tool_names or _SANITIZER_DEFAULT_TOOLS
+    for tool in tool_names:
+        if tool not in _SANITIZER_TOOLS:
+            fail("%s: tool_names names %r, which the lane does not run (one of %s)" % (name, tool, ", ".join(_SANITIZER_TOOLS)))
+    for tool in tool_options:
+        if tool not in run:
+            fail("%s: tool_options names %r, a tool the lane does not run (it runs %s)" % (name, tool, ", ".join(run)))
     pin_file = pin.name
     cmd = ["python3", "-m", "fsla_devtools.sanitize", "--sanitizer", "{compute-sanitizer}", "--pin", "{%s}" % pin_file]
     for test in tests:
@@ -66,6 +76,8 @@ def _device_sanitize_impl(name, visibility, tests, sanitizer, pin, exceptions, t
         cmd += ["--tool", tool]
     if exceptions:
         cmd += ["--exceptions", exceptions]
+    if tool_options:
+        cmd += ["--tool-options", json.encode(tool_options)]
     device_lane(
         name = name,
         visibility = visibility,
@@ -81,7 +93,9 @@ device_sanitize = macro(
     node ids, each a test of the kernel) under each tool, by `fsla_devtools.sanitize`, which reads the whole report and holds
     the binary to the toolkit pin's (`pin`, its label) version text. `exceptions` is the kernel's declared exceptions beside
     it as JSON text (`allowed_api`, `asserted`: `fsla_devtools.sanitize.exceptions_of`), `tool_names` narrows the tools (its
-    default memcheck, synccheck and initcheck). Run as a `device_lane` is, by a person when a kernel's stage completes: never
+    default memcheck, synccheck and initcheck). `tool_options` maps a tool to the options passed to compute-sanitizer for that
+    tool's run alone, as given and never parsed (`{"synccheck": ["--num-cuda-barriers", "512"]}`); a tool the lane does not
+    run is refused at loading. Run as a `device_lane` is, by a person when a kernel's stage completes: never
     part of a suite a commit runs.""",
     implementation = _device_sanitize_impl,
     inherit_attrs = device_lane,
@@ -91,6 +105,7 @@ device_sanitize = macro(
         "pin": attr.label(mandatory = True, configurable = False, allow_single_file = True, doc = "the toolkit's pin file"),
         "exceptions": attr.string(configurable = False, doc = "the kernel's declared exceptions, as JSON text"),
         "tool_names": attr.string_list(configurable = False, doc = "the tools to run; none: memcheck, synccheck and initcheck"),
+        "tool_options": attr.string_list_dict(configurable = False, doc = "for a tool, the options passed to compute-sanitizer for that tool's run alone, as given"),
         "timeout": attr.string(default = "eternal", configurable = False, values = ["short", "moderate", "long", "eternal"], doc = "the test timeout; a sanitizer's whole run is eternal unless the caller states one"),
         "size": attr.string(default = "enormous", configurable = False, values = ["small", "medium", "large", "enormous"], doc = "the test size; enormous unless the caller states one"),
         "cmd": None,

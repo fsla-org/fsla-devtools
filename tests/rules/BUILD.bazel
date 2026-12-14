@@ -430,6 +430,18 @@ device_sanitize(
     venv = VENV,
 )
 
+#: A lane's `tool_options` (a tool to the options its run alone is given) is analysed with the lane
+device_sanitize(
+    name = "sanitize_options",
+    tags = ["unit"],
+    pin = "//tests:fake_entries.py",
+    sanitizer = "//tests:fake_instrument.py",
+    tests = ["tests/test_kernel.py::test_a"],
+    tool_options = {"synccheck": ["--num-cuda-barriers", "512"]},
+    needs = ["gpu_device"],
+    venv = VENV,
+)
+
 #: A LIBRARY AND THE LIBRARY IT IMPORTS (`tests/test_runfiles_files.py`): `data` naming `:closure_lib` by label lays out its own
 #: source alone; `:closure` is the same library with its imports' files, which a rule that lays out `data` carries
 py_library(
