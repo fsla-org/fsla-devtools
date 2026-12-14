@@ -9,9 +9,9 @@
 {"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "ebe957a5658766fc", "target": "docs/specs/router/router.md#the-desk-s-cards"}
 {"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "50170794a577f80b", "target": "docs/specs/router/router.md#the-desk-worker"}
 {"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "40558c6b5c773b71", "target": "docs/specs/router/router.md#the-presence-rule"}
-{"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "1d86c48551ecf25c", "target": "docs/specs/router/router.md#the-reach-table"}
-{"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "5b9cae8ac6ebf2ef", "target": "docs/specs/router/router.md#the-restart"}
-{"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "d47d2409108aca06", "target": "docs/specs/router/router.md#the-routers-owner"}
+{"pinned_at": "bdf488027811", "reviewed": true, "sha256": "8beef11eaafcb9ba", "target": "docs/specs/router/router.md#the-reach-table"}
+{"pinned_at": "bdf488027811", "reviewed": true, "sha256": "33ce177d0662a4da", "target": "docs/specs/router/router.md#the-restart"}
+{"pinned_at": "bdf488027811", "reviewed": true, "sha256": "5e48230af8e22bc3", "target": "docs/specs/router/router.md#the-routers-owner"}
 {"pinned_at": "9b4f0384404d", "reviewed": true, "sha256": "e2fc4bb6656b86bb", "target": "docs/specs/router/worker.md#the-input-staging"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/cache_reach.py"}

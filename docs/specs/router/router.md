@@ -12,7 +12,7 @@ applies-to:
 ### <a id="the-router"></a>The router
 
 The router is NativeLink (`pins/nativelink_pin.json`: our fork's static Linux x86_64 release, `fsla-org/nativelink`
-v1.9.0-fsla.12, upstream v1.9.0 plus the `platform_router` scheduler, its place request naming each action's mnemonic, target label and configuration and its done each run's, staging's, queue's and worker start's times, its `child_timeout_s` (a child that does not
+v1.9.0-fsla.13, upstream v1.9.0 plus the `platform_router` scheduler, its place request naming each action's mnemonic, target label and configuration and its done each run's, staging's, queue's and worker start's times, its `child_timeout_s` (a child that does not
 answer -- an unreachable BuildBuddy -- is skipped at start and refuses its actions UNAVAILABLE, so NativeLink still
 listens and Bazel's fallback runs them here), its placed routes ([placement](placement.md#placement): each action's candidates'
 reach surveyed for the placer; a step Bazel cancels told to the placer as ended, `cancelled`, so its reservation goes; a done or cancelled report the placer refuses to hear is retried in the background, 100 ms doubling to 2 s for 30 s, so a full placer backlog no longer loses it; a worker whose output upload (a file, stdout/stderr, the action result) fails transiently retries just the upload from its own disk -- 5 tries, waits of 8, 16, 32 and 64 s between them -- before the action fails, so an action that ran to its end is never re-placed and rerun for a failed upload, Blake, 2026-12-03; a worker's executable input is a hardlink of the store's one executable copy of its blob, `<cas>.exec/<digest>`, made once, and those copies are kept across a worker restart where the blob is still in the store at its digest's size, so a box worker's start no longer copies its whole environment again, Blake, 2026-12-03; the fork's directory cache, which our workers do not configure: [the input staging](worker.md#the-input-staging)),
@@ -182,7 +182,9 @@ present.
 
 **Health** (Blake, 2026-11-29: best-effort is just health, for every tier and provider): every shared tier sits behind
 its health state (the fork's `health` store, `cache_reach.HEALTH`): a call it fails, or one that moves nothing for 120 s (`timeout_s`),
-takes it down, and while down it is absent to every call at once -- nothing present in it, a read NotFound, a write
+takes it down -- a `Cancelled` from the tier (a connection closed under the call) is a failure, not an answer, and a call
+whose caller gives up first (Bazel's own deadline, `--remote_timeout`, 60 s, is shorter) leaves a probe in the
+background that no caller can drop, so the 120 s holds whatever the caller's deadline -- and while down it is absent to every call at once -- nothing present in it, a read NotFound, a write
 drained and skipped, never replayed -- while a probe in the background asks it every `recheck_s` (30 s); when it answers it rejoins
 as it is, with no resync (content addressing: it can only lack blobs). So FindMissingBlobs, GetActionResult, an upload
 and a box's read never fail, and wait at most 120 s once, because BuildBuddy, or any one tier, is unreachable; the router's log says when a tier goes down (`health: the tier is down`) and comes back. A provider whose
