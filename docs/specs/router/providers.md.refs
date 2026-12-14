@@ -1,0 +1,8 @@
+{"python": "3.11"}
+{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "d8330bce73966dfe", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "2bbb471b11f35d5f", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "14c61795e3f2516e", "target": "fsla_devtools/graph/buildbuddy.py::BuildBuddyProvider"}
+{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "68d89c26701276cc", "target": "fsla_devtools/graph/desk.py::DeskProvider"}
+{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/placement.py"}
+{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "5f931745f55c57a5", "target": "fsla_devtools/graph/providers.py::Provider"}
+{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/queue.py"}
