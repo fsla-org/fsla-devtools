@@ -2,10 +2,10 @@
 id: gpu/layer-4/launch-and-residency
 spec: Layer 4, CUDA primitives: launching CTAs and clusters, launch bounds and occupancy, streams, graphs and programmatic dependent launch.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 16
 ---
 ## What

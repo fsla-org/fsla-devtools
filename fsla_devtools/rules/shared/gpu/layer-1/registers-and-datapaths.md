@@ -2,10 +2,10 @@
 id: gpu/layer-1/registers-and-datapaths
 spec: Layer 1, hardware: the register file and the execution datapaths (FMA, integer, special-function and Tensor Core pipes).
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 2
 ---
 ## What

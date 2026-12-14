@@ -2,10 +2,10 @@
 id: gpu/layer-2/tensor-pipe
 spec: Layer 2, architectural abstractions: the tensor pipe (WGMMA), its operands, its time and what it holds in flight.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 7
 ---
 ## What

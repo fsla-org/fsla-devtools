@@ -2,10 +2,10 @@
 id: gpu/layer-2/pipes-and-ilp
 spec: Layer 2, architectural abstractions: the execution pipes, their throughput, dependent latency and instruction-level parallelism.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 6
 ---
 ## What

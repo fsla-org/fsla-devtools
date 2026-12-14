@@ -2,10 +2,10 @@
 id: gpu/think/sum-demand-into-the-floor
 rule: Sum SASS-counted demand $W_{j,r}$ (role $j$, resource $r$, capacity $C_r$) into $T_{\text{ideal}}=\max(\max_r \sum_j W_{j,r}/C_r, T_{\text{crit}})$.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 enforced-by: review: how a person reasons about a kernel's performance is read in their account, not in a pattern
 order: 37
 ---

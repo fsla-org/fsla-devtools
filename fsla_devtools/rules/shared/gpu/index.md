@@ -2,10 +2,10 @@
 id: gpu/index
 spec: The GPU execution reference: how NVIDIA Hopper GPUs execute kernels, in five layers and a way of thinking, each claim tagged with its source.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 0
 ---
 ## What

@@ -2,10 +2,10 @@
 id: gpu/layer-3/registers-and-spills
 spec: Layer 3, instruction sets: register files, wide-register alignment and spills.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 12
 ---
 ## What

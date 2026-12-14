@@ -2,10 +2,10 @@
 id: gpu/layer-5/patterns-and-breakpoints
 spec: Layer 5, the kernel as roles over time: ping-pong, the TMA producer and the setmaxnreg split, what each relieves and where each breaks.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 26
 ---
 ## What

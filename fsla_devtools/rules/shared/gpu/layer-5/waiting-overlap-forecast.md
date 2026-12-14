@@ -2,10 +2,10 @@
 id: gpu/layer-5/waiting-overlap-forecast
 spec: Layer 5, the kernel as roles over time: how roles wait, when two roles overlap exactly, how to forecast a time, and how to see it.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 25
 ---
 ## What

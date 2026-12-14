@@ -2,10 +2,10 @@
 id: gpu/layer-4/async-pipelines
 spec: Layer 4, CUDA primitives: asynchronous pipelines (TMA, the stage ring, WGMMA, warp specialization, ping-pong), what each relieves and what each consumes.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 20
 ---
 ## What

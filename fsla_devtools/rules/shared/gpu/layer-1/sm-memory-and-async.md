@@ -2,10 +2,10 @@
 id: gpu/layer-1/sm-memory-and-async
 spec: Layer 1, hardware: the SM's unified L1 and shared memory, its queues and banks, distributed shared memory, TMA and mbarrier.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 3
 ---
 ## What

@@ -2,10 +2,10 @@
 id: gpu/layer-3/pipes-and-lowering
 spec: Layer 3, instruction sets: which SASS instructions use which pipe, queue and scoreboard, and how source lowers to them.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 13
 ---
 ## What

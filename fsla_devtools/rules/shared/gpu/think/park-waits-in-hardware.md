@@ -2,10 +2,10 @@
 id: gpu/think/park-waits-in-hardware
 rule: Park waiting roles in hardware waits; release stages early.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 enforced-by: review: how a person reasons about a kernel's performance is read in their account, not in a pattern
 order: 31
 ---
