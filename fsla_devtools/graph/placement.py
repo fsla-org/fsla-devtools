@@ -901,19 +901,25 @@ class Placer:
     # -- the machine scheduler: a command's plan ------------------------------------------------------------------
 
     def _would_start(self, request: dict, s: Step) -> bool:
-        """Whether placing the GPU step now would start a box: no candidate that serves it is the desk with a card
-        serving it, nor a box already up or starting."""
-        for c in request.get("candidates") or []:
-            entry = self.entries.get(c)
-            if entry is None:
-                continue
-            if entry["kind"] == DESK:
-                if entry.get("cards") and self.provider_of[c].cards_refuse(entry, s) is None:
-                    return False
-            elif entry["kind"] not in HERE and (self.provider_of[c].box(entry["name"])[1]
-                                                or self.provider_of[c].starting(entry["name"])):
-                return False
-        return True
+        """Whether placing the GPU step now would start a box, by a DRY QUOTE of every provider owning a candidate (each
+        quote released at once: it reserves nothing and starts nothing): no offer that takes the step is warm or a box
+        already starting, and one that takes it would start a box. Where no offer takes it, it is not held: its place
+        refuses it at once, naming each executor's reason."""
+        quotes: dict[str, Any] = {}
+        try:
+            offers = self._offers([c for c in request.get("candidates") or [] if c in self.entries], s, quotes)
+        finally:
+            for provider in self.providers:
+                if provider.kind in quotes:
+                    provider.release(quotes[provider.kind].id)
+        taken = [o for o in offers if o.ok]
+        return bool(taken) and not any(o.warm or self._starting(o.scheduler) for o in taken)
+
+    def _starting(self, unit: str) -> bool:
+        """Whether `unit`'s box is starting (a box pool's start under way)."""
+        provider, entry = self.provider_of.get(unit), self.entries.get(unit)
+        return bool(provider is not None and entry is not None and getattr(provider, "starting", None)
+                    and provider.starting(entry["name"]))
 
     def _release_due(self, plan: Plan) -> str:
         """Why the command's batch goes now, or "": every GPU step still to come is held (`all_held`); it holds its

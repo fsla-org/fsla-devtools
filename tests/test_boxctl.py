@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -50,6 +51,8 @@ def box(ident: str, state: str = "STOPPED", instance: str | None = None, used: f
 class _Controlled(unittest.TestCase):
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         patcher = mock.patch.object(router, "ident", return_value=IDENT)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -146,6 +149,16 @@ class Poll(_Controlled):
         events = self.run_poll({"modal": [{"id": "up", "name": ""}, {"id": "old", "name": ""}]})
         self.assertEqual([(e["event"], e["box"], e["by"], e["gone"], e["dollars"]) for e in events],
                          [("end", "lost", "poll", True, 0.5)])
+
+    def test_a_box_the_listing_has_stopped_that_the_log_has_up_is_recorded_stopped_by_the_poll(self):
+        #: 2026-12-13 18:45: the box's own guard powered it off while the log still had it idle past its hold
+        listed = {"modal": [{"id": "up", "name": "", "state": "STOPPED"}, {"id": "lost", "name": "", "state": "RUNNING"}]}
+        events = self.run_poll(listed, gone=False)
+        self.assertEqual([(e["event"], e["box"], e["by"]) for e in events], [("stop", "up", "poll")])
+        #: once the log has it stopped, the poll writes nothing more
+        stopped = [*self.records(), {"t": self.T + 1, "op": "box", "event": "stop", "provider": "modal", "box": "up"}]
+        with mock.patch.object(self, "records", lambda: stopped):
+            self.assertEqual(self.run_poll(listed, gone=False), [])
 
     def test_a_listing_that_did_not_answer_or_a_status_that_does_not_confirm_ends_nothing(self):
         self.assertEqual(self.run_poll({"modal": None}), [])
@@ -313,6 +326,8 @@ class Lifecycle(_Box):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         #: the session log of the test's own, and the provider's report: nothing spent of its $10 cap
         logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
@@ -412,7 +427,8 @@ class Lifecycle(_Box):
         clock = iter(range(now, now + 10**6, 400))
         #: the router's controller reads the listing: the second box is the extra one, the first the kept one
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
-                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"):
+                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"), \
+                mock.patch.object(gpu, "_log_egress"):
             self.assertEqual(gpu.mind("nebius-2"), 0)
         #: THE SCALER'S DOWN (T415): the extra box, its idle hold ended, is destroyed, never stopped; the first is not
         self.assertIn(("destroy", "vm-2"), self.fake.calls)
@@ -422,7 +438,8 @@ class Lifecycle(_Box):
         #: the first box, now the provider's last, is stopped at its hold: its running session closed
         #: the router's controller reads the listing: the second box is the extra one, the first the kept one
         with mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
-                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"):
+                mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "extra", lambda n: n == "nebius-2"), \
+                mock.patch.object(gpu, "_log_egress"):
             self.assertEqual(gpu.mind("nebius"), 0)
         self.assertIn(("stop", "vm-1"), self.fake.calls)
         self.assertNotIn(("destroy", "vm-1"), self.fake.calls)
@@ -466,6 +483,29 @@ class Lifecycle(_Box):
             self.assertTrue(gpu.settle_gone("nebius", self.fake, gpu._served("nebius")[1], "vm-1"))
         self.assertIsNone(gpu.read_state())
         self.assertEqual(len(self.closed()), before + 1)
+
+    def test_a_stop_is_sent_before_the_buildbuddy_count_ends_and_waits_for_it_only_as_long_as_its_bound(self):
+        #: 2026-12-13 18:43: the count scanned the box over ssh for six minutes before the provider's stop was sent
+        self.assertEqual(gpu.start(30), 0)
+        counted, stopped_first = threading.Event(), []
+
+        def slow_count(*args, **kwargs):
+            stopped_first.append(("stop", "vm-1") in self.fake.calls)
+            counted.wait(5)
+
+        with mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "_log_egress", slow_count), \
+                mock.patch.object(gpu, "EGRESS_STOP_SECS", 0.2):
+            began = time.monotonic()
+            self.assertEqual(gpu.stop(), 0)
+            self.assertLess(time.monotonic() - began, 3)
+        counted.set()
+        self.assertIn(("stop", "vm-1"), self.fake.calls)
+        self.assertEqual(gpu.read_state()["state"], "stopped")
+        #: a box the provider already lists stopped is not counted at all
+        self.assertEqual(gpu.start(30), 0)
+        with mock.patch.object(gpu, "close_tunnel"), mock.patch.object(gpu, "listed_stopped", lambda kind, box: True), \
+                mock.patch.object(gpu, "_log_egress", side_effect=AssertionError("counted")):
+            self.assertEqual(gpu.stop(), 0)
 
     def test_start_stop_resume_destroy_keeps_the_session_log(self):
         self.assertEqual(gpu.start(30), 0)

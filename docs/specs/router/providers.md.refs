@@ -1,7 +1,7 @@
 {"python": "3.11"}
-{"pinned_at": "2db37d432417", "reviewed": true, "sha256": "9c6d50ff6af2fed8", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "1ad23cce90eb", "reviewed": true, "sha256": "a3da7c1b0a75e62b", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
 {"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "2bbb471b11f35d5f", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "2db37d432417", "reviewed": true, "sha256": "e3e965c97c7f54c8", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
+{"pinned_at": "1ad23cce90eb", "reviewed": true, "sha256": "6b5e9f74342e5778", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
 {"pinned_at": "2db37d432417", "reviewed": true, "sha256": "244fed6ed07241b7", "target": "fsla_devtools/graph/boxpool.py::BoxPool"}
 {"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "14c61795e3f2516e", "target": "fsla_devtools/graph/buildbuddy.py::BuildBuddyProvider"}
 {"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "68d89c26701276cc", "target": "fsla_devtools/graph/desk.py::DeskProvider"}

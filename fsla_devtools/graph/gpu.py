@@ -82,6 +82,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -929,14 +930,22 @@ def router_blobs(routing: dict) -> set[str]:
     return out
 
 
-def buildbuddy_egress(settings: dict, address: str, provider: object | None = None) -> dict | None:
+#: THE BUILDBUDDY COUNT'S BOUND AT A STOP (`stop`): the count scans the box's CAS over ssh (six minutes once, while the
+#: box's own guard was powering it off), so a stop counts beside its provider's stop, never before it, for at most this
+EGRESS_STOP_SECS = 60
+
+
+def buildbuddy_egress(settings: dict, address: str, provider: object | None = None, secs: int = 300) -> dict | None:
     """THE BUILDBUDDY COUNT (Blake, 2026-11-29: count and log what the providers read from BuildBuddy): what the box's
     CAS took since its worker started that neither the router's copy nor a Volume held -- read from BuildBuddy
     directly, its egress -- `{"blobs", "bytes"}`; None where the box does not answer."""
     from fsla_devtools.graph import router
 
     volume = getattr(provider, "volume", None) or "-"
-    done = ssh(settings, address, f"python3 -I - {BOX_ROOT} {volume} {STARTED}", 300, stdin=_EGRESS)
+    try:
+        done = ssh(settings, address, f"python3 -I - {BOX_ROOT} {volume} {STARTED}", secs, stdin=_EGRESS)
+    except subprocess.TimeoutExpired:
+        return None
     try:
         taken = json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -946,14 +955,15 @@ def buildbuddy_egress(settings: dict, address: str, provider: object | None = No
     return {"blobs": len(direct), "bytes": sum(direct.values())}
 
 
-def _log_egress(name: str, kind: str, settings: dict, state: dict, provider: object) -> None:
-    """The count, printed and appended to `gpu/<kind>-buildbuddy.log` (one JSON line a reading)."""
+def _log_egress(name: str, kind: str, settings: dict, state: dict, provider: object, secs: int = 300) -> None:
+    """The count, printed and appended to `gpu/<kind>-buildbuddy.log` (one JSON line a reading), the box given `secs`
+    to answer."""
     from fsla_devtools.graph import router
 
     box = state["box"]
     if state.get("state") != "running" or not box.get("address") or not router.direct(router.settings(), kind):
         return
-    count = buildbuddy_egress(settings, box["address"], provider)
+    count = buildbuddy_egress(settings, box["address"], provider, secs)
     if count is None:
         print("gpu: the BuildBuddy count: the box did not answer", file=sys.stderr)
         return
@@ -1524,6 +1534,14 @@ def _box(state: dict | None) -> boxes.Box:
     return boxes.Box.from_json(state["box"])
 
 
+def listed_stopped(kind: str, box_id: str) -> bool:
+    """Whether the router's last listing of `kind`'s boxes (`boxctl.Controller.listed`) has `box_id` STOPPED."""
+    from fsla_devtools.graph import boxctl
+
+    found = (boxctl.CONTROLLER.listed.get(kind) if boxctl.CONTROLLER is not None else None) or []
+    return any(i.get("id") == box_id and i.get("state") == "STOPPED" for i in found)
+
+
 def stop(kind: str | None = None) -> int:
     kind, settings, _, entry = _served(kind)
     name = entry["name"]
@@ -1534,9 +1552,18 @@ def stop(kind: str | None = None) -> int:
         if not provider.stops:
             raise SystemExit(f"a {kind} box is not stopped (its provider bills a stopped one, or has none): "
                              f"bazel --gpu --provider {kind} destroy")
-        _log_egress(name, kind, settings, state, provider)
+        #: THE STOP FIRST (2026-12-13: a stop waited six minutes behind the count while the box's guard powered it off):
+        #: the count runs beside the provider's stop, bounded (`EGRESS_STOP_SECS`), and not at all where the provider
+        #: already lists the box stopped
+        counting = None
+        if not listed_stopped(kind, box.id):
+            counting = threading.Thread(target=_log_egress, args=(name, kind, settings, state, provider,
+                                                                  EGRESS_STOP_SECS), daemon=True, name="egress")
+            counting.start()
         close_tunnel(state)
         status = provider.stop(box)
+        if counting is not None:
+            counting.join(EGRESS_STOP_SECS)
         stopped = time.time()
         #: ITS LAST USE ON THE PROVIDER (Blake, 2026-12-10: a `fsla-last-used` label at each of our stops, "Ok"): the
         #: minder's record of the box's last action, else now

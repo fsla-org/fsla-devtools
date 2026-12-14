@@ -77,6 +77,8 @@ class Started:
 class _Placement(unittest.TestCase):
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -174,6 +176,8 @@ class FaultingStep(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -244,6 +248,8 @@ class Affinity(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -401,6 +407,8 @@ class SecondBox(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure(nebius={"max_boxes": 2})
         self.warm("nebius")
@@ -744,6 +752,8 @@ class ExpectedRun(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure(nebius={"minutes": 150})
         #: the box ends in 600 s; its steps' timeouts are 1800 s
@@ -1094,6 +1104,8 @@ class Holds(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.configure()
         self.warm("nebius")
@@ -2321,6 +2333,8 @@ class Batch(_Placement):
 
     def setUp(self):
         boxctl.MEMORY.clear()
+        #: a box pool of an earlier test's placer is no pool of this one's (`boxpool.book_of`)
+        boxpool.POOLS.clear()
         super().setUp()
         self.placer.alive = lambda pid: True
         self.placer.sleep = lambda secs: self.tick(secs)
@@ -2441,6 +2455,19 @@ class Batch(_Placement):
         self.assertEqual(self.place(operation="g1", candidates=["NEBIUS_1"],
                                     headers={placement.COMMAND_HEADER: "unplanned"}), {"scheduler": "NEBIUS_1"})
         self.assertEqual(self.released(), [])
+
+    def test_a_planned_step_every_provider_refuses_is_refused_at_once_never_held(self):
+        #: the ruled difference (Blake, 2026-12-13): the batch asks the providers a dry quote; where none takes the step
+        #: (here its provider's spend cap is spent) it is not held for the batch but refused at once, with the reasons
+        self.spent("nebius", 100.0)
+        self.schedule(274)
+        self.cpu("c0")
+        answer = self.place(operation="g0", candidates=["NEBIUS_1"], headers=self.headers())
+        self.assertIn("refused", answer)
+        logged = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        self.assertNotIn("hold", [json.loads(line)["op"] for line in logged])
+        #: a dry quote holds nothing of the provider's money
+        self.assertEqual(self.pool("nebius").quotes, {})
 
     def test_a_held_step_goes_with_its_command_and_at_the_holds_bound(self):
         self.schedule(274)

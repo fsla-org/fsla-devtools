@@ -83,7 +83,15 @@ def reconcile(records: list[dict], listed: dict[str, list[dict] | None], now: fl
     known = {(r.get("provider"), r.get("box")) for r in records if r.get("event")}
     for b in boxlog.current(records, now):
         found = listed.get(b["provider"])
-        if found is None or b["box"] in {i["id"] for i in found}:
+        if found is None:
+            continue
+        item = next((i for i in found if i["id"] == b["box"]), None)
+        if item is not None:
+            #: A BOX THE LISTING HAS STOPPED that the log still has up (its own guard powered it off, or a stop of ours
+            #: not yet logged): recorded as a stop, by the poll, so `bazel --gpu boxes` never shows it idle past its hold
+            if item.get("state") == "STOPPED" and b.get("state") != "stopped":
+                out.append({"event": "stop", "provider": b["provider"], "box": b["box"], "name": b.get("name", ""),
+                            "by": "poll"})
             continue
         if not confirm_gone(b["provider"], b["box"], b.get("name", "")):
             continue

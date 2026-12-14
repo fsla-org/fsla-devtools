@@ -256,7 +256,8 @@ The providers' key reaches a box in memory alone: a Nebius box's filled worker c
 (`gpu.BOX_MEMORY_CONFIG`; the disk's config path a link to it), and Modal's sandbox holds it as Modal's secret (made
 from the key file by Modal's client), filled into a copy of the config in `/dev/shm`; its network is open (nothing emulates a missing sandbox feature). What a box read from BuildBuddy is counted (`gpu.buildbuddy_egress`:
 the blobs its CAS took since its worker started that neither the router's copy nor its Volume held) at `bazel --gpu
-status`, `stop` and `destroy`, appended to `gpu/<kind>-buildbuddy.log`.
+status`, `stop` and `destroy`, appended to `gpu/<kind>-buildbuddy.log`; at a stop it runs beside the provider's stop, never
+before it, for at most `gpu.EGRESS_STOP_SECS` (60 s), and not where the provider already lists the box stopped.
 
 **No local fallback** (Blake, 2026-11-29: under the router the desk is one more provider, so a BuildBuddy outage needs no
 Bazel fallback): under a router that serves an executor (its desk's worker, the default's, or an entry) the machine rc writes

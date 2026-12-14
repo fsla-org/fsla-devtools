@@ -85,7 +85,9 @@ command whose plan has ended (`boxlog.current` reads the plans' ends beside the 
 
 <a id="the-batch"></a>**The batch** (`Placer._batch`; Blake, 2026-12-09: "we hold gpu work until all possible cpu work is
 done, bsically batching as much gpu work as possible"). A first attempt of a planned command's GPU step that would start
-a box -- no candidate serving it is the desk with a card that serves it, nor a box up or starting -- is HELD: its `place`
+a box -- by a dry quote of every provider owning a candidate (`Placer._would_start`: each quote released at once, so it
+holds no money and starts nothing), no offer that takes it is warm or a box starting, and one that takes it would start
+a box -- is HELD: its `place`
 waits before the placer's lock, so every other step is placed meanwhile, and Bazel waits on it (proved on a private
 router: 900 s held, no timeout, no retry). The command's batch is RELEASED, every step of it then placed as any step is
 and the box started on demand by the first, as before, at the first of:
@@ -104,7 +106,8 @@ and the box started on demand by the first, as before, at the first of:
 - `hold_max`: `HOLD_MAX_SECS` (1,800 s) since the step was held;
 - the plan goes (the command ended, its front door gone).
 
-A step of a command whose batch was released is never held, nor a retry, a CPU step or a step of a command with no plan.
+A step no provider takes is never held: its place refuses it at once, naming each executor's reason (Blake, 2026-12-13,
+approving the design that refuses it: "approved"). A step of a command whose batch was released is never held, nor a retry, a CPU step or a step of a command with no plan.
 Each hold and release is logged (`hold`, `release` with why and how many were held). The placer's answer to the router
 (`PLACE_ANSWER_SECS`, the fork's `placer.timeout_s`, our own config) is the longest hold, `HOLD_MAX_SECS` or a drain's
 bound, and 30 s. Each command's batch is its own: another command's GPU steps are placed by its own batch, on whatever

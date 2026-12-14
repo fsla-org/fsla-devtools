@@ -349,7 +349,8 @@ listed box without the label is never touched, only flagged. Each read reconcile
 recorded `end` (`by` `poll`; where the router's memory names it, `gpu.settle_gone` closes its session, else its dollars
 are the provider's rate over its minutes, `estimated`: the providers bill by the hour for the whole app or project, never
 by the box); a box the provider lists that the log never knew, seen in two polls running, is recorded as a `start` with
-`found` and flagged by `bazel --gpu boxes`. A START FINDS ITS BOX BY ITS LABELS (`gpu.listed_box`): a box the router's
+`found` and flagged by `bazel --gpu boxes`; a box the log has up that the listing has STOPPED (its own guard powered it
+off) is recorded `stop` (`by` `poll`), so it never shows idle past its hold. A START FINDS ITS BOX BY ITS LABELS (`gpu.listed_box`): a box the router's
 memory names that its provider no longer lists, which the provider's status read confirms gone, has its session closed and is dropped, and
 with none in memory the listed box of this router labelled with the instance is the one resumed or reached.
 <a id="the-routers-memory"></a>THE ROUTER HOLDS ITS BOXES IN MEMORY, NEVER A FILE (Blake (2026-12-10): "anything that is related to life state is live queried, potentially with in memory cache"; "why do we even need to track and state locally".): the box controller
