@@ -16,7 +16,9 @@ its policy's cap -- plus the disk's `disk_dph`; else the cap itself, the estimat
 2026-12-02): the running minutes at that price (the spot price last read by `price`, else the cap) and every minute's
 disk. ITS REPORT OF ITS SPEND EVER (`reported`) is the contract's billing export (`billing v1alpha1 one-time-export`,
 FOCUS 1.2 CSV) from `BILLING_FROM` to this month: the BilledCost of the project's rows, BEFORE TAX (Blake, 2026-12-10:
-"Before tax"; the monthly tax is no row of the project), as of the latest end among them; an export lacks the last 40 to
+"Before tax"; the monthly tax is no row of the project), as of the latest end among them (a project the export holds
+no row of has spent 0, where the export has rows; one with no rows at all reads nothing). The export is the account's,
+made once for every pool of the contract (`EXPORT_SHARE_SECS`); an export lacks the last 40 to
 60 minutes or more (2026-12-10), the entry's `report_lag_secs` (`REPORT_LAG_SECS`). An entry naming no
 `billing_contract` reports nothing, and every start of it is refused (Blake, 2026-12-10: "Ok"). Its billing begins when
 the VM is RUNNING.
@@ -34,6 +36,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import threading
 import time
 from collections.abc import Collection
 from pathlib import Path
@@ -91,6 +94,11 @@ SETTINGS = {
 
 #: how long a billing export may take to be ready, seconds
 EXPORT_SECS = 900
+#: how long an export made stays the account's one read, seconds: every pool of the contract reading within it sums its
+#: project's rows of the same file, and no second export is asked while one is made (`EXPORTS_LOCK`)
+EXPORT_SHARE_SECS = 300
+EXPORTS: dict[str, tuple[float, bytes]] = {}
+EXPORTS_LOCK = threading.Lock()
 
 #: how long a create, a stop or a start may take before it counts as failed
 WAIT_SECS = 600
@@ -257,6 +265,35 @@ class Nebius:
             return Reported(None, None, source, "no billing_contract setting: Nebius bills a contract, whose export this "
                             "reads; every start is refused")
         start, end = BILLING_FROM, time.strftime("%Y-%m", time.gmtime())
+        #: AN ACCOUNT'S SPEND IS ONE READ: its pools' controllers ask at once, and the contract's export is made and
+        #: downloaded by the first, the others waiting for it and reading its file
+        with EXPORTS_LOCK:
+            held = EXPORTS.get(contract)
+            if held and time.time() - held[0] < EXPORT_SHARE_SECS:
+                data, why = held[1], ""
+            else:
+                data, why = self.export_data(contract, start, end)
+                if data is not None:
+                    EXPORTS[contract] = (time.time(), data)
+        if data is None:
+            return Reported(None, None, source, why)
+        texts = export_csvs(data)
+        dollars, as_of, _ = focus_totals(texts, self.s["project"])
+        if not as_of:
+            #: the export was read and is the account's: a project it holds no row of never billed. An export of no
+            #: rows at all says nothing of any project.
+            overall = focus_totals(texts, "")[1]
+            if not overall:
+                return Reported(None, None, source, "the export holds no row: " + export_shape(texts))
+            as_of = overall
+            dollars = 0.0
+        import calendar
+
+        when = float(calendar.timegm(time.strptime(as_of, "%Y-%m-%dT%H:%MZ")))
+        return Reported(dollars, when, f"{source}, contract {contract}, {start}..{end}")
+
+    def export_data(self, contract: str, start: str, end: str) -> tuple[bytes | None, str]:
+        """The contract's FOCUS export made and downloaded (its bytes), or None and why."""
         code, out, err = self.cli("billing", "v1alpha1", "one-time-export", "create", "--parent-id", contract,
                                   "--start-period", start, "--end-period", end, "--format", "export_format_focus_1_2_csv",
                                   timeout=300)
@@ -264,26 +301,18 @@ class Nebius:
         #: the export succeeded, exit 0, and a JSON parse of its reply found nothing): read by `export_reply`
         export, url = export_reply(out)
         if code != 0 or not export:
-            return Reported(None, None, source, f"the export was not made (exit {code}): {(out + err)[-300:]}")
+            return None, f"the export was not made (exit {code}): {(out + err)[-300:]}"
         deadline = time.time() + EXPORT_SECS
         while not url and time.time() < deadline:
             time.sleep(15)
             code, out, _ = self.cli("billing", "v1alpha1", "one-time-export", "get", "--id", export, timeout=120)
             url = export_reply(out)[1] if code == 0 else None
         if not url:
-            return Reported(None, None, source, f"the export {export} was not ready in {EXPORT_SECS} s")
+            return None, f"the export {export} was not ready in {EXPORT_SECS} s"
         import urllib.request
 
         with urllib.request.urlopen(url, timeout=300) as reply:
-            data = reply.read()
-        dollars, as_of, _ = focus_totals(export_csvs(data), self.s["project"])
-        if not as_of:
-            return Reported(None, None, source, "the export holds no row of the project: " +
-                            export_shape(export_csvs(data)))
-        import calendar
-
-        when = float(calendar.timegm(time.strptime(as_of, "%Y-%m-%dT%H:%MZ")))
-        return Reported(dollars, when, f"{source}, contract {contract}, {start}..{end}")
+            return reply.read(), ""
 
     def watchdog_script(self, box: Box) -> str:
         cli = f"{self.s['cli']} --profile {self.s['profile']}"
