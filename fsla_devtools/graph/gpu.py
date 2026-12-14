@@ -1858,6 +1858,23 @@ def run(argv: list[str]) -> int:
     return {"status": status, "stop": stop, "destroy": destroy, "prepare": prepare}[a.action](a.provider)
 
 
+def spend_status(kind: str | None, why: str) -> int:
+    """`bazel --gpu status` where no router answers: each pool's spend (or `kind`'s) as the router's database last
+    counted it -- its reports' last reads and its sessions (fsla_devtools.graph.spend) -- and no box's state."""
+    from fsla_devtools.graph import router
+
+    print(f"gpu: no router answered ({why}): each pool's spend from the router's database, no box's state")
+    spend.load_reports()
+    routing = router.settings()
+    entries = router.providers(routing) if routing else []
+    for entry in entries:
+        spend.MEMBERS.setdefault(entry["settings"].get("account") or entry["kind"], set()).add(entry["kind"])
+    for entry in entries:
+        if kind is None or entry["kind"] == kind:
+            print(f"gpu: {spend.summary(entry['kind'], entry['settings'])}")
+    return 0
+
+
 #: how often `bazel --gpu` reads the router's log of an action it follows, and asks whether it has ended
 FOLLOW_SECS = 0.5
 
@@ -1870,6 +1887,9 @@ def _routed(argv: list[str]) -> int:
     folder = router.state_dir()
     answer = placement.ask(folder, {"op": "box_run", "argv": argv}, timeout=30)
     if "refused" in answer:
+        if argv and argv[0] == "status":
+            #: THE SPEND WITH NO ROUTER RUNNING: each pool's from the router's database (`spend.load_reports`)
+            return spend_status(_parser().parse_args(argv).provider, answer["refused"])
         raise SystemExit(f"bazel --gpu: the router did not take the action ({answer['refused']}): the router runs every "
                          "action on a box (`bazel --router start`)")
     log, offset = Path(answer["log"]), int(answer["offset"])

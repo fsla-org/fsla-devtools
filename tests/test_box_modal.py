@@ -93,7 +93,7 @@ class _Modal(unittest.TestCase):
         (self.root / "key").write_text("")
         (self.root / "key.pub").write_text("ssh-ed25519 AAAA test\n")
         #: the session log of the test's own, and the providers' reports: nothing spent of their $10 caps
-        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
+        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root))
         logged.start()
         self.addCleanup(logged.stop)
         for kind in ("modal", "nebius"):

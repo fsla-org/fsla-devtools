@@ -331,7 +331,7 @@ class Lifecycle(_Box):
         boxpool.POOLS.clear()
         super().setUp()
         #: the session log of the test's own, and the provider's report: nothing spent of its $10 cap
-        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
+        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root))
         logged.start()
         self.addCleanup(logged.stop)
         self.spent(0.0)
@@ -1213,7 +1213,7 @@ class Spend(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.now = [1_800_000_000.0]
-        self.log = spend.SessionLog(Path(self.tmp.name) / "sessions.jsonl", now=lambda: self.now[0])
+        self.log = spend.SessionLog(Path(self.tmp.name), now=lambda: self.now[0])
         logged = mock.patch.object(spend, "LOG", self.log)
         logged.start()
         self.addCleanup(logged.stop)
@@ -1223,6 +1223,60 @@ class Spend(unittest.TestCase):
 
     def report(self, dollars, as_of, read_at):
         spend.REPORTS["modal"] = spend.Report(dollars, as_of, "a report", read_at=read_at)
+
+    def test_a_session_is_a_row_closed_once_and_a_box_has_one_open_session(self):
+        import sqlite3
+
+        from fsla_devtools.graph import routerdb
+
+        self.log.begin("modal", "modal", "sb-1", "a", "running", 3.6, "a rate")
+        self.now[0] += 60
+        self.log.end("sb-1", "destroyed")
+        db = routerdb.shared(Path(self.tmp.name))
+        row = db.execute("SELECT * FROM sessions").fetchone()
+        self.assertEqual((row["box"], row["kind"], row["ended"] - row["start"], row["why"]), ("sb-1", "running", 60.0,
+                                                                                            "destroyed"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("UPDATE sessions SET ended = ended + 1, why = 'again' WHERE id = ?", (row["id"],))
+        self.log.begin("modal", "modal", "sb-2", "b", "running", 3.6, "a rate")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO sessions (provider, instance, box, kind, start, dph) "
+                       "VALUES ('modal', 'modal', 'sb-2', 'running', 0, 1)")
+
+    def test_the_json_session_log_is_read_once_into_the_table_and_left_as_a_file(self):
+        folder = Path(self.tmp.name) / "old"
+        folder.mkdir()
+        t0 = self.now[0]
+        lines = [{"t": t0, "op": "open", "provider": "modal", "instance": "modal", "box": "sb-1", "name": "a",
+                  "kind": "running", "start": t0, "dph": 3.6, "dph_source": "a rate"},
+                 {"t": t0 + 3600, "op": "close", "box": "sb-1", "kind": "running", "end": t0 + 3600, "why": "gone",
+                  "corrected": "its box is no longer listed"},
+                 {"t": t0 + 3600, "op": "open", "provider": "modal", "instance": "modal", "box": "sb-2", "name": "b",
+                  "kind": "running", "start": t0 + 3600, "dph": 3.6, "dph_source": "a rate"}]
+        (folder / "sessions.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+        log = spend.SessionLog(folder, now=lambda: t0 + 7200)
+        #: an hour closed and an hour open, $3.60 each
+        self.assertAlmostEqual(log.unreported("modal", t0), 7.2, places=3)
+        self.assertEqual((list(log.open), [s["box"] for s in log.closed]), (["sb-2"], ["sb-1"]))
+        self.assertTrue((folder / "sessions.jsonl").exists())
+        self.assertEqual([f["corrected"] for f in spend.corrections(0.0, folder)], ["its box is no longer listed"])
+        again = spend.SessionLog(folder, now=lambda: t0 + 7200)
+        self.assertAlmostEqual(again.unreported("modal", t0), 7.2, places=3)
+
+    def test_each_report_read_is_a_row_and_a_process_with_none_counts_the_spend_from_it(self):
+        class Provider:
+            report_scope = ""
+
+            def reported(self):
+                return spend.Report(12.0, self.at, "a report")
+
+        provider = Provider()
+        provider.at = self.now[0]
+        spend.read("modal", provider, self.now[0])
+        spend.REPORTS.clear()
+        self.assertIsNone(spend.spent("modal", self.settings, self.now[0])[0])
+        self.assertEqual(spend.load_reports(Path(self.tmp.name)), ["modal"])
+        self.assertEqual(spend.spent("modal", self.settings, self.now[0])[0], 12.0)
 
     def test_the_spend_is_the_report_and_the_sessions_since_its_read_less_its_lag(self):
         t0 = self.now[0]
@@ -1295,7 +1349,7 @@ class Spend(unittest.TestCase):
         #: a box of this router listed with no open session gets one, its instance from its label; a box CREATING none
         self.assertEqual((self.log.open["vm-2"]["kind"], self.log.open["vm-2"]["instance"]), ("running", "nebius-2"))
         self.assertNotIn("vm-3", self.log.open)
-        fixes = spend.corrections(0.0, self.log.path)
+        fixes = spend.corrections(0.0, self.log.folder)
         self.assertEqual(len(fixes), 4)
         self.assertTrue(all(f["corrected"] for f in fixes))
         #: held again, nothing more to fix
@@ -1308,11 +1362,11 @@ class Spend(unittest.TestCase):
         self.log.end("old", "destroyed")
         self.log.begin("modal", "modal", "open", "b", "running", 1.0, "a rate")
         self.now[0] = t0 + spend.KEEP_SECS + 60
-        again = spend.SessionLog(self.log.path, now=lambda: self.now[0])
+        again = spend.SessionLog(self.log.folder, now=lambda: self.now[0])
         again.unreported("modal", t0)
         self.assertEqual((list(again.open), [s["box"] for s in again.closed]), (["open"], ["old"]))
         self.assertEqual(again.compact(), 1)
-        third = spend.SessionLog(self.log.path, now=lambda: self.now[0])
+        third = spend.SessionLog(self.log.folder, now=lambda: self.now[0])
         #: the open session keeps counting from its start
         self.assertAlmostEqual(third.unreported("modal", t0), (spend.KEEP_SECS + 60) / 3600, places=3)
         self.assertEqual((list(third.open), third.closed), (["open"], []))

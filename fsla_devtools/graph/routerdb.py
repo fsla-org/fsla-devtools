@@ -14,10 +14,28 @@ Its tables (`SCHEMA`):
   with the longest of its cut runs. The levels (`LEVELS`), most specific first: the command's digest, the target and its
   mnemonic, the mnemonic, the program. The placer loads it into memory after each rebuild (`load`); a placement never
   queries the database.
+- `sessions` and `session_fixes`: THE MONEY'S SESSIONS (fsla_devtools.graph.spend.SessionLog): a row a session of a box
+  billed as running or as stopped, opened with its rate and closed once (a trigger refuses a second close, a unique
+  index a second open session of one box), and a row a fix the poll made to them with why (`spend.corrections`).
+- `spend_reports`: each read of a pool's own report of its spend ever (`spend.read`), answered or not, with when it was
+  read: the spend is counted from it with no router running (`spend.load_reports`).
+- THE JOURNAL, a row a record the router and its box pools write, each its time `t`, its `op`, the columns its readers
+  select by and the whole record (`record`, JSON): `placements` (`place`, `done`, `refused`, `routing_bug`, `reload`:
+  the router's), `plans` (`schedule`, `settle`, `plan_end`, `hold`, `release`: the router's), `groups`
+  (`affinity_lost`: the router's) and `box_events` (`box`, a box's lifecycle, and `start`, a start on demand: the box
+  pools'). Rows past `JOURNAL_KEEP_SECS` are pruned (`prune`). The placer writes its records through `Journal`, a
+  thread of its own, never on a request; a box event is one statement (`append`).
+- `cold_starts`: a row a box start (`fsla_devtools.graph.coldstart`), its one writer the start that made it and the pool
+  that hears its first step end.
+- `meta`: what was imported once (`import_journal`, `import_sessions`).
 """
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
+import sys
+import threading
 from pathlib import Path
 
 #: the database's file in the router's state directory
@@ -34,6 +52,20 @@ ANY = "*"
 #: THE RECENT WINDOW the estimates are taken over, and the samples a level needs in it on one executor
 WINDOW_SECS = 3 * 86400
 MIN_SAMPLES = 3
+#: THE JOURNAL'S RETENTION: the span its two files held under their size bound (`router.LOG_MB` each: twelve days of
+#: records on 2026-12-13), a row older than this pruned; the money's fixes and reports keep `spend.KEEP_SECS`
+JOURNAL_KEEP_SECS = 14 * 86400
+#: the journal's tables, and the table each record kind goes to (an op not named: `placements`)
+PLACEMENTS, PLANS, GROUPS, BOX_EVENTS = "placements", "plans", "groups", "box_events"
+JOURNAL = (PLACEMENTS, PLANS, GROUPS, BOX_EVENTS)
+TABLE_OF = {"place": PLACEMENTS, "done": PLACEMENTS, "refused": PLACEMENTS, "routing_bug": PLACEMENTS,
+            "reload": PLACEMENTS, "schedule": PLANS, "settle": PLANS, "plan_end": PLANS, "hold": PLANS,
+            "release": PLANS, "affinity_lost": GROUPS, "box": BOX_EVENTS, "start": BOX_EVENTS}
+#: each journal table's columns beside `t`, `op` and `record`, each a key of the record
+COLUMNS = {PLACEMENTS: ("operation", "command"), PLANS: ("command",), GROUPS: ("affinity", "command"),
+           BOX_EVENTS: ("event", "provider", "box", "command")}
+#: how often the placer's journal thread writes what was queued (`Journal`)
+JOURNAL_SECS = 0.2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS steps (
@@ -54,6 +86,104 @@ CREATE TABLE IF NOT EXISTS steps (
     cut INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS steps_at ON steps (at);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    instance TEXT NOT NULL,
+    box TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL CHECK (kind IN ('running', 'stopped')),
+    start REAL NOT NULL,
+    dph REAL NOT NULL CHECK (dph > 0),
+    dph_source TEXT NOT NULL DEFAULT '',
+    ended REAL,
+    why TEXT,
+    CHECK ((ended IS NULL) = (why IS NULL)),
+    CHECK (ended IS NULL OR ended >= start)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_one_open ON sessions (box) WHERE ended IS NULL;
+CREATE TRIGGER IF NOT EXISTS sessions_closed_once BEFORE UPDATE ON sessions WHEN OLD.ended IS NOT NULL
+BEGIN
+    SELECT RAISE(ABORT, 'a session is closed once');
+END;
+CREATE TABLE IF NOT EXISTS session_fixes (
+    id INTEGER PRIMARY KEY,
+    t REAL NOT NULL,
+    op TEXT NOT NULL CHECK (op IN ('open', 'close')),
+    provider TEXT NOT NULL,
+    box TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    why TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_fixes_t ON session_fixes (t);
+CREATE TABLE IF NOT EXISTS spend_reports (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    read_at REAL NOT NULL,
+    dollars REAL,
+    as_of REAL,
+    source TEXT NOT NULL,
+    why TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS spend_reports_kind ON spend_reports (kind, read_at);
+CREATE TABLE IF NOT EXISTS placements (
+    id INTEGER PRIMARY KEY,
+    t REAL NOT NULL,
+    op TEXT NOT NULL,
+    operation TEXT,
+    command TEXT,
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS placements_t ON placements (t);
+CREATE INDEX IF NOT EXISTS placements_command ON placements (command, id);
+CREATE TABLE IF NOT EXISTS plans (
+    id INTEGER PRIMARY KEY,
+    t REAL NOT NULL,
+    op TEXT NOT NULL,
+    command TEXT,
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS plans_t ON plans (t);
+CREATE INDEX IF NOT EXISTS plans_op ON plans (op, id);
+CREATE TABLE IF NOT EXISTS groups (
+    id INTEGER PRIMARY KEY,
+    t REAL NOT NULL,
+    op TEXT NOT NULL,
+    affinity TEXT,
+    command TEXT,
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS groups_t ON groups (t);
+CREATE TABLE IF NOT EXISTS box_events (
+    id INTEGER PRIMARY KEY,
+    t REAL NOT NULL,
+    op TEXT NOT NULL,
+    event TEXT,
+    provider TEXT,
+    box TEXT,
+    command TEXT,
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS box_events_t ON box_events (t);
+CREATE TABLE IF NOT EXISTS cold_starts (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    instance TEXT NOT NULL,
+    box TEXT,
+    kind TEXT NOT NULL,
+    release TEXT NOT NULL,
+    asked REAL NOT NULL,
+    billing_began REAL,
+    ready REAL,
+    first_step REAL,
+    outcome TEXT
+);
+CREATE INDEX IF NOT EXISTS cold_starts_kind ON cold_starts (provider, kind, release, id);
 CREATE TABLE IF NOT EXISTS estimates (
     level TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -184,5 +314,227 @@ def import_history(db: sqlite3.Connection, legacy: Path) -> int:
     return len(rows)
 
 
-__all__ = ["ANY", "BUSY_SECS", "CUT", "DIGEST", "LEVELS", "MIN_SAMPLES", "MNEMONIC", "NAME", "PROGRAM", "STEP_COLUMNS",
-           "TARGET", "WINDOW_SECS", "connect", "import_history", "insert_steps", "load", "path", "rebuild"]
+_local = threading.local()
+
+
+def shared(folder: Path) -> sqlite3.Connection:
+    """This thread's connection to the database in `folder`, made once a thread and a process (`connect`): what a
+    writer of one statement and a reader use."""
+    key = (os.getpid(), str(Path(folder).resolve()))
+    found = getattr(_local, "dbs", None)
+    if found is None or found[0] != os.getpid():
+        found = _local.dbs = (os.getpid(), {})
+    db = found[1].get(key)
+    if db is None:
+        db = found[1][key] = connect(folder)
+    return db
+
+
+def journal_row(op: str, record: dict, t: float) -> tuple[str, dict]:
+    """The journal's table of a record of kind `op` (`TABLE_OF`) and its row: its time, its op, the columns its readers
+    select by (`COLUMNS`) and the whole record."""
+    table = TABLE_OF.get(op, PLACEMENTS)
+    row = {"t": round(t, 1), "op": op, **{c: _text(record.get(c)) for c in COLUMNS[table]},
+           "record": json.dumps({"t": round(t, 1), "op": op, **record}, default=str)}
+    return table, row
+
+
+def _text(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
+def _insert(db: sqlite3.Connection, table: str, rows: list[dict]) -> None:
+    names = ("t", "op", *COLUMNS[table], "record")
+    db.executemany(f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join(':' + n for n in names)})", rows)
+
+
+def append(folder: Path, op: str, record: dict, t: float) -> None:
+    """One record into its journal table, one statement (a box event, from whichever process writes it)."""
+    table, row = journal_row(op, record, t)
+    _insert(shared(folder), table, [row])
+
+
+class Journal:
+    """THE PLACER'S JOURNAL WRITER: a record is queued in memory (`put`, on the request's path, under no lock of the
+    database's) and a thread of its own writes what was queued every `JOURNAL_SECS`, one transaction a batch, so a
+    request never waits on the database. A write that fails keeps its rows for the next and says so once."""
+
+    def __init__(self, folder: Path, now=None):
+        import time
+
+        self.folder, self.now = Path(folder), now or time.time
+        self.queued: list[tuple[str, dict]] = []
+        self.lock = threading.Lock()
+        self.woken = threading.Event()
+        self.failed = False
+        self.thread: threading.Thread | None = None
+
+    def put(self, op: str, record: dict) -> None:
+        with self.lock:
+            self.queued.append(journal_row(op, record, self.now()))
+        if self.thread is None:
+            self.flush()
+
+    def start(self) -> None:
+        """Its thread (a served placer's): until then each record is written as it is put (a test's placer)."""
+        self.thread = threading.Thread(target=self._run, daemon=True, name="placer journal")
+        self.thread.start()
+
+    def _run(self) -> None:
+        while True:
+            self.woken.wait(JOURNAL_SECS)
+            self.woken.clear()
+            self.flush()
+
+    def flush(self) -> None:
+        with self.lock:
+            rows, self.queued = self.queued, []
+        if not rows:
+            return
+        try:
+            db = shared(self.folder)
+            with _transaction(db):
+                for table in JOURNAL:
+                    mine = [row for t, row in rows if t == table]
+                    if mine:
+                        _insert(db, table, mine)
+            self.failed = False
+        except sqlite3.Error as unwritten:
+            with self.lock:
+                self.queued[:0] = rows
+            if not self.failed:
+                self.failed = True
+                print(f"placer: the journal unwritten, kept to write again ({unwritten})", file=sys.stderr, flush=True)
+
+
+def records(folder: Path, tables: tuple[str, ...] = JOURNAL, ops: tuple[str, ...] = (), after: dict | None = None,
+            command: str | None = None, db: sqlite3.Connection | None = None) -> list[dict]:
+    """THE JOURNAL READ: the records of `tables` (only `ops` where named, only those naming `command` where named; a
+    box event is never cut by its command), after the row ids `after` holds by table (and `after` moved on to the last
+    read), in time order (a table's own order among equal times)."""
+    db = db or shared(folder)
+    out = []
+    for rank, table in enumerate(tables):
+        where, args = ["id > ?"], [int((after or {}).get(table, 0))]
+        if ops:
+            where.append(f"op IN ({', '.join('?' * len(ops))})")
+            args += list(ops)
+        if command is not None and table != BOX_EVENTS:
+            where.append("command = ?")
+            args.append(command)
+        rows = db.execute(f"SELECT id, t, record FROM {table} WHERE {' AND '.join(where)} ORDER BY id", args).fetchall()
+        for row in rows:
+            try:
+                out.append((float(row["t"]), rank, int(row["id"]), json.loads(row["record"])))
+            except ValueError:
+                continue
+        if rows and after is not None:
+            after[table] = int(rows[-1]["id"])
+    return [r for *_, r in sorted(out, key=lambda x: x[:3])]
+
+
+def last_ids(folder: Path, tables: tuple[str, ...] = JOURNAL) -> dict[str, int]:
+    """Each table's last row id now: where a reader that wants only what comes next begins."""
+    db = shared(folder)
+    return {t: int(db.execute(f"SELECT COALESCE(MAX(id), 0) FROM {t}").fetchone()[0]) for t in tables}
+
+
+def prune(db: sqlite3.Connection, now: float, keep_secs: float = JOURNAL_KEEP_SECS) -> int:
+    """The journal's rows older than its retention deleted (one statement a table); the rows deleted."""
+    gone = 0
+    for table in JOURNAL:
+        gone += db.execute(f"DELETE FROM {table} WHERE t < ?", (now - keep_secs,)).rowcount
+    return gone
+
+
+def _imported(db: sqlite3.Connection, key: str) -> bool:
+    return db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone() is not None
+
+
+def import_journal(folder: Path, now: float, db: sqlite3.Connection | None = None) -> int:
+    """THE JOURNAL BEFORE THE DATABASE: once (`meta`'s `journal_imported`), the placer's log files
+    (`placements.jsonl.1`, then `placements.jsonl`) read into their tables, each record within the retention, in one
+    transaction; the files are left as they are. The rows imported."""
+    db = db or shared(folder)
+    folder = Path(folder)
+    with _transaction(db):
+        if _imported(db, "journal_imported"):
+            return 0
+        batch: dict[str, list[dict]] = {}
+        count = 0
+        for part in (folder / "placements.jsonl.1", folder / "placements.jsonl"):
+            try:
+                f = open(part, "rb")  # noqa: SIM115 -- read whole below
+            except OSError:
+                continue
+            with f:
+                for line in f:
+                    try:
+                        record = json.loads(line)
+                        t, op = float(record.pop("t")), str(record.pop("op"))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+                    if t < now - JOURNAL_KEEP_SECS:
+                        continue
+                    table, row = journal_row(op, record, t)
+                    batch.setdefault(table, []).append(row)
+                    count += 1
+                    if len(batch[table]) >= 10000:
+                        _insert(db, table, batch.pop(table))
+        for table, rows in batch.items():
+            _insert(db, table, rows)
+        db.execute("INSERT INTO meta (key, value) VALUES ('journal_imported', ?)", (str(now),))
+        return count
+
+
+def import_sessions(folder: Path, now: float, db: sqlite3.Connection | None = None) -> int:
+    """THE SESSION LOG BEFORE THE DATABASE: once (`meta`'s `sessions_imported`), `sessions.jsonl` read into `sessions`
+    (each open line a row, its close line its end) and its corrected lines into `session_fixes`; the file is left. The
+    sessions imported."""
+    db = db or shared(folder)
+    with _transaction(db):
+        if _imported(db, "sessions_imported"):
+            return 0
+        try:
+            lines = (Path(folder) / "sessions.jsonl").read_text().splitlines()
+        except OSError:
+            lines = []
+        opened: dict[str, int] = {}
+        count = 0
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("op") == "open" and float(r.get("dph") or 0) > 0:
+                if r["box"] in opened:
+                    db.execute("UPDATE sessions SET ended = ?, why = ? WHERE id = ?",
+                               (max(float(r["start"]), _start_of(db, opened[r["box"]])), "opened again",
+                                opened.pop(r["box"])))
+                opened[r["box"]] = db.execute(
+                    "INSERT INTO sessions (provider, instance, box, name, kind, start, dph, dph_source) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (r["provider"], r.get("instance") or r["provider"], r["box"], r.get("name") or "", r["kind"],
+                     float(r["start"]), float(r["dph"]), r.get("dph_source") or "")).lastrowid
+                count += 1
+            elif r.get("op") == "close" and r.get("box") in opened:
+                sid = opened.pop(r["box"])
+                db.execute("UPDATE sessions SET ended = ?, why = ? WHERE id = ?",
+                           (max(float(r["end"]), _start_of(db, sid)), str(r.get("why") or ""), sid))
+            if r.get("corrected") and r.get("op") in ("open", "close"):
+                db.execute("INSERT INTO session_fixes (t, op, provider, box, kind, why) VALUES (?, ?, ?, ?, ?, ?)",
+                           (float(r.get("t") or 0), r["op"], str(r.get("provider") or ""), str(r.get("box")),
+                            str(r.get("kind") or ""), str(r["corrected"])))
+        db.execute("INSERT INTO meta (key, value) VALUES ('sessions_imported', ?)", (str(now),))
+        return count
+
+
+def _start_of(db: sqlite3.Connection, sid: int) -> float:
+    return float(db.execute("SELECT start FROM sessions WHERE id = ?", (sid,)).fetchone()[0])
+
+
+__all__ = ["ANY", "BOX_EVENTS", "BUSY_SECS", "COLUMNS", "CUT", "DIGEST", "GROUPS", "JOURNAL", "JOURNAL_KEEP_SECS",
+           "JOURNAL_SECS", "LEVELS", "MIN_SAMPLES", "MNEMONIC", "NAME", "PLACEMENTS", "PLANS", "PROGRAM", "STEP_COLUMNS",
+           "TABLE_OF", "TARGET", "WINDOW_SECS", "Journal", "append", "connect", "import_history", "import_journal",
+           "import_sessions", "insert_steps", "journal_row", "last_ids", "load", "path", "prune", "rebuild", "records",
+           "shared"]

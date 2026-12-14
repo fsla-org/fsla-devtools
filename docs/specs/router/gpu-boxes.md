@@ -222,9 +222,12 @@ budget should be actual dollars"):
   at that call: the windows read before it stay kept, the report counts as failed, and no call is made for
   `box_modal.BACKOFF_SECS` (30 minutes, doubled at each refusal in a row to 4 hours, kept in the same file so a restart
   does not ask sooner), the report's reason saying when the next read is. A report that fails after one that answered
-  leaves the one that answered.
-- **unreported** is what the router's SESSION LOG (`router/sessions.jsonl`, `spend.SessionLog`; Blake's amendment of
-  2026-12-10) counts that the report may not hold yet: each session's dollars an hour over its overlap with the time
+  leaves the one that answered. Each read is a row of the database's `spend_reports` with when it was read, so the
+  spend is counted with no router running: `bazel --gpu status`, where no router answers, prints each pool's from the
+  last reads and the sessions (`gpu.spend_status`).
+- **unreported** is what the router's SESSION LOG (the `sessions` table of the router's database, `router/router.db`,
+  `spend.SessionLog`; Blake's amendment of 2026-12-10: a row a session, opened once and closed once, the poll's fixes
+  rows of `session_fixes` with why) counts that the report may not hold yet: each session's dollars an hour over its overlap with the time
   since the report's read less the entry's `report_lag_secs` (or since the report's own end, where earlier). The overlap
   may count a span the report already holds, at most `report_lag_secs` at a box's rate (about $4 for a Nebius box):
   the safe side (Blake, 2026-12-10: "Ok").

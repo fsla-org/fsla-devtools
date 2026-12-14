@@ -9,7 +9,9 @@ more. A start (`refuse`), and a step the placer would place on a box (fsla_devto
     reported + unreported + held + worst > cap
 - `reported`: the provider's own report of its total ever (`Provider.reported`: Nebius's contract export before tax,
   Modal's workspace report before credits), read off the dispatch path every entry's `report_secs` by the router's box
-  controller (`read`, fsla_devtools.graph.boxctl) and kept in this process's memory (`REPORTS`) with when it was read;
+  controller (`read`, fsla_devtools.graph.boxctl) and kept in this process's memory (`REPORTS`) with when it was read,
+  and each read a row of the router's database's `spend_reports` (fsla_devtools.graph.routerdb), so a process with no
+  report of its own -- `bazel --gpu status` with no router running -- counts from the last read there (`load_reports`);
 - `unreported`: the session log's dollars the report does not hold yet: each session's dollars an hour over its overlap
   with (the read less the entry's `report_lag_secs`, or the report's own end where that is earlier, now] -- a span the
   report may already hold is counted again, at most `report_lag_secs` at a box's rate: the safe side;
@@ -19,21 +21,23 @@ An entry with no cap refuses, as does one whose report was never read or never a
 `billing_contract` among them): a box is rented against a known spend. A report that fails after one that answered
 leaves the one that answered (its window grows with the time since it was read, so nothing goes uncounted).
 
-THE SESSION LOG (`SessionLog`, `router/sessions.jsonl` in the router's state directory; Blake's amendment of 2026-12-10:
-the one persisted fact a box's life leaves): append-only, its one writer the router's process. An `open` line
+THE SESSION LOG (`SessionLog`, the `sessions` table of the router's database, `router/router.db` in its state
+directory; Blake's amendment of 2026-12-10: the one persisted fact a box's life leaves). A session is a row
 `{provider, instance, box, name, kind, start, dph, dph_source}` -- `running` when the box reads RUNNING, where its billing
-begins, at its price of a running hour; `stopped` at its disk's (a Nebius box's) -- and a `close` line `{box, end, why}`
-at our stop, our destroy and the box gone. AT EACH POLL AND AT THE ROUTER'S BOOT the log is held to the provider's listing
+begins, at its price of a running hour; `stopped` at its disk's (a Nebius box's) -- opened by one insert and closed once
+by one update (`ended`, `why`) at our stop, our destroy and the box gone: the table refuses a second close and a second
+open session of one box. AT EACH POLL AND AT THE ROUTER'S BOOT the log is held to the provider's listing
 (`SessionLog.hold`): a session open for a box the listing lacks, which the provider's status read confirms gone, is
 closed; one whose box lists in the other state is closed and the other opened; a box of this router the listing has with
-no open session gets one opened now. Each fix is a line with `corrected` (why) and a line in the router's log, and
-`bazel --gpu boxes` shows the day's (`corrections`): never silent, wrong by one poll at most. Its one reader is
-`unreported`. At the boot it is compacted to the sessions open or ended within `KEEP_SECS`.
+no open session gets one opened now. Each fix is a row of its own in `session_fixes` (why) and a line in the router's
+log, and `bazel --gpu boxes` shows the day's (`corrections`): never silent, wrong by one poll at most. Its one reader is
+`unreported`, from the sessions this process loaded once. At the boot the sessions ended past `KEEP_SECS` are deleted.
+The JSON log of before (`router/sessions.jsonl`) is read once into the table (`routerdb.import_sessions`) and left as a
+file.
 """
 from __future__ import annotations
 
-import json
-import os
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -41,9 +45,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-#: the session log's file, in the router's state directory
-LOG_NAME = "sessions.jsonl"
-#: the sessions the boot's compaction keeps: those open, or ended within this (a week: past any report's lag)
+#: the sessions the boot's compaction keeps: those open, or ended within this (a week: past any report's lag); and the
+#: fixes and the reports' reads kept as long
 KEEP_SECS = 7 * 86400
 #: the provider's states a session is opened for (a box billed as running, or for its disk alone)
 RUNNING, STOPPED = "RUNNING", "STOPPED"
@@ -81,61 +84,69 @@ def rates(provider: Any) -> tuple[float, float, str]:
 
 
 class SessionLog:
-    """THE SESSION LOG (the module's docstring): the open sessions by box, the closed ones, and the file they are kept
-    in, loaded once; every method holds its lock."""
+    """THE SESSION LOG (the module's docstring): the open sessions by box and the closed ones, loaded once from the
+    router's database in `folder` (the router's state directory by default) and written through to it; every method
+    holds its lock."""
 
-    def __init__(self, path: Path | None = None, now: Callable[[], float] = time.time):
-        self._path, self.now = path, now
+    def __init__(self, folder: Path | None = None, now: Callable[[], float] = time.time):
+        self._folder, self.now = folder, now
         self.lock = threading.RLock()
         self.open: dict[str, dict] = {}
         self.closed: list[dict] = []
-        #: the file the sessions in memory were read from (a router's state directory moved: read again)
+        #: the folder the sessions in memory were read from (a router's state directory moved: read again)
         self.loaded: Path | None = None
 
     @property
-    def path(self) -> Path:
-        if self._path is None:
+    def folder(self) -> Path:
+        if self._folder is None:
             from fsla_devtools.graph import router
 
-            return router.state_dir() / LOG_NAME
-        return self._path
+            return router.state_dir()
+        return self._folder
+
+    def _db(self) -> sqlite3.Connection:
+        from fsla_devtools.graph import routerdb
+
+        return routerdb.shared(self.folder)
 
     def _load(self) -> None:
-        path = self.path
-        if self.loaded == path:
-            return
-        self.loaded, self.open, self.closed = path, {}, []
-        try:
-            lines = self.path.read_text().splitlines()
-        except OSError:
-            return
-        for line in lines:
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if record.get("op") == "open":
-                self.open[record["box"]] = record
-            elif record.get("op") == "close" and record.get("box") in self.open:
-                self.closed.append({**self.open.pop(record["box"]), "end": record["end"]})
+        from fsla_devtools.graph import routerdb
 
-    def _append(self, record: dict) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a") as f:
-            f.write(json.dumps({"t": round(self.now(), 1), **record}) + "\n")
+        folder = self.folder
+        if self.loaded == folder:
+            return
+        routerdb.import_sessions(folder, self.now())
+        self.loaded, self.open, self.closed = folder, {}, []
+        for row in self._db().execute("SELECT * FROM sessions ORDER BY id"):
+            session = {k: row[k] for k in ("id", "provider", "instance", "box", "name", "kind", "start", "dph",
+                                           "dph_source")}
+            if row["ended"] is None:
+                self.open[row["box"]] = session
+            else:
+                self.closed.append({**session, "end": row["ended"]})
+
+    def _fix(self, op: str, provider: str, box: str, kind: str, why: str | None) -> None:
+        if why:
+            self._db().execute("INSERT INTO session_fixes (t, op, provider, box, kind, why) VALUES (?, ?, ?, ?, ?, ?)",
+                               (round(self.now(), 1), op, provider, box, kind, why))
 
     def _open(self, provider: str, instance: str, box: str, name: str, kind: str, dph: float, source: str,
               start: float, corrected: str | None) -> None:
-        record = {"op": "open", "provider": provider, "instance": instance, "box": box, "name": name, "kind": kind,
-                  "start": round(start, 1), "dph": round(dph, 4), "dph_source": source,
-                  **({"corrected": corrected} if corrected else {})}
-        self._append(record)
+        record = {"provider": provider, "instance": instance, "box": box, "name": name, "kind": kind,
+                  "start": round(start, 1), "dph": round(dph, 4), "dph_source": source}
+        record["id"] = self._db().execute(
+            "INSERT INTO sessions (provider, instance, box, name, kind, start, dph, dph_source) "
+            "VALUES (:provider, :instance, :box, :name, :kind, :start, :dph, :dph_source)", record).lastrowid
+        self._fix("open", provider, box, kind, corrected)
         self.open[box] = record
 
     def _close(self, box: str, why: str, end: float, corrected: str | None = None) -> None:
-        session = self.open.pop(box)
-        self._append({"op": "close", "box": box, "kind": session["kind"], "end": round(end, 1), "why": why,
-                      **({"corrected": corrected} if corrected else {})})
+        session = self.open[box]
+        end = max(round(end, 1), float(session["start"]))
+        self._db().execute("UPDATE sessions SET ended = ?, why = ? WHERE id = ? AND ended IS NULL",
+                           (end, why, session["id"]))
+        self.open.pop(box)
+        self._fix("close", session["provider"], box, session["kind"], corrected)
         self.closed.append({**session, "end": end})
 
     def begin(self, provider: str, instance: str, box: str, name: str, kind: str, dph: float, source: str,
@@ -179,24 +190,18 @@ class SessionLog:
             return round(total, 4)
 
     def compact(self, now: float | None = None) -> int:
-        """The file rewritten to the sessions open or ended within `KEEP_SECS` (the boot's), through a renamed temporary
-        file; how many were dropped."""
+        """The sessions ended past `KEEP_SECS` deleted (the boot's), with the fixes and the reports' reads as old; how
+        many sessions were dropped."""
         now = self.now() if now is None else now
         with self.lock:
             self._load()
-            kept = [s for s in self.closed if float(s["end"]) > now - KEEP_SECS]
-            dropped = len(self.closed) - len(kept)
-            lines = []
-            for s in kept:
-                lines.append({"op": "open", **{k: v for k, v in s.items() if k not in ("op", "end")}})
-                lines.append({"op": "close", "box": s["box"], "kind": s["kind"], "end": round(float(s["end"]), 1),
-                              "why": "kept by the boot's compaction"})
-            lines += list(self.open.values())
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-            tmp.write_text("".join(json.dumps(line) + "\n" for line in lines))
-            tmp.replace(self.path)
-            self.closed = kept
+            db = self._db()
+            dropped = db.execute("DELETE FROM sessions WHERE ended IS NOT NULL AND ended <= ?",
+                                 (now - KEEP_SECS,)).rowcount
+            db.execute("DELETE FROM session_fixes WHERE t < ?", (now - KEEP_SECS,))
+            db.execute("DELETE FROM spend_reports WHERE read_at < ? AND id NOT IN "
+                       "(SELECT MAX(id) FROM spend_reports GROUP BY kind, dollars IS NULL)", (now - KEEP_SECS,))
+            self.closed = [s for s in self.closed if float(s["end"]) > now - KEEP_SECS]
             return dropped
 
     def hold(self, provider: str, listed: list[dict], *, confirm_gone: Callable[[str, str], bool],
@@ -240,21 +245,18 @@ class SessionLog:
 LOG = SessionLog()
 
 
-def corrections(since: float, path: Path | None = None) -> list[dict]:
-    """The session log's fixes (`corrected` lines) since `since`, read from its file (`bazel --gpu boxes`)."""
+def corrections(since: float, folder: Path | None = None) -> list[dict]:
+    """The session log's fixes since `since`, from the router's database (`bazel --gpu boxes`): each `t`, `op`, `kind`,
+    `box`, `provider` and `corrected` (why)."""
+    from fsla_devtools.graph import routerdb
+
     try:
-        lines = (path or LOG.path).read_text().splitlines()
-    except OSError:
+        rows = routerdb.shared(folder or LOG.folder).execute(
+            "SELECT t, op, provider, box, kind, why FROM session_fixes WHERE t >= ? ORDER BY id", (since,)).fetchall()
+    except sqlite3.Error:
         return []
-    out = []
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if record.get("corrected") and float(record.get("t") or 0) >= since:
-            out.append(record)
-    return out
+    return [{"t": r["t"], "op": r["op"], "provider": r["provider"], "box": r["box"], "kind": r["kind"],
+             "corrected": r["why"]} for r in rows]
 
 
 def read(kind: str, provider: Any, now: float | None = None) -> Report:
@@ -271,7 +273,39 @@ def read(kind: str, provider: Any, now: float | None = None) -> Report:
     else:
         REPORTS[kind] = found
         FAILED.pop(kind, None)
+    try:
+        from fsla_devtools.graph import routerdb
+
+        routerdb.shared(LOG.folder).execute(
+            "INSERT INTO spend_reports (kind, read_at, dollars, as_of, source, why, scope) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (kind, found.read_at, found.dollars, found.as_of, found.source, found.why, found.scope))
+    except sqlite3.Error as unwritten:
+        print(f"spend: {kind}'s report not written to the router's database ({unwritten})", flush=True)
     return found
+
+
+def load_reports(folder: Path | None = None) -> list[str]:
+    """Each pool's last report read (`spend_reports`) into this process's `REPORTS` and `FAILED` where it holds none of
+    its own -- a process with no router's memory (`bazel --gpu status` with no router running); the kinds loaded."""
+    from fsla_devtools.graph import routerdb
+
+    loaded = []
+    rows = routerdb.shared(folder or LOG.folder).execute(
+        "SELECT * FROM spend_reports WHERE id IN (SELECT MAX(id) FROM spend_reports GROUP BY kind, dollars IS NULL) "
+        "ORDER BY id").fetchall()
+    for row in rows:
+        kind = row["kind"]
+        if kind in REPORTS or (row["dollars"] is None and kind in FAILED):
+            continue
+        found = Report(row["dollars"], row["as_of"], row["source"], row["why"], row["read_at"], row["scope"])
+        if found.dollars is None:
+            FAILED[kind] = found
+        else:
+            REPORTS[kind] = found
+        loaded.append(kind)
+    for kind in {k for k in FAILED if k in REPORTS and FAILED[k].read_at < REPORTS[k].read_at}:
+        FAILED.pop(kind)
+    return loaded
 
 
 def members(kind: str, settings: dict) -> list[str]:
@@ -336,5 +370,5 @@ def summary(kind: str, settings: dict, now: float | None = None) -> str:
     return f"{kind}: " + (f"${room:.2f} left: {how}" if room is not None else f"nothing can be spent: {how}")
 
 
-__all__ = ["FAILED", "KEEP_SECS", "LOG", "LOG_NAME", "MEMBERS", "REPORTS", "Report", "SessionLog", "corrections", "left",
-           "members", "rates", "read", "refuse", "spent", "summary"]
+__all__ = ["FAILED", "KEEP_SECS", "LOG", "MEMBERS", "REPORTS", "Report", "SessionLog", "corrections", "left",
+           "load_reports", "members", "rates", "read", "refuse", "spent", "summary"]

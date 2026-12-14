@@ -136,7 +136,7 @@ class _Placement(unittest.TestCase):
         for kind in ("modal", "nebius"):
             self.spent(kind, 0.0)
         self.addCleanup(spend.REPORTS.clear)
-        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root / "sessions.jsonl"))
+        logged = mock.patch.object(spend, "LOG", spend.SessionLog(self.root))
         logged.start()
         self.addCleanup(logged.stop)
         self.states: dict[str, tuple[dict | None, bool]] = {}

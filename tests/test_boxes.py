@@ -155,7 +155,7 @@ class Hold(_Box):
         box = {"created": now - 600, "running_since": now - 600, "running_secs": 0.0}
         settings = boxes.filled(boxes.schemas()["nebius"], self.settings())
         clock = [now - 600]
-        log = spend.SessionLog(self.root / "sessions.jsonl", now=lambda: clock[0])
+        log = spend.SessionLog(self.root, now=lambda: clock[0])
         with mock.patch.object(spend, "LOG", log), mock.patch.dict(spend.REPORTS, clear=True):
             #: its $10 cap, nothing reported spent: the lifetime's 20 minutes left bind
             spend.REPORTS["nebius"] = spend.Report(0.0, now - 600, "a report", read_at=now - 600)
@@ -1131,7 +1131,7 @@ class Poll(unittest.TestCase):
         events = []
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        log = spend.SessionLog(Path(folder.name) / "sessions.jsonl")
+        log = spend.SessionLog(Path(folder.name))
         log.begin("nebius", "nebius", "a", "n-a", "stopped", 0.02, "a rate")
         for seen, calls, code in (("RUNNING", 0, 1), ("STOPPED", 1, 0)):
             prov = Prov(seen)
