@@ -228,6 +228,21 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.call("src/carry/carry.cuh", agent="a1"), "")
         self.assertIn("kernels/uniform-switch", self.call("src/carry/carry.cuh", session="s2"))
 
+    def test_a_subagent_gets_one_line_a_doc_with_its_path_and_the_main_thread_the_full_text(self):
+        main = self.call("src/carry/carry.cuh")
+        self.assertIn("uniform_switch(arm, ...)", main)
+        agent = self.call("src/carry/carry.cuh", agent="a1")
+        self.assertIn("rule kernels/uniform-switch: Every CTA-uniform", agent)
+        self.assertIn("(docs/rules/kernels/uniform-switch.md)", agent)
+        self.assertIn("spec carry/launch: The carry launches", agent)
+        self.assertIn("(docs/specs/carry/launch.md)", agent)
+        self.assertIn("the full text is at the path", agent)
+        self.assertNotIn("uniform_switch(arm, ...)", agent)
+        self.assertNotIn("latency hiding is the kernel's job", agent)
+        self.assertNotIn("(enforced by", agent)
+        #: a doc's line is shown once to an agent
+        self.assertEqual(self.call("src/carry/carry.cuh", agent="a1"), "")
+
     def test_a_compaction_shows_them_again(self):
         self.assertTrue(self.call("src/carry/carry.cuh"))
         self.assertTrue(self.call("src/carry/carry.cuh", agent="a1"))
