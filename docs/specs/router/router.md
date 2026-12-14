@@ -312,7 +312,8 @@ desk an executor of 8 slots and the Nebius box running Bazel's host platform too
 BuildBuddy and a box already up); the desk, BuildBuddy and the box declaring the reach table's reads and writes. `modal/readers/router.json` is a router of Modal and
 Nebius beside BuildBuddy's cache (Modal reading its `volume`, then `ssd`, then `buildbuddy`). `box/readers/router.json` is a router
 of Nebius boxes alone: two pools of one account, an H100 pool for a shared and an exclusive H100 platform and a B200 pool
-(`nebius-b200`, its own project, image and pricing policy) for a shared and an exclusive B200 platform (`sm_100a`, card `b200`) ([GPU boxes](gpu-boxes.md#gpu-boxes)).
+(`nebius-b200`, its own project, image and pricing policy) for a shared and an exclusive B200 platform (`sm_100a`, card `b200`; no `gpu_clock_lock`, no default clock level being
+known for the B200, which the recording reads) ([GPU boxes](gpu-boxes.md#gpu-boxes)).
 
 ## Why
 

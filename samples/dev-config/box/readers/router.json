@@ -29,6 +29,6 @@
     {"name": "b200", "arch": "sm_100a", "backend": "executor", "grants": [], "card": "b200",
      "exec_properties": {"gpu_slots": "1"}},
     {"name": "b200_exclusive", "arch": "sm_100a", "backend": "executor", "card": "b200",
-     "grants": ["gpu_counters", "gpu_clock_lock", "gpu_exclusive"], "exec_properties": {"gpu_slots": "4"}}
+     "grants": ["gpu_counters", "gpu_exclusive"], "exec_properties": {"gpu_slots": "4"}}
   ]
 }
