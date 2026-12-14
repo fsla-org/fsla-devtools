@@ -85,9 +85,7 @@ keeps the steps' durations in memory (`History`, written at most every `HISTORY_
 """
 from __future__ import annotations
 
-import bisect
 import contextlib
-import itertools
 import json
 import os
 import socketserver
@@ -102,7 +100,16 @@ from typing import Any
 
 from fsla_devtools import config
 from fsla_devtools.agent import server as _server
-from fsla_devtools.graph import spend
+from fsla_devtools.graph import providers, queue, spend
+from fsla_devtools.graph.providers import BUILDBUDDY, DESK, HERE, KEY_SECS, Ask, Option, Reserved, Step, StepEnded
+from fsla_devtools.graph.queue import (
+    MEMORY_UNIT_MB,
+    Held,
+    card_key,
+    card_key_of,
+    overdue_ends,
+    queue_wait,
+)
 
 #: a step's timeout where the router gives none: a test's is REAPI's Action.timeout; a device action's its exec property
 #: `action_timeout_s` (fsla_devtools.graph.router.TIMEOUT: Bazel 9.3.1 drops a build action's timeout requirement)
@@ -188,14 +195,9 @@ DRAIN_SLACK_SECS = 60
 #: inside a drain of drain.log: 13:07, 13:19, 13:57, 14:10), and while a command's GPU steps wait in its batch (`_batch`, up
 #: to `HOLD_MAX_SECS`); an answer is otherwise from memory in well under a ms
 PLACE_ANSWER_SECS = max(DRAIN_SECS + DRAIN_SLACK_SECS, HOLD_MAX_SECS) + 30
-#: THE SPEED OF THE DISPATCH PATH: a key file's row is read again after this many seconds, and the steps' durations are
-#: written at most this often
-KEY_SECS = 10
+#: THE SPEED OF THE DISPATCH PATH: the steps' durations are written at most this often (a key file's row is read again
+#: after `providers.KEY_SECS`)
 HISTORY_WRITE_SECS = 5
-#: the executors that are no box: the desk (its one worker, its cards in it) and BuildBuddy
-#: (fsla_devtools.graph.router.placed)
-DESK, BUILDBUDDY = "desk", "buildbuddy"
-HERE = (DESK, BUILDBUDDY)
 #: THE EXIT OF A STEP ITS WORKER REFUSED BEFORE IT RAN (fsla_devtools.agent.server.REFUSED, every action's entrypoint): a
 #: need its machine can never grant, a routing bug (`Placer.done`)
 REFUSED_EXIT = _server.REFUSED
@@ -209,89 +211,6 @@ CPU_CLASS = "cpu:"
 GPU_CLASS = "gpu:"
 #: a Unix socket's path is at most this long
 SOCKET_MAX = 107
-#: A DESK WORKER'S MEMORY is counted in these, as its slots are (its part of the machine's memory budget is whole ones:
-#: fsla_devtools.graph.build_limit.UNIT_MB, which a test holds this to)
-MEMORY_UNIT_MB = 256
-
-
-@dataclass
-class Option:
-    """One provider's answer to one step: whether it takes it and why not, and its cost."""
-
-    scheduler: str
-    kind: str
-    ok: bool = False
-    why: str = ""
-    warm: bool = False
-    #: the start this step would wait for, seconds (0 warm), and its billed part (0 where another step began it)
-    start_wait: float = 0.0
-    #: the start the wait is of (`_start_estimate`): its kind (`boxes.START_KINDS`)
-    start_kind: str = ""
-    start_billed: float = 0.0
-    #: the wait for a slot that fits it, after the worker is ready
-    queue_wait: float = 0.0
-    #: the operations placed on its executor that its queue counts (a box's: the log's evidence of what holds it)
-    queued: list = field(default_factory=list)
-    queued_total: int = 0
-    #: a warm box that ends before the step would: a fresh one replaces it
-    replace: bool = False
-    #: the desk's card a GPU step queues on (`router.desk_gpus`' index: the serving card that frees first), else -1
-    card: int = -1
-    #: where the step's expected run fits the box's life and its timeout does not: when the box's end kills it (its end
-    #: less `boxes.END_MARGIN_SECS`), else 0
-    cut_at: float = 0.0
-    #: THE DATA MOVEMENT: the inputs its reads lack (the fork's survey), the copy's seconds and its transfer's money
-    absent_bytes: int = 0
-    transfer: float = 0.0
-    transfer_money: float = 0.0
-    #: a warm box: how long the step extends its life past its idle end (the marginal money's seconds)
-    extends: float = 0.0
-    expected: float = 0.0
-    price_dph: float = 0.0
-    price_source: str = ""
-    worst: float = 0.0
-    time_cost: float = 0.0
-    money: float = 0.0
-    total: float = 0.0
-
-
-@dataclass
-class Reserved:
-    """A step placed and not yet ended: its worst case holds that much of its provider's budget."""
-
-    operation: str
-    scheduler: str
-    kind: str
-    worst: float
-    until: float
-    attempt: int
-    at: float = field(default_factory=time.time)
-    #: the GPU slots and the CPU slots it holds and when it should begin and end (its expected run), the queue's model
-    slots: int = 1
-    begin: float = 0.0
-    end: float = 0.0
-    cpu: int = 0
-    #: the memory it holds of a desk worker's part, `MEMORY_UNIT_MB` units (0 elsewhere)
-    memory: int = 0
-    #: the desk's card whose GPU slots it holds (`Option.card`; -1: none), and whether it holds its executor whole (a
-    #: quiet host)
-    card: int = -1
-    quiet: bool = False
-    #: its timeout, and when its box's end kills it where that comes first (`Option.cut_at`, else 0)
-    timeout: float = 0.0
-    cut_at: float = 0.0
-    #: its exec properties, its needs: what a routing bug names (`Placer.done`)
-    properties: dict = field(default_factory=dict)
-    #: its program, its run's class among its executor's CPU steps (`program_class`)
-    program: str = ""
-    #: its Bazel client's front door process (`PID_HEADER`), 0 where none was named: the hold goes with it; its command
-    pid: int = 0
-    command: str = ""
-    #: its affinity key (`router.AFFINITY`), "" where it states none, and its group's epoch when it was placed
-    affinity: str = ""
-    epoch: int = 0
-    #: its step (its command's digest): what a plan counts a device action by (`Plan.ran`)
-    step: str = ""
 
 
 @dataclass
@@ -519,83 +438,6 @@ def hold_in_force(asked: int, event: dict) -> str:
     return f"gpu: the {event.get('provider')} box this command's steps run on is held {span(hold)} after its last step{why}\n"
 
 
-def overdue_ends(capacity: int, held: list[tuple[float, float, int]], ready: float) -> list[tuple[float, int]]:
-    """THE PLACED STEPS' ENDS AS THE QUEUE SEES THEM at `ready` (`held`: each step placed on an executor and not ended,
-    its expected begin, its expected end and its slots there): a step whose expected end is still ahead ends then; A STEP
-    PAST ITS EXPECTED END STILL HOLDS ITS SLOTS (T258, 2026-12-01: the desk's worker had 150 steps placed and queued
-    whose 1.7 s expected runs had passed, its real wait 326 s, and the queue read 0 s): it ran long or never began, so it
-    is queued again, in the order the steps were placed, for its expected run on the first slots free -- after the
-    steps still within their runs -- never freeing a slot it has not given back."""
-    within = sorted((end, slots) for _, end, slots in held if end > ready and slots)
-    late = sorted((begin, end - begin, slots) for begin, end, slots in held if end <= ready and slots)
-    if not late or capacity <= 0:
-        return within
-    #: each slot free at the last end placed on it: the latest ends of the steps within their runs, else now
-    ends = sorted([end for end, slots in within for _ in range(slots)] + [ready] * capacity)[-capacity:]
-    out = list(within)
-    for _, run, slots in late:
-        take = min(slots, capacity)
-        start = max(ends[:take])
-        end = start + max(run, 0.0)
-        ends = sorted([*ends[take:], *([end] * take)])
-        out.append((end, slots))
-    return sorted(out)
-
-
-def queue_wait_held(capacity: int, need: int, ends: list[tuple[float, int, str]], begin_of: Callable[[str], float],
-                    ready: float) -> float:
-    """`queue_wait` after `overdue_ends`, over the holders' standing order (`_Held.ends`, sorted by expected end): those
-    ending after `ready` are the tail of it, read in place; only a step past its end (`begin_of`: an operation's expected
-    begin) is queued again, and the answer is the same as `queue_wait(capacity, need, overdue_ends(...))`."""
-    at = bisect.bisect_right(ends, (ready, float("inf")))
-    if not at or capacity <= 0:
-        return queue_wait_sorted(capacity, need, ends[at:], ready)
-    within = ends[at:]
-    #: each slot free at the last end placed on it: the latest ends of the steps within their runs, else now
-    last: list[float] = []
-    for end, slots, _ in reversed(within):
-        last.extend([end] * min(slots, capacity - len(last)))
-        if len(last) >= capacity:
-            break
-    free = sorted([ready] * (capacity - len(last)) + last)
-    again = []
-    for _, run, slots in sorted((begin_of(op), end - begin_of(op), slots) for end, slots, op in ends[:at]):
-        take = min(slots, capacity)
-        stop = max(free[:take]) + max(run, 0.0)
-        free = sorted([*free[take:], *([stop] * take)])
-        again.append((stop, slots, ""))
-    merged = list(within)
-    for item in again:
-        bisect.insort(merged, item)
-    return queue_wait_sorted(capacity, need, merged, ready)
-
-
-def card_key(card: dict) -> str:
-    """A desk card's slots' key among the desk's capacities (`router.desk_gpus`' entry)."""
-    return card_key_of(card["index"])
-
-
-def card_key_of(index: int) -> str:
-    return f"gpu{index}"
-
-
-def queue_wait(capacity: int, need: int, held: list[tuple[float, int]], ready: float) -> float:
-    """THE QUEUE WAIT, seconds after `ready`: until `need` of a box's `capacity` slots are free, the steps placed on it
-    (`held`: each its expected end and its slots) freeing theirs at their ends; 0 where a fitting slot is free."""
-    need = max(1, min(need, capacity))
-    running = sorted((end, slots) for end, slots in held if end > ready)
-    used = sum(slots for _, slots in running)
-    if capacity - used >= need:
-        return 0.0
-    #: the steps end in order, each freeing its slots: the first end after which enough are free (one pass, so the
-    #: dispatch path stays fast with a whole executor's steps placed)
-    for end, slots in running:
-        used -= slots
-        if capacity - used >= need:
-            return end - ready
-    return 0.0
-
-
 class History:
     """THE STEPS' DURATIONS, by the step (its command's digest), in the router's state directory: the last `HISTORY`
     runs of each, any executor's, and the last of every CPU step's (`CPU_CLASS`) and every GPU step's (`GPU_CLASS`). Kept
@@ -798,109 +640,6 @@ def _start_command(kind: str, timeout: float, replace: str | None, command: str 
     return start if not replace else [*gpu, replace, "&&", *start]
 
 
-@dataclass
-class Step:
-    """One step as the placer weighs it: its timeout, its command's digest, the time value, the slots it asks (GPU, and
-    CPU), whether it locks the clock, whether it is CPU work (Bazel's host platform's, or a test's XML spawn)
-    or needs a quiet host, and what each candidate's reads lack of its inputs (the fork's survey, by scheduler)."""
-
-    timeout: float
-    digest: str
-    value: float
-    need: int = 1
-    clock: bool = False
-    cpu: bool = False
-    quiet: bool = False
-    absent: dict = field(default_factory=dict)
-    #: its platform's properties (a desk card's filter, `router.card_serves`), and whether it asks the card to itself
-    #: (its platform grants `gpu_exclusive`: one action at a time on the device)
-    properties: dict = field(default_factory=dict)
-    exclusive: bool = False
-    #: its command's id (`COMMAND_HEADER`) and its program, for the start's announcement
-    command: str = ""
-    pid: str = ""
-    #: its command's own idle hold (`IDLE_HOLD_HEADER`), seconds, or None
-    idle_hold: int | None = None
-    program: str = ""
-    #: its memory need, MB (`EstimatedMemory`, fsla_devtools.needs.MEMORY), or None: it states none, or it is a test's
-    #: XML spawn (which carries its test's properties and needs no more than a slot's share)
-    memory_mb: int | None = None
-    #: it JOINS its affinity group's box, where earlier members of the group are placed or finished: its worst case adds
-    #: no money of its own (the group's first member held it; the box's end, its start's cap, bounds the group's cost)
-    joins: bool = False
-
-
-class _Held(dict):
-    """THE STEPS PLACED AND NOT ENDED (`Placer.reserved`, operation -> `Reserved`), indexed as they come and go so a
-    place reads what it needs without a pass over every step in flight (T342: 2,900 placed in two seconds, each place's
-    passes over all of them, the 2,900th 3 ms and its client's 10 s deadline passed): by executor and by box kind, the
-    earliest end of any hold's worst case (`next_until`), and, for each executor and kind of slot a step asks, its
-    holders sorted by expected end (`ends`)."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.by_scheduler: dict[str, dict[str, Reserved]] = {}
-        self.by_kind: dict[str, dict[str, Reserved]] = {}
-        self.next_until = float("inf")
-        #: (executor, kind of slot) -> (what a hold of that kind holds, its holders sorted by (end, slots, operation))
-        self.indexes: dict[tuple[str, str], tuple[Callable[[Reserved], int], list[tuple[float, int, str]]]] = {}
-
-    def __setitem__(self, operation: str, held: Reserved) -> None:
-        if operation in self:
-            del self[operation]
-        super().__setitem__(operation, held)
-        self.by_scheduler.setdefault(held.scheduler, {})[operation] = held
-        self.by_kind.setdefault(held.kind, {})[operation] = held
-        self.next_until = min(self.next_until, held.until)
-        for (scheduler, _), (holds, ends) in self.indexes.items():
-            if scheduler == held.scheduler and holds(held):
-                bisect.insort(ends, (held.end, holds(held), operation))
-
-    def __delitem__(self, operation: str) -> None:
-        held = self[operation]
-        super().__delitem__(operation)
-        self.by_scheduler[held.scheduler].pop(operation, None)
-        self.by_kind[held.kind].pop(operation, None)
-        for (scheduler, _), (holds, ends) in self.indexes.items():
-            if scheduler == held.scheduler and holds(held):
-                at = bisect.bisect_left(ends, (held.end, holds(held), operation))
-                if at < len(ends) and ends[at][2] == operation:
-                    del ends[at]
-
-    def pop(self, operation, *default):
-        if operation in self:
-            held = self[operation]
-            del self[operation]
-            return held
-        if default:
-            return default[0]
-        raise KeyError(operation)
-
-    def clear(self) -> None:
-        for operation in list(self):
-            del self[operation]
-
-    def ends(self, scheduler: str, key: str, holds: Callable[[Reserved], int]) -> list[tuple[float, int, str]]:
-        """The executor's holders of `key` slots sorted by expected end, built once and kept as holds come and go."""
-        found = self.indexes.get((scheduler, key))
-        if found is None:
-            found = (holds, sorted((r.end, holds(r), r.operation) for r in self.by_scheduler.get(scheduler, {}).values()
-                                   if holds(r)))
-            self.indexes[(scheduler, key)] = found
-        return found[1]
-
-
-def queue_wait_sorted(capacity: int, need: int, ends: list[tuple[float, int, str]], ready: float) -> float:
-    """`queue_wait` over holders already sorted by end, all of them ending after `ready`: the slots used are their sum
-    and the first end after which enough are free is one search in the running sum, never a pass in Python."""
-    need = max(1, min(need, capacity))
-    used = sum(slots for _, slots, _ in ends)
-    if capacity - used >= need:
-        return 0.0
-    freed = bisect.bisect_left(list(itertools.accumulate(slots for _, slots, _ in ends)), used - (capacity - need))
-    return ends[freed][0] - ready if freed < len(ends) else 0.0
-
-
 class Placer:
     """The router's placer over its executors (`router.placed`), keeping the steps placed and not ended (`reserved`),
     the starts it made, the faults it saw and each executor's last step's end."""
@@ -925,7 +664,7 @@ class Placer:
         self._derived(routing)
         self.history = History(folder / "steps.json", now)
         self.prices = Prices()
-        self.reserved = _Held()
+        self.reserved = Held()
         self.starts: dict[str, Any] = {}
         #: THE AFFINITY GROUPS, by key (`Group`): where each key's actions are placed
         self.groups: dict[str, Group] = {}
@@ -991,6 +730,18 @@ class Placer:
 
         self.order = list(self.entries)
         self.copy_rate = cache_reach.copy_rate(routing, cache_reach.DESK) if routing else cache_reach.COPY_MB_S["local"]
+        #: THE PROVIDERS (fsla_devtools.graph.providers): the desk's and BuildBuddy's units, each its provider's, its
+        #: entries the placer's own (reconfigured in place where the machine config changed, their steps kept)
+        held = getattr(self, "providers", [])
+        made = providers.build(list(self.entries.values()), self.copy_rate, self.now)
+        for provider in held:
+            fresh = next((m for m in made if m.kind == provider.kind), None)
+            if fresh is not None:
+                provider.reconfigure(list(fresh.entries.values()), self.copy_rate)
+        kept = {p.kind for p in held}
+        self.providers = [*[p for p in held if any(m.kind == p.kind for m in made)],
+                          *[m for m in made if m.kind not in kept]]
+        self.provider_of = {unit: p for p in self.providers for unit in p.units}
 
     def _stamp(self) -> tuple[int, int] | None:
         if self.watch is None:
@@ -1134,29 +885,15 @@ class Placer:
                                             {scheduler: absent} if absent else {}))
 
     def _assess(self, scheduler: str, s: Step) -> Option:
+        """One executor's offer, its time value's term and its total: a provider's unit asked through its provider
+        (`providers.Provider.assess`), a box by the placer."""
+        provider = self.provider_of.get(scheduler)
+        if provider is not None:
+            out = provider.assess(scheduler, Ask(s, (scheduler,), {scheduler: self._expected(scheduler, s)}))
+            return self._total(out, s)
         entry = self.entries[scheduler]
-        kind = entry["kind"]
-        out = Option(scheduler, kind)
-        if s.cpu and not entry.get("cpu") and kind in HERE:
-            out.why = "it runs no CPU work"
-            return out
-        if not s.cpu and (kind == BUILDBUDDY or (kind == DESK and not entry.get("cards"))):
-            out.why = "it has no GPU: it runs CPU work alone (Bazel's host platform's actions, a test's XML spawn)"
-            return out
-        if not s.cpu and kind == DESK:
-            why = self._cards_refuse(entry, s)
-            if why:
-                out.why = why
-                return out
-        if s.quiet and kind == BUILDBUDDY:
-            out.why = "BuildBuddy's executors share their hosts: no quiet host"
-            return out
-        whole = entry["capacities"]["memory"]
-        if whole and self.memory_units(entry, s) > whole:
-            out.why = (f"it needs {s.memory_mb} MB of memory (EstimatedMemory), more than this worker's whole part of the "
-                       f"machine's memory budget, {entry['memory_mb']} MB: its entrypoint would refuse it")
-            return out
-        why = self._box_refuses(entry, s) if kind not in HERE and not s.cpu else None
+        out = Option(scheduler, entry["kind"])
+        why = self._box_refuses(entry, s) if not s.cpu else None
         why = why or self._healthy(entry)
         if why:
             out.why = why
@@ -1170,32 +907,22 @@ class Placer:
             return out
         out.absent_bytes = int(lacking.get("bytes") or 0)
         out.transfer = out.absent_bytes / (self.copy_rate * 1e6)
-        #: THE EXPECTED RUN: its recorded runs' median, else its class's (`History.expected`), its timeout only with none
-        out.expected = self.history.expected(s.digest, s.cpu, scheduler, s.timeout, s.program) or s.timeout
-        if kind in HERE:
-            return self._assess_here(entry, s, out)
+        out.expected = self._expected(scheduler, s)
         return self._assess_box(entry, s, out)
 
-    @staticmethod
-    def serving(entry: dict, s: Step) -> list[dict]:
-        """The desk's cards that serve the GPU step (`router.card_serves`: its architecture, its grants -- a quiet host
-        among them, what the machine's host agent offers -- and the card it names), in their order."""
-        from fsla_devtools.graph import router
-
-        return [c for c in entry.get("cards") or [] if router.card_serves(c, {"properties": s.properties}) is None]
+    def _expected(self, scheduler: str, s: Step) -> float:
+        """THE EXPECTED RUN of the step on an executor: its recorded runs' median, else its class's
+        (`History.expected`), its timeout only with none -- the router's, handed to every provider's quote."""
+        return self.history.expected(s.digest, s.cpu, scheduler, s.timeout, s.program) or s.timeout
 
     @staticmethod
-    def _cards_refuse(entry: dict, s: Step) -> str | None:
-        """Why no card of the desk's one worker takes the GPU step, or None: each card's reason (`router.card_serves`),
-        one card's alone."""
-        from fsla_devtools.graph import router
-
-        why = [(c, router.card_serves(c, {"properties": s.properties})) for c in entry.get("cards") or []]
-        if any(w is None for _, w in why):
-            return None
-        if len(why) == 1:
-            return why[0][1]
-        return "no card of it serves the step: " + "; ".join(f"card {c['index']}: {w}" for c, w in why)
+    def _total(out: Option, s: Step) -> Option:
+        """The time value's term of an offer and its total: the time value times the time to the result -- the start's
+        wait, the queue's, the data movement and the expected run -- plus the offer's money."""
+        if out.ok:
+            out.time_cost = s.value / 3600.0 * (out.start_wait + out.queue_wait + out.transfer + out.expected)
+            out.total = out.time_cost + out.money
+        return out
 
     @staticmethod
     def _box_refuses(entry: dict, s: Step) -> str | None:
@@ -1220,94 +947,9 @@ class Placer:
             best = lacking if best is None or len(lacking) < len(best) else best
         return f"none of its platforms offers {', '.join(best or asked)}, which the step needs"
 
-    @staticmethod
-    def memory_units(entry: dict, s: Step) -> int:
-        """The `MEMORY_UNIT_MB` units of a desk worker's memory the step holds there, as its entrypoint holds them
-        (fsla_devtools.agent.server.hold): its need, rounded up, else its slot's share of the worker's part; 0 on an
-        executor whose memory is not counted."""
-        caps = entry["capacities"]
-        if not caps.get("memory"):
-            return 0
-        if s.memory_mb:
-            return -(-s.memory_mb // MEMORY_UNIT_MB)
-        return max(1, caps["memory"] // max(1, entry.get("inflight") or caps["cpu"]))
-
     def _queue(self, entry: dict, s: Step, ready: float, card: dict | None = None) -> float:
-        """THE QUEUE's wait after `ready`: until the slots the step asks of each kind -- every one, a quiet step --
-        are free, and on a desk worker the memory it needs of the worker's part (`memory_units`), the steps placed on
-        the executor freeing theirs at their expected ends, one past its end queued again for its run
-        (`overdue_ends`). On the desk's one worker a GPU step asks the slots of its `card` (every one where it asks the
-        card to itself), and a quiet step every slot of every kind, CPU and each card's: the quiet lock is the
-        machine's, so it waits for the desk's every step (its drain) and holds the desk whole while it runs."""
-        caps = entry["capacities"]
-        scheduler = entry["scheduler"]
-        key = card_key(card) if card is not None else "gpu"
-        if s.quiet:
-            needs = {k: caps[k] for k in caps if k != "memory"}
-        elif s.cpu:
-            needs = {"cpu": 1}
-        elif card is not None and s.exclusive:
-            needs = {key: caps[key]}
-        else:
-            needs = {key: s.need}
-        #: THE WORKER'S MEMORY, counted like its slots (the steps on this worker alone: each worker's part is its own)
-        needs["memory"] = self.memory_units(entry, s)
-
-        def holds(k: str) -> Callable[[Reserved], int]:
-            if k == "cpu":
-                return lambda r: caps["cpu"] if r.quiet and entry["kind"] == DESK else r.cpu
-            if k == "memory":
-                return lambda r: r.memory
-            if k == "gpu":
-                return lambda r: r.slots
-            #: a desk card's slots: the steps it holds, and a quiet step holds every card whole
-            return lambda r: caps[k] if r.quiet else (r.slots if card_key_of(r.card) == k else 0)
-
-        #: only the kinds the step asks of (T342), from the holders' standing order (`_Held.ends`, `queue_wait_held`); a
-        #: quiet step's drain looks at every kind, the whole pass (`overdue_ends`)
-        waits = []
-        slow = []
-        for k in caps:
-            if not (s.quiet or (needs.get(k) and caps[k])):
-                continue
-            if s.quiet:
-                slow.append(k)
-                continue
-            ends = self.reserved.ends(scheduler, k, holds(k))
-            waits.append(queue_wait_held(caps[k], needs[k], ends, lambda op: self.reserved[op].begin, ready)
-                         if ends else 0.0)
-        held = list(self.reserved.by_scheduler.get(scheduler, {}).values()) if slow else []
-        ends = {k: overdue_ends(caps[k], [(r.begin, r.end, holds(k)(r)) for r in held], ready) for k in slow}
-        waits += [queue_wait(caps[k], needs[k], ends[k], ready) for k in ends if needs.get(k) and caps[k]]
-        #: a quiet step waits for every step on it whatever their kinds (its drain)
-        if s.quiet:
-            waits.append(max([0.0, *(end - ready for k in ends for end, _ in ends[k])]))
-        return max(waits, default=0.0)
-
-    def _assess_here(self, entry: dict, s: Step, out: Option) -> Option:
-        """The desk (CPU at 0) or BuildBuddy (its plan's price of the run and of the copy's transfer, `router.PLAN`)."""
-        now = self.now()
-        out.warm = True
-        if entry["kind"] == DESK and not s.cpu:
-            #: THE SERVING CARD THAT FREES FIRST (the worker's entrypoint holds the first whose lock grants it)
-            out.queue_wait, chosen = min((self._queue(entry, s, now, c), c["index"]) for c in self.serving(entry, s))
-            out.card = chosen
-        else:
-            out.queue_wait = self._queue(entry, s, now)
-        if entry["kind"] == BUILDBUDDY:
-            out.price_dph = float(entry["settings"].get("price_dph") or 0.0)
-            per_gb = float(entry["settings"].get("transfer_usd_per_gb") or 0.0)
-            out.transfer_money = per_gb * out.absent_bytes / 1e9
-            out.price_source = f"its plan: ${out.price_dph:g} a running hour, ${per_gb:g} a GB of transfer"
-        else:
-            card = next((c for c in entry.get("cards") or [] if c["index"] == out.card), None)
-            out.price_source = "the desk: 0" + (f" (card {card['index']}, {card['device']['name']}, "
-                                                f"{'exclusive' if s.exclusive else 'shared'})" if card else "")
-        out.time_cost = s.value / 3600.0 * (out.queue_wait + out.transfer + out.expected)
-        out.money = out.price_dph / 3600.0 * out.expected + out.transfer_money
-        out.total = out.time_cost + out.money
-        out.ok = True
-        return out
+        """A box's queue's wait after `ready` (`queue.wait`, over the steps placed on it)."""
+        return queue.wait(entry, s, ready, self.reserved, card)
 
     def _assess_box(self, entry: dict, s: Step, out: Option) -> Option:
         from fsla_devtools.graph import boxes
@@ -1530,6 +1172,7 @@ class Placer:
             if why is None:
                 continue
             del self.reserved[operation]
+            self._ended(StepEnded(operation, held.scheduler, "released", why))
             if held.command in self.plans:
                 self.plans[held.command].cpu_ops.discard(operation)
             let_go.append(operation)
@@ -1565,7 +1208,7 @@ class Placer:
             if entry is None:
                 continue
             if entry["kind"] == DESK:
-                if entry.get("cards") and self._cards_refuse(entry, s) is None:
+                if entry.get("cards") and self.provider_of[c].cards_refuse(entry, s) is None:
                     return False
             elif entry["kind"] not in HERE and (self._box(entry["name"])[1] or self._starting(entry["name"])):
                 return False
@@ -1782,7 +1425,38 @@ class Placer:
 
     def place(self, request: dict) -> dict:
         """THE RULE (the module docstring): the cheapest executor that takes the step, started where it must be, its
-        worst case held; or the refusal naming each executor's reason."""
+        worst case held; or the refusal naming each executor's reason. Every provider's quote that was not placed is
+        released, however the place ends."""
+        quotes: dict[str, Any] = {}
+        try:
+            return self._place(request, quotes)
+        finally:
+            for provider in self.providers:
+                if provider.kind in quotes:
+                    provider.release(quotes[provider.kind].id)
+
+    def _ended(self, event: StepEnded) -> None:
+        """A step ended, or its hold let go: every provider told (`providers.Provider.on`)."""
+        for provider in self.providers:
+            provider.on(event)
+
+    def _offers(self, candidates: list[str], s: Step, quotes: dict[str, Any]) -> list[Option]:
+        """Each candidate's offer, in the candidates' order: a provider's units by its quote (`quotes`, by its kind:
+        the quote of an earlier pass released), a box by the placer."""
+        mine: dict[Any, list[str]] = {}
+        for c in candidates:
+            if c in self.provider_of:
+                mine.setdefault(self.provider_of[c], []).append(c)
+        offered = {}
+        for provider, units in mine.items():
+            if provider.kind in quotes:
+                provider.release(quotes.pop(provider.kind).id)
+            quote = provider.quote(Ask(s, tuple(units), {u: self._expected(u, s) for u in units}))
+            quotes[provider.kind] = quote
+            offered.update({o.scheduler: self._total(o, s) for o in quote.offers})
+        return [offered[c] if c in offered else self._assess(c, s) for c in candidates]
+
+    def _place(self, request: dict, quotes: dict[str, Any]) -> dict:
         from fsla_devtools.graph import boxes, router
 
         self.reload()
@@ -1810,14 +1484,14 @@ class Placer:
                                        f"its candidates"}
         #: a member joining a group already on its box (one placed or finished there) rides it: no money of its own
         s.joins = group is not None and bool(group.scheduler) and bool(group.placed or group.finished)
-        options = [self._assess(c, s) for c in candidates]
+        options = self._offers(candidates, s, quotes)
         if group is not None and group.scheduler and not any(o.ok for o in options) \
                 and self.entries[group.scheduler]["kind"] not in HERE:
             #: the group's box cannot take this step (its end comes first, its spend cap is reached): the box is lost to the
             #: group, which restarts together on one new box
             self._invalidate(group, f"its box cannot take this step: {options[0].why}")
             candidates = [c for c in request.get("candidates", []) if c in self.entries]
-            options = [self._assess(c, s) for c in candidates]
+            options = self._offers(candidates, s, quotes)
         #: A RETRY LEAVES ONLY A LOST EXECUTOR (Blake, 2026-12-09): an attempt placed again prefers an executor it has not
         #: tried only where the one it tried is gone -- a box with no worker up and no start under way -- or faulted (its
         #: filter refuses it: unhealthy); otherwise the cheapest takes it, the tried one included (the measured device
@@ -1874,9 +1548,16 @@ class Placer:
                                             slots=gpu_slots, begin=begin, end=begin + chosen.expected, cpu=cpu_slots,
                                             timeout=s.timeout, cut_at=chosen.cut_at, properties=s.properties,
                                             program=s.program, pid=_pid(s.pid), command=s.command,
-                                            memory=self.memory_units(self.entries[chosen.scheduler], s),
+                                            memory=queue.memory_units(self.entries[chosen.scheduler], s),
                                             card=chosen.card, quiet=s.quiet, affinity=key,
                                             epoch=group.epoch if group is not None else 0, step=s.digest)
+        if chosen.scheduler in self.provider_of:
+            provider = self.provider_of[chosen.scheduler]
+            #: an operation placed again (the fork's next attempt) holds nothing of the unit its last attempt was on
+            for other in self.providers:
+                if other is not provider:
+                    other.holds.pop(operation, None)
+            provider.place(quotes[provider.kind].id, self.reserved[operation])
         self._log("place", {"operation": operation, "step": s.digest, "timeout_s": s.timeout, "time_value_dph": s.value,
                             "waited_us": getattr(self, "waited_us", 0),
                             "cpu": s.cpu, "quiet": s.quiet, "program": request.get("program"), "memory_mb": s.memory_mb,
@@ -1926,6 +1607,7 @@ class Placer:
                 self._ran(held, request)
             cut = self._cut(held, request)
             del self.reserved[operation]
+            self._ended(StepEnded(operation, held.scheduler, str(request.get("outcome") or "")))
             group = self.groups.get(held.affinity)
             if group is not None:
                 group.placed.discard(operation)
@@ -1984,10 +1666,8 @@ class Placer:
             needs.insert(0, f"{router.ARCH_PROPERTY}={props[router.ARCH_PROPERTY]}")
         lacking: list[str] | str = "unknown (the step was not placed by this placer)"
         if entry is not None and held is not None:
-            if entry["kind"] == DESK and props.get(router.ARCH_PROPERTY) and entry.get("cards"):
-                lacking = self._cards_refuse(entry, Step(0, "", 0, properties=props)) or "none by its entry"
-            elif entry["kind"] in HERE:
-                lacking = "a GPU" if props.get(router.ARCH_PROPERTY) else "none by its entry"
+            if entry["scheduler"] in self.provider_of:
+                lacking = self.provider_of[entry["scheduler"]].lacks(entry, props)
             else:
                 lacking = "none by its entry: its box's agent offers less than its platforms grant"
         record = {"operation": request.get("operation"), "scheduler": request.get("scheduler"),
