@@ -1,10 +1,10 @@
 """THE BOX CONTROLLER: the router's one owner of its boxes (Blake, 2026-12-10: "How can spare rule only count existing
 boxes, and why do we even need to track and state locally"; "anything that is related to life state is live queried,
-potentially with in memory cache"). It lives in the placer's process, the router's long-lived one (`placement.serve`
-makes it), and holds in that process's memory what the router knows of its boxes: each provider's listing, read every
-`POLL_SECS` by its own thread (`Controller.poll`), and each instance's box as the router last made it (`MEMORY`: its
-id, its address, its tunnels, what its host agent offers). No box's life is a file: what a restart loses, the next boot
-reads again from the listing (`Controller.boot`).
+potentially with in memory cache"). One a box pool (`boxpool.BoxPool.controller`), it lives in the placer's process, the
+router's long-lived one (`placement.serve` makes each), and holds in that process's memory what the router knows of its
+boxes: its provider's listing, read every `POLL_SECS` by its own thread (`Controller.poll`), and each instance's box as
+the router last made it (`MEMORY`: its id, its address, its tunnels, what its host agent offers). No box's life is a
+file: what a restart loses, the next boot reads again from the listing (`Controller.boot`).
 
 EVERY ACTION ON A BOX RUNS HERE (`run_op`): a start on demand (the placer's), a start, stop, destroy, prepare, image or
 status by hand (`bazel --gpu ...`, which asks the placer's socket: `box_run`), each a thread of this process whose output
@@ -406,16 +406,27 @@ class Controller:
                 return
 
     def start(self) -> threading.Event:
-        global CONTROLLER
-        CONTROLLER = self
+        """Its poll and its report, each a thread of its own; it is the controller of each kind it serves
+        (`CONTROLLERS`)."""
+        kinds = self.served()
+        CONTROLLERS.update(dict.fromkeys(kinds, self))
         stop = threading.Event()
-        threading.Thread(target=self.run, args=(stop,), daemon=True, name="box-control").start()
-        threading.Thread(target=self.report_loop, args=(stop,), daemon=True, name="spend-report").start()
+        label = ",".join(kinds)
+        threading.Thread(target=self.run, args=(stop,), daemon=True, name=f"box-control {label}").start()
+        threading.Thread(target=self.report_loop, args=(stop,), daemon=True, name=f"spend-report {label}").start()
         return stop
 
 
-#: the controller this process runs (`Controller.start`), which the minders ask (`extra`); None in a process of none
-CONTROLLER: Controller | None = None
+#: THE CONTROLLER OF EACH PROVIDER KIND this process runs (`Controller.start`: one a box pool, `boxpool.BoxPool.controller`),
+#: which the minders ask (`extra`, `controller_of`); none in a process that runs none
+CONTROLLERS: dict[str, Controller] = {}
+
+
+def controller_of(kind: str) -> Controller | None:
+    """The controller of provider kind `kind` in this process, or None."""
+    return CONTROLLERS.get(kind)
+
+
 #: the command a box is adopted for at the boot (its start's `--command`)
 ADOPT_COMMAND = "router"
 
@@ -437,11 +448,17 @@ class Memory:
             return json.loads(json.dumps(state)) if state is not None else None
 
     def put(self, name: str, state: dict | None) -> None:
+        """Instance `name`'s box as it now is; the change told to its box pool, which tells the router
+        (`boxpool.memory_changed`: a `UnitEvent`)."""
         with self.guard:
+            old = self.states.get(name)
             if state is None:
                 self.states.pop(name, None)
             else:
                 self.states[name] = json.loads(json.dumps(state))
+        from fsla_devtools.graph import boxpool
+
+        boxpool.memory_changed(name, old, state)
 
     def names(self) -> list[str]:
         with self.guard:
@@ -493,11 +510,13 @@ def route_output() -> None:
 class Op:
     """ONE ACTION ON AN INSTANCE'S BOX, a thread of this process (`run_op`): the `bazel --gpu` words of each of its
     commands, run in turn (`gpu.run`) until one fails; its output its log; `returncode` None while it runs, then the
-    exit of its last command (`poll`, as a process's)."""
+    exit of its last command (`poll`, as a process's); then each of `ended` is called."""
 
     def __init__(self, ident: int, name: str, argvs: list[list[str]], log: Path) -> None:
         self.id, self.name, self.argvs, self.log = ident, name, argvs, log
         self.returncode: int | None = None
+        #: what is called once it has ended (its box pool's word to the router: `boxpool.BoxPool.start_failed`)
+        self.ended: list[Callable[[], None]] = []
         self.thread = threading.Thread(target=self.run, daemon=True, name=f"box {name}: {' '.join(argvs[-1])}")
 
     def poll(self) -> int | None:
@@ -533,6 +552,11 @@ class Op:
             finally:
                 _OUT.file = None
                 self.returncode = code
+        for then in list(self.ended):
+            try:
+                then()
+            except Exception:  # noqa: BLE001 -- what waits on its end never fails the action
+                traceback.print_exc()
 
 
 #: every action run in this process, by its id (`box_op`), and each instance's last (`starting`)
@@ -584,5 +608,5 @@ def minding(name: str, token: object | None) -> bool:
     return token is None or MINDERS.get(name) is token
 
 
-__all__ = ["CONTROLLER", "MEMORY", "POLL_SECS", "REPORT_LOOK_SECS", "UNKNOWN_POLLS", "UP_STATES", "Controller", "Memory",
+__all__ = ["CONTROLLERS", "MEMORY", "POLL_SECS", "REPORT_LOOK_SECS", "UNKNOWN_POLLS", "UP_STATES", "Controller", "Memory",
            "Op", "arm_minder", "minding", "reconcile", "route_output", "run_op"]

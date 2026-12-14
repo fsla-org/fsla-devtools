@@ -1,11 +1,13 @@
 """THE PROVIDERS (docs/specs/router/providers.md#providers; Blake, 2026-12-13: "a provider being anything that can
-genericaly take router work, the router only knows about providers, and providers know how to do the work"). The
-router (fsla_devtools.graph.placement) knows only providers: for each step it asks every provider that owns a candidate
-for a QUOTE (`Provider.quote`, an `Ask`: the step, the provider's candidate units, the router's expected run on each),
-places the step with the cheapest offer (`Provider.place`), lets the other quotes go (`Provider.release`) and tells
-every provider what it learns (`Provider.on`, an event: a step ended). A UNIT is one NativeLink child scheduler the
-provider runs steps on (`DESK`, `BUILDBUDDY`, a box's `<KIND>_<i>`), so the router's answer to the fork is the unit and
-the fork forwards the step to that scheduler.
+genericaly take router work, the router only knows about providers, and providers know how to do the work"). The router
+(fsla_devtools.graph.placement) knows only providers: for each step it asks every provider that owns a candidate for a
+QUOTE (`Provider.quote`, an `Ask`: the step, the provider's candidate units, the router's expected run on each), places
+the step with the cheapest offer (`Provider.place`), lets the other quotes go (`Provider.release`) and tells every
+provider what it learns (`Provider.on`, an event: a step ended). A provider tells the router what becomes of its units
+(`Provider.tell`, a `UnitEvent`: a box starting, up, stopped, lost, or a start that failed), and the router keeps its
+view of each unit from those alone (`UnitView`, `view_after`): it never reads a provider's box state. A UNIT is one
+NativeLink child scheduler the provider runs steps on (`DESK`, `BUILDBUDDY`, a box's `<KIND>_<i>`), so the router's
+answer to the fork is the unit and the fork forwards the step to that scheduler.
 
 An OFFER (`Option`) is one unit's answer: whether it takes the step and why not, and its parts -- the start's wait, the
 queue's wait, the data movement, the money, the worst case it holds; the router adds the time value's term
@@ -222,6 +224,41 @@ class CommandEnded:
     why: str
 
 
+@dataclass(frozen=True)
+class UnitEvent:
+    """A provider's word to the router about one of its units: `starting` (a start of its own under way), `up` (`box` is
+    up: running, its worker reachable), `stopped` (`box` is not up but kept: it resumes), `lost` (no box: destroyed,
+    ended, gone) or `start_failed` (`why`; `fault` False for one that is no fault: a preemption past its retries, a start
+    that ended with no box up), at `at`."""
+
+    unit: str
+    what: str
+    box: str | None = None
+    why: str = ""
+    fault: bool = True
+    at: float = 0.0
+
+
+@dataclass(frozen=True)
+class UnitView:
+    """The router's view of a unit, from its provider's `UnitEvent`s alone (`view_after`): its `state` (the last event's
+    word, "" before any), its box (None where none is known) and its last failed start's time and why."""
+
+    state: str = ""
+    box: str | None = None
+    fault_at: float = 0.0
+    fault_why: str = ""
+
+
+def view_after(view: UnitView, event: UnitEvent) -> UnitView:
+    """A unit's view after `event`: its word the state, the box it names (none once `lost`; `start_failed` keeps the box
+    known), a failed start's time and why kept until another fails."""
+    if event.what == "start_failed":
+        return UnitView("start_failed", view.box, event.at, event.why)
+    box = view.box if event.what == "starting" else None if event.what == "lost" else event.box
+    return UnitView(event.what, box, view.fault_at, view.fault_why)
+
+
 class Provider:
     """One provider (the module docstring): its units (`entries`, each a unit's executor entry, `router.placed`), the
     steps placed on them and not ended (`holds`), its quotes' reservations, and its key files' rows."""
@@ -236,6 +273,8 @@ class Provider:
         #: each quote's reservation: when it was quoted and its money held (0 for a provider that holds none)
         self.quotes: dict[str, tuple[float, float]] = {}
         self.keys: dict[str, tuple[float, str | None]] = {}
+        #: where the provider's `UnitEvent`s go: the router's `Placer.unit_event`, set by the router
+        self.tell: Callable[[UnitEvent], None] = lambda event: None
         self.reconfigure(entries, copy_rate)
 
     @property
@@ -325,10 +364,12 @@ class Provider:
             self.holds.pop(event.operation, None)
 
 
-def build(placed: list[dict], copy_rate: float, now: Callable[[], float] = time.time, **pool: Any) -> list[Provider]:
+def build(placed: list[dict], copy_rate: float, now: Callable[[], float] = time.time,
+          accounts: dict[str, Any] | None = None, **pool: Any) -> list[Provider]:
     """The providers of the router's executors (`router.placed`, the placer's entries): the desk, BuildBuddy, and a box
     pool a provider entry (its instances its units; `pool`: its state folder, its starter and its log), in the entries'
-    order."""
+    order. A box pool draws on its provider account's `boxpool.Account`, one an account in `accounts` (made where
+    missing, and kept there by the caller), today one a provider kind."""
     from fsla_devtools.graph import boxpool, buildbuddy, desk
 
     kinds: dict[str, list[dict]] = {}
@@ -341,9 +382,10 @@ def build(placed: list[dict], copy_rate: float, now: Callable[[], float] = time.
         elif kind == BUILDBUDDY:
             out.append(buildbuddy.BuildBuddyProvider(mine, copy_rate, now))
         else:
-            out.append(boxpool.BoxPool(mine, copy_rate, now, **pool))
+            account = (accounts if accounts is not None else {}).setdefault(kind, boxpool.Account(kind))
+            out.append(boxpool.BoxPool(mine, copy_rate, now, account=account, **pool))
     return out
 
 
 __all__ = ["BUILDBUDDY", "DESK", "HERE", "KEY_SECS", "QUEUED_LOGGED", "QUOTE_TTL_SECS", "Ask", "Option", "Provider",
-           "Quote", "Reserved", "Step", "StepEnded", "build"]
+           "Quote", "Reserved", "Step", "StepEnded", "UnitEvent", "UnitView", "build", "view_after"]

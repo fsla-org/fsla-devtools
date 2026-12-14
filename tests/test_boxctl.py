@@ -272,10 +272,11 @@ class Poll(_Controlled):
 
 class Socket(_Controlled):
     def test_the_minder_asks_the_controller_of_its_own_process_whether_its_box_is_extra(self):
-        self.assertIsNone(boxctl.CONTROLLER)
+        self.assertIsNone(boxctl.controller_of("nebius"))
         self.assertFalse(gpu.extra("nebius"))
         c = self.controller({"nebius": [box("a", instance="nebius", used=100), box("b", instance="nebius-2", used=900)]})
-        with mock.patch.object(boxctl, "CONTROLLER", c):
+        #: its box pool's controller, one a provider kind
+        with mock.patch.dict(boxctl.CONTROLLERS, {"nebius": c}):
             self.assertTrue(gpu.extra("nebius"))
             self.assertFalse(gpu.extra("nebius-2"))
 

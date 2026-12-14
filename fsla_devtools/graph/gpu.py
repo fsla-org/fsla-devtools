@@ -1089,6 +1089,9 @@ def mind(kind: str | None = None, token: object | None = None) -> int:
             return 0
         if not up(state) or state["box"]["id"] != box:
             print(f"gpu: the {name} box {box} is down: the minder ends", flush=True)
+            if state and state["box"]["id"] == box:
+                #: its tunnel closed under it: the router hears the box is not up (its memory still says running)
+                boxpool.box_changed(name, state)
             return 0
         bound = hold_bound(kind, provider, settings, state["box"], state.get("minutes") or settings["minutes"])
         asked = watch.asked(name)
@@ -1170,9 +1173,10 @@ def extra(name: str) -> bool:
     provider's listing (`boxctl.Controller.extra`): another box of the router's was used more recently. False where no
     controller runs in this process or its listing names no box of this router for it: the box is then stopped, its
     disk kept."""
-    from fsla_devtools.graph import boxctl
+    from fsla_devtools.graph import boxctl, router
 
-    return bool(boxctl.CONTROLLER is not None and boxctl.CONTROLLER.extra(name))
+    controller = boxctl.controller_of(router.kind_of_name(name))
+    return bool(controller is not None and controller.extra(name))
 
 
 def commanded(hold: int, asked: tuple[int, float] | None, bound: float | None = None) -> int:
@@ -1538,7 +1542,8 @@ def listed_stopped(kind: str, box_id: str) -> bool:
     """Whether the router's last listing of `kind`'s boxes (`boxctl.Controller.listed`) has `box_id` STOPPED."""
     from fsla_devtools.graph import boxctl
 
-    found = (boxctl.CONTROLLER.listed.get(kind) if boxctl.CONTROLLER is not None else None) or []
+    controller = boxctl.controller_of(kind)
+    found = (controller.listed.get(kind) if controller is not None else None) or []
     return any(i.get("id") == box_id and i.get("state") == "STOPPED" for i in found)
 
 

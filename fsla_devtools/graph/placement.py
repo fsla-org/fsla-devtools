@@ -628,6 +628,9 @@ class Placer:
         self.reserved = Held()
         #: THE AFFINITY GROUPS, by key (`Group`): where each key's actions are placed
         self.groups: dict[str, Group] = {}
+        #: THE ROUTER'S VIEW OF EACH UNIT, from its provider's `UnitEvent`s alone (`unit_event`, `view`)
+        self.units: dict[str, providers.UnitView] = {}
+        self.units_lock = threading.Lock()
         #: when each group was first placed (a start that failed since is its box never come)
         self.group_at: dict[str, float] = {}
         #: THE PLANS of the commands that scheduled their GPU steps, by command id (`schedule`)
@@ -685,20 +688,28 @@ class Placer:
         self.copy_rate = cache_reach.copy_rate(routing, cache_reach.DESK) if routing else cache_reach.COPY_MB_S["local"]
         #: THE PROVIDERS (fsla_devtools.graph.providers): the desk's and BuildBuddy's units, each its provider's, its
         #: entries the placer's own (reconfigured in place where the machine config changed, their steps kept)
+        from fsla_devtools.graph import boxpool
+
         held = getattr(self, "providers", [])
-        made = providers.build(list(self.entries.values()), self.copy_rate, self.now, folder=self.folder,
-                               starter=self.starter, log=self._log)
+        #: each provider account's money and prices, shared by its pools and kept across a reload
+        self.accounts = getattr(self, "accounts", {})
+        made = providers.build(list(self.entries.values()), self.copy_rate, self.now, accounts=self.accounts,
+                               folder=self.folder, starter=self.starter, log=self._log)
         for provider in held:
             fresh = next((m for m in made if m.kind == provider.kind), None)
             if fresh is not None:
                 provider.reconfigure(list(fresh.entries.values()), self.copy_rate)
         kept = {p.kind for p in held}
+        for fresh in made:
+            if fresh.kind in kept and isinstance(fresh, boxpool.BoxPool):
+                #: a pool made only to read its entries draws on nothing
+                fresh.account.pools.remove(fresh)
         self.providers = [*[p for p in held if any(m.kind == p.kind for m in made)],
                           *[m for m in made if m.kind not in kept]]
         self.provider_of = {unit: p for p in self.providers for unit in p.units}
-        from fsla_devtools.graph import boxpool
-
         boxpool.POOLS.update({p.kind: p for p in self.providers if isinstance(p, boxpool.BoxPool)})
+        for provider in self.providers:
+            provider.tell = self.unit_event
 
     def _stamp(self) -> tuple[int, int] | None:
         if self.watch is None:
@@ -915,11 +926,19 @@ class Placer:
         taken = [o for o in offers if o.ok]
         return bool(taken) and not any(o.warm or self._starting(o.scheduler) for o in taken)
 
+    def unit_event(self, event: providers.UnitEvent) -> None:
+        """A provider's word about one of its units (`providers.UnitEvent`), into the router's view of it. A box's own
+        threads tell it, so it takes only the view's lock, never the placer's."""
+        with self.units_lock:
+            self.units[event.unit] = providers.view_after(self.units.get(event.unit, providers.UnitView()), event)
+
+    def view(self, unit: str) -> providers.UnitView:
+        """The router's view of `unit` (`providers.UnitView`): nothing heard yet, a view of no box."""
+        return self.units.get(unit) or providers.UnitView()
+
     def _starting(self, unit: str) -> bool:
-        """Whether `unit`'s box is starting (a box pool's start under way)."""
-        provider, entry = self.provider_of.get(unit), self.entries.get(unit)
-        return bool(provider is not None and entry is not None and getattr(provider, "starting", None)
-                    and provider.starting(entry["name"]))
+        """Whether `unit`'s box is starting (its provider's start under way), by the router's view of it."""
+        return self.view(unit).state == "starting"
 
     def _release_due(self, plan: Plan) -> str:
         """Why the command's batch goes now, or "": every GPU step still to come is held (`all_held`); it holds its
@@ -1100,29 +1119,27 @@ class Placer:
     # -- affinity ------------------------------------------------------------------------------------------------------
 
     def _lost(self, group: Group) -> str | None:
-        """Why the group's box is lost (its executor gone from the router, its box destroyed, preempted or replaced by
-        another, or a start that never brought one), or None. A box that is only stopped, or resumed with a new worker
-        process, is the same box: its provider's id is the same."""
+        """Why the group's box is lost, by the router's view of its unit (its provider's `UnitEvent`s), or None: its
+        executor gone from the router, its box lost or replaced by another, or a start begun for it that failed while no
+        box was bound. A box that is only stopped, or resumed with a new worker process, is the same box: its provider's
+        id is the same. An unbound group takes its unit's box once one is known."""
         if not group.scheduler:
             return None
         entry = self.entries.get(group.scheduler)
         if entry is None:
             return f"its executor {group.scheduler} is gone from the router"
-        kind = name = entry["name"]
         if entry["kind"] in HERE:
             return None
-        pool = self.provider_of[group.scheduler]
-        state, _ = pool.box(name)
-        ident = ((state or {}).get("box") or {}).get("id")
+        view = self.view(group.scheduler)
         if group.box is None:
-            if ident:
-                group.box = str(ident)
+            if view.box:
+                group.box = view.box
                 return None
-            if pool.start_failed(kind) or (pool.faults.get(kind) and pool.faults[kind][0] >= self.group_at.get(group.key, 0)):
-                return f"{kind}'s start for it failed and no box came"
+            if view.fault_at and view.fault_at >= self.group_at.get(group.key, 0):
+                return f"{entry['name']}'s start for it failed and no box came"
             return None
-        if str(ident or "") != group.box:
-            return f"its box {group.box} is gone ({'no box' if not ident else 'replaced by ' + str(ident)})"
+        if (view.box or "") != group.box:
+            return f"its box {group.box} is gone ({'no box' if not view.box else 'replaced by ' + view.box})"
         return None
 
     def _invalidate(self, group: Group, why: str) -> None:
@@ -1211,7 +1228,7 @@ class Placer:
         #: filter refuses it: unhealthy); otherwise the cheapest takes it, the tried one included (the measured device
         #: run: three steps faulted on a warm box costing $0.30 were placed on a cold start costing $1.76)
         gone = {o.scheduler for o in options if o.scheduler in tried and o.kind not in HERE and not o.warm
-                and not self.provider_of[o.scheduler].starting(self.entries[o.scheduler]["name"])}
+                and not self._starting(o.scheduler)}
         takers = [o for o in options if o.ok and o.scheduler not in gone] or [o for o in options if o.ok]
         if not takers:
             reasons = [f"{o.kind}: {o.why}" for o in options] + [f"{c}: not an executor of this router" for c in unknown]
@@ -1229,8 +1246,7 @@ class Placer:
             if not group.scheduler:
                 group.scheduler = chosen.scheduler
                 #: a box about to be replaced is no box of the group's: it binds to the one that comes
-                state, _ = self.provider_of[chosen.scheduler].box(name) if kind not in HERE else (None, False)
-                group.box = None if chosen.replace or not state else str((state.get("box") or {}).get("id") or "") or None
+                group.box = None if chosen.replace or kind in HERE else self.view(chosen.scheduler).box
                 self.group_at[key] = self.now()
             group.placed.add(operation)
         begin = self.now() + chosen.start_wait + chosen.queue_wait + chosen.transfer
@@ -1271,26 +1287,26 @@ class Placer:
         return {"scheduler": chosen.scheduler}
 
     def check(self, request: dict) -> dict:
-        """A step waiting in its provider's queue: a fault where that provider's start failed, or where its box is gone
-        -- no worker up and no start under way (a lost box: its scheduler re-queued the step, which no worker will
-        take). The desk and BuildBuddy are never faulted here."""
+        """A step waiting in its provider's queue, by the router's view of its unit: a fault where a start of its unit
+        failed after it was placed, where its affinity group moved, or where its box is gone -- not up and no start under
+        way (a lost box: its scheduler re-queued the step, which no worker will take). The desk and BuildBuddy are never
+        faulted here."""
         entry = self.entries.get(request.get("scheduler"))
         if entry is None or entry["kind"] in HERE:
             return {}
         kind = entry["name"]
-        pool = self.provider_of[entry["scheduler"]]
-        why = pool.start_failed(kind)
-        fault = pool.faults.get(kind)
+        view = self.view(entry["scheduler"])
         held = self.reserved.get(str(request.get("operation")))
-        if why or (fault and held and fault[0] >= held.at):
-            return {"fault": f"{kind}: {why or fault[1]}"}
+        if view.fault_at and held and view.fault_at >= held.at:
+            return {"fault": f"{kind}: {view.fault_why}"}
         group = self.groups.get(held.affinity) if held and held.affinity else None
         if group is not None and held.epoch < group.epoch:
             #: its group's box was lost after it was placed (the fork asks while it waits in the queue): the fork places
             #: it again, with the rest of the group, on the group's new box
             return {"fault": f"{kind}: its affinity group {held.affinity!r} moved to another box"}
-        _, warm = pool.box(kind)
-        if not warm and not pool.starting(kind):
+        if view.state == "start_failed":
+            return {"fault": f"{kind}: {view.fault_why}"}
+        if view.state not in ("up", "starting"):
             return {"fault": f"{kind}: its box is gone (no worker is up and no start is under way)"}
         return {}
 
@@ -1528,14 +1544,16 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
             time.sleep(refresh_secs)
 
     threading.Thread(target=refresh, daemon=True, name="placer refresh").start()
-    #: THE BOX CONTROLLER (fsla_devtools.graph.boxctl): its providers' listings in this process's memory, the spare rule
-    #: over them and the poll that keeps them
-    from fsla_devtools.graph import boxctl, router
+    #: EACH BOX POOL'S CONTROLLER (fsla_devtools.graph.boxctl): its provider's listing in this process's memory, the spare
+    #: rule over it, the poll that keeps it and the report of its spend, threads of their own
+    from fsla_devtools.graph import boxctl, boxpool
 
-    if routing and router.providers(routing):
+    pools = [p for p in placer.providers if isinstance(p, boxpool.BoxPool)]
+    if pools:
         boxctl.route_output()
-        placer.controller = boxctl.Controller(placer)
-        placer.controller.start()
+    for pool in pools:
+        pool.controller = boxctl.Controller(placer, kinds=[pool.kind])
+        pool.controller.start()
 
     def upkeep() -> None:
         """What a request never waits on: the history, written every `HISTORY_WRITE_SECS`."""

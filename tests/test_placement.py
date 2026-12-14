@@ -65,10 +65,23 @@ class FakeProvider:
 
 
 class Started:
-    """A start on demand, faked: running until `exit` is set."""
+    """A start on demand, faked: running until its `returncode` is set, which ends it as a real start's thread does
+    (`boxctl.Op.ended`: its pool tells the router)."""
 
     def __init__(self):
-        self.returncode = None
+        self.ended = []
+        self._code = None
+
+    @property
+    def returncode(self):
+        return self._code
+
+    @returncode.setter
+    def returncode(self, code):
+        self._code = code
+        if code is not None:
+            for then in list(self.ended):
+                then()
 
     def poll(self):
         return self.returncode
@@ -147,10 +160,27 @@ class _Placement(unittest.TestCase):
         return next(p for p in self.placer.providers if p.kind == kind)
 
     def fake_boxes(self) -> None:
-        """Every box pool's boxes read from the test's states (`states`, by instance), never from the router's memory."""
+        """Every box pool's boxes read from the test's states (`states`, by instance), never from the router's memory;
+        a change of them told to the router by its pool as a change of the router's memory is (`BoxPool.box_changed`),
+        before the router looks at its view of the unit."""
+        told: dict[str, tuple] = {}
         for provider in self.placer.providers:
             if isinstance(provider, boxpool.BoxPool):
                 provider.box = lambda name: self.states.get(name, (None, False))
+        looks = self.placer.view
+
+        def view(unit):
+            provider = self.placer.provider_of.get(unit)
+            if isinstance(provider, boxpool.BoxPool):
+                name = self.placer.entries[unit]["name"]
+                state, warm = self.states.get(name, (None, False))
+                ident = ((state or {}).get("box") or {}).get("id")
+                if told.get(unit) != (state is None, ident, warm) and (warm or not provider.starting(name)):
+                    told[unit] = (state is None, ident, warm)
+                    provider.said(name, state, warm)
+            return looks(unit)
+
+        self.placer.view = view
 
     def start(self, kind, argv, log):
         self.started.append((kind, argv))
@@ -682,8 +712,8 @@ class Filter(_Placement):
     def test_a_failed_start_faults_its_queued_step_and_its_provider_is_unhealthy(self):
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
         self.assertEqual(self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"}), {})
-        self.procs["modal"].returncode = 3
         (self.root / "router" / "box-modal.log").write_text("gpu: the sandbox was not created\n")
+        self.procs["modal"].returncode = 3
         fault = self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"})["fault"]
         self.assertIn("modal: its start failed (exit 3): gpu: the sandbox was not created", fault)
         #: its retry goes elsewhere
@@ -705,8 +735,8 @@ class Filter(_Placement):
     def test_a_box_warm_after_its_failed_start_is_healthy_again(self):
         #: an on-demand start stops at an image this recipe has not prepared (exit 3): the provider is faulted
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
-        self.procs["modal"].returncode = 3
         (self.root / "router" / "box-modal.log").write_text("gpu: the box's image is not prepared by this recipe\n")
+        self.procs["modal"].returncode = 3
         self.assertIn("unhealthy", self.placer.assess("MODAL_0", 30, "s", 30.0).why)
         #: `bazel --gpu prepare` and a start by hand bring its worker up within the fault's hold: the warm box takes steps
         self.warm("modal")
@@ -875,6 +905,78 @@ class BoxState(_Placement):
         self.assertTrue(self.pool("modal").box("modal")[1])
 
 
+class UnitEvents(_Placement):
+    """The router's view of a box unit is its pool's `UnitEvent`s alone: each change of the box in the router's memory,
+    and its pool's starts. Here the pools read the router's real memory, not the test's states."""
+
+    def setUp(self):
+        super().setUp()
+        for kind in ("modal", "nebius"):
+            del self.pool(kind).box
+        del self.placer.view
+
+    def write(self, state: str | None, ident: str = "n-1", tunnel: int | None = None) -> None:
+        from fsla_devtools.graph import gpu
+
+        gpu.write_state(None if state is None else {"kind": "nebius", "state": state, "tunnel": tunnel,
+                                                    "box": {"id": ident}}, "nebius")
+
+    def group(self) -> placement.Group:
+        group = placement.Group("k", scheduler="NEBIUS_1")
+        self.placer.group_at["k"] = self.now
+        return group
+
+    def test_a_group_binds_at_up_is_kept_at_a_stop_and_lost_with_its_box_or_its_replacement(self):
+        group = self.group()
+        self.assertIsNone(self.placer._lost(group))
+        self.assertIsNone(group.box)
+        self.write("running", tunnel=os.getpid())
+        self.assertEqual(self.placer.view("NEBIUS_1"), providers.UnitView("up", "n-1"))
+        self.assertIsNone(self.placer._lost(group))
+        self.assertEqual(group.box, "n-1")
+        self.write("stopped")
+        self.assertEqual(self.placer.view("NEBIUS_1").state, "stopped")
+        self.assertIsNone(self.placer._lost(group), "a stopped box resumes: the same box")
+        self.write("running", "n-2", tunnel=os.getpid())
+        self.assertIn("replaced by n-2", self.placer._lost(group))
+        group.box = "n-2"
+        self.write(None, "n-2")
+        self.assertEqual(self.placer.view("NEBIUS_1"), providers.UnitView("lost", None))
+        self.assertIn("gone (no box)", self.placer._lost(group))
+
+    def test_a_start_under_way_stays_starting_through_a_preemption_and_its_failure_faults_its_step_and_group(self):
+        group = self.group()
+        self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
+        pool = self.pool("nebius")
+        self.now += 1
+        proc = self.start("nebius", [], None)
+        pool.starts["nebius"] = proc
+        proc.ended.append(lambda: pool.start_failed("nebius"))
+        pool.unit_event("nebius", "starting")
+        self.write("stopped")
+        self.assertEqual(self.placer.view("NEBIUS_1").state, "starting", "a box stopped by a preemption it retries")
+        self.placer.reserved["op-1"].scheduler = "NEBIUS_1"
+        self.placer.reserved["op-1"].at = self.now - 1
+        self.assertEqual(self.placer.check({"operation": "op-1", "scheduler": "NEBIUS_1"}), {})
+        proc.returncode = 3
+        view = self.placer.view("NEBIUS_1")
+        self.assertEqual((view.state, view.box), ("stopped", "n-1"))
+        self.assertIn("its start failed (exit 3)", view.fault_why)
+        self.assertIn("its start failed", self.placer.check({"operation": "op-1", "scheduler": "NEBIUS_1"})["fault"])
+        group.box = None
+        self.write(None)
+        self.assertIn("start for it failed", self.placer._lost(group))
+
+    def test_the_pools_of_one_account_hold_its_one_cap(self):
+        nebius = self.pool("nebius")
+        other = boxpool.BoxPool(list(nebius.entries.values()), 1.0, account=nebius.account)
+        self.assertIs(other.account, nebius.account)
+        other.quotes["q"] = (self.now, 7.5)
+        nebius.quotes["r"] = (self.now, 2.5)
+        self.assertEqual(nebius.account.holding(), 10.0)
+        self.assertIs(self.placer.accounts["nebius"], nebius.account)
+
+
 class Clock(_Placement):
     def test_a_clock_lock_step_goes_only_to_a_box_whose_agent_offers_the_clock_lock(self):
         self.warm("nebius")
@@ -978,7 +1080,7 @@ class Money(_Placement):
         self.fakes["nebius"]._price = 2.0
         said = self.placer.refresh()
         self.assertTrue(any("nebius: price" in line and "2.0" in line for line in said))
-        dph, source = self.pool("nebius").prices.get("nebius", self.placer.entries["NEBIUS_1"]["settings"],
+        dph, source = self.pool("nebius").account.prices.get("nebius", self.placer.entries["NEBIUS_1"]["settings"],
                                              self.fakes["nebius"], self.now)
         self.assertEqual((dph, source.split(",")[0]), (2.0, "the fake's source"))
         self.configure(nebius={"price_dph": 1.25})

@@ -45,7 +45,7 @@ hold it whole -- may as well run on a second box, "the same total time, just on 
 executors of its kind to the router (`router.providers`): the first named by the kind (`nebius`), the others `<kind>-2`, ...
 (`router.instance_name`), each its own VM, memory and logs, scheduler and worker API port (`NEBIUS_<n>`), `own_port`, tunnels
 and minder, and its own platform registration and lock (`gpu._lock`), so a second box starts while the first does. They share the entry's settings and its spend cap: every box's sessions are counted in the one
-spend, and the steps placed on every box hold the one cap (`boxpool.BoxPool.price`); the price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
+spend, and the steps placed on every box hold the one cap: a box pool draws on its provider ACCOUNT (`boxpool.Account`, shared by every pool of that account: the spend cap, what the provider reports of the account's spend, the steps placed and the live quotes of every pool on it, and the price list, read once), so two pools never hold the same dollars (`boxpool.BoxPool.price`); today an account is a provider kind's, one pool each. Each platform's route is placed among all of them. No other rule is added: the placer's cost
 of a cold box already weighs its start (its entry's `start_secs` of the start it would make: about 2 min resumed or created) against the queue a busy box
 has (`boxpool.BoxPool.queue_wait`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, in the router's process, for a GPU step alone), and a step whose wait is shorter queues; a
@@ -207,7 +207,7 @@ before), bounds one run. A start (`spend.refuse`), and a step the placer would p
 `reported + unreported + held + worst > cap`, all in dollars the provider actually charges (Blake, 2026-12-02: "The
 budget should be actual dollars"):
 - **reported** is the provider's own report of its spend ever (`reported`), read off the dispatch path every entry's
-  `report_secs` by the router's box controller (`boxctl.Controller.report`, a thread of its own) and kept in the router's
+  `report_secs` by its box pool's controller (`boxctl.Controller.report`, a thread of its own; one controller a pool, `boxpool.BoxPool.controller`) and kept in the router's
   memory: Nebius's contract export (`billing v1alpha1 one-time-export`, FOCUS 1.2) from the contract's first month
   (`box_nebius.BILLING_FROM`) to this one, the project's rows BEFORE TAX (Blake, 2026-12-10: "Before tax"; the monthly
   tax is no row of the project), as of the latest end among them; Modal's cost report of the workspace
@@ -339,7 +339,7 @@ machine scheduler](scheduler.md#the-machine-scheduler)).
 `stopped`), idle time and the commands it is kept for, and flags one idle past its hold (its minder gone: its hold, the guard's 120 s margin, the guard's
 30 s poll and the minder's 15 s, `boxlog.SLACK_SECS`); the machine's box watch reads it.
 <a id="the-router-polls"></a>THE ROUTER READS ITS BOXES LIVE FROM ITS PROVIDERS (Blake, 2026-12-01; 2026-12-10: "anything that is
-related to life state is live queried, potentially with in memory cache"; `boxctl.Controller`, in the placer's process,
+related to life state is live queried, potentially with in memory cache"; `boxctl.Controller`, one a box pool, in the placer's process,
 the router's long-lived one): each provider's listing is read every 60 s (`boxctl.POLL_SECS`: one API call, no money;
 the minute a box can run unlogged is under the 195 s at which a box is called abandoned) and kept in memory, a listing
 that did not answer kept as none, never read as empty. A box is THIS ROUTER'S where its provider lists it labelled with

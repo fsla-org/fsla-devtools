@@ -51,6 +51,25 @@ A box pool's quote is the rule of [placement](placement.md#placement) for a box 
 for a short queue behind a starting one, the marginal money of a warm box); placed where its unit's box is neither up
 nor starting, it starts the box on demand and logs the start for the step's command.
 
+EACH PROVIDER TELLS THE ROUTER WHAT BECOMES OF ITS UNITS (`Provider.tell`, a `providers.UnitEvent`: `starting`, `up`
+with its box, `stopped` with its box, `lost`, `start_failed` with why), and the router keeps its VIEW of each unit from
+those alone (`placement.Placer.view`, `providers.UnitView`): its check of a queued step (a start that failed after the
+step was placed, a box neither up nor starting), its retry's rule (a tried box that is gone) and the box affinity
+([the router](router.md#affinity): a group binds to its unit's box once the view names one, and is lost when the view
+names no box or another, or when a start failed while none was bound; a stopped box is the same box) read nothing else.
+A box pool tells `starting` when it starts a box on demand, the start's end (`up`, or `start_failed`: a fault, or none
+for a preemption past its retries, then the box it left), and every change of an instance's box in the router's memory
+(`boxctl.Memory.put`, `boxpool.memory_changed`: `up` where it is running with its tunnel open, `stopped` where it is
+not up, `lost` where none is left), held back while its own start runs, whose end says it; a minder that finds its
+box's tunnel closed says so the same way. The box's own threads tell it, so the view takes a lock of its own, never the
+placer's.
+
+A box pool draws on its provider ACCOUNT (`boxpool.Account`, made once an account and shared by every pool of it): the
+money -- what the provider reports of the account's spend, the session log's unreported dollars and the one spend cap,
+against the steps placed on every pool of the account and every live quote of each -- and the price list. A pool keeps
+what is its own: its boxes, their minders and its box controller (`boxctl.Controller`, one a pool: its listing, its poll
+and its spend report). Today an account is a provider kind's, one pool each.
+
 ## Why
 
 Blake (2026-12-13): "it's not clear to me why we have these unique provide types, vs just one generic provider
