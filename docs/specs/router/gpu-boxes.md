@@ -209,7 +209,7 @@ budget should be actual dollars"):
 - **reported** is the provider's own report of its spend ever (`reported`), read off the dispatch path every entry's
   `report_secs` by its box pool's controller (`boxctl.Controller.report`, a thread of its own; one controller a pool, `boxpool.BoxPool.controller`) and kept in the router's
   memory: Nebius's contract export (`billing v1alpha1 one-time-export`, FOCUS 1.2) from the contract's first month
-  (`box_nebius.BILLING_FROM`) to this one, the project's rows BEFORE TAX, and an account's spend each project its pools use counted once (`spend.spent`: each pool's report, by its `report_scope`, and every pool's sessions) (Blake, 2026-12-10: "Before tax"; the monthly
+  (`box_nebius.BILLING_FROM`) to this one, the project's rows BEFORE TAX -- the export is the account's, made and downloaded once for every pool of the contract (`box_nebius.EXPORT_SHARE_SECS`: a pool reading while one is made waits for it and sums its project's rows of the same file), a project it holds no row of has spent 0 where the export has rows, and an export of no rows, or one not made or not read, reads nothing -- and an account's spend each project its pools use counted once (`spend.spent`: each pool's report, by its `report_scope`, and every pool's sessions) (Blake, 2026-12-10: "Before tax"; the monthly
   tax is no row of the project), as of the latest end among them; Modal's cost report of the workspace
   (`Workspace.billing.report`, every object's rows) BEFORE ITS CREDITS (Blake, 2026-12-10: "Ok"), daily from a year back
   -- the farthest Modal reports -- to today, then hourly to the last whole hour. THE HISTORY BEFORE THE CURRENT MONTH IS

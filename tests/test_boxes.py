@@ -904,6 +904,39 @@ class NebiusCli(_Box):
     def state(self, value: dict) -> None:
         (self.dir / "state.json").write_text(json.dumps(value))
 
+    FOCUS = ("SubAccountId,BilledCost,ChargePeriodStart,ChargePeriodEnd\n"
+             "project-a,3.5,2026-12-01T00:00Z,2026-12-01T01:00Z\nproject-b,1.25,2026-12-01T01:00Z,2026-12-01T02:00Z\n")
+
+    def pool(self, project: str) -> box_nebius.Nebius:
+        return box_nebius.Nebius(boxes.filled(boxes.schemas()["nebius"], self.settings(
+            cli=str(self.dir / "nebius"), project=project, billing_contract="contract-1")))
+
+    def test_an_account_s_pools_read_one_export_and_each_sums_its_project_s_rows(self):
+        box_nebius.EXPORTS.clear()
+        a, b = self.pool("project-a"), self.pool("project-b")
+        with mock.patch.object(box_nebius.Nebius, "export_data", return_value=(self.FOCUS.encode(), "")) as made:
+            got = (a.reported(), b.reported())
+        self.assertEqual(made.call_count, 1)
+        self.assertEqual((got[0].dollars, got[1].dollars), (3.5, 1.25))
+        box_nebius.EXPORTS.clear()
+
+    def test_a_project_the_export_holds_no_row_of_has_spent_nothing_and_an_empty_export_reads_nothing(self):
+        box_nebius.EXPORTS.clear()
+        with mock.patch.object(box_nebius.Nebius, "export_data", return_value=(self.FOCUS.encode(), "")):
+            got = self.pool("project-c").reported()
+        self.assertEqual(got.dollars, 0.0)
+        self.assertIsNotNone(got.as_of)
+        box_nebius.EXPORTS.clear()
+        header = b"SubAccountId,BilledCost,ChargePeriodStart,ChargePeriodEnd\n"
+        with mock.patch.object(box_nebius.Nebius, "export_data", return_value=(header, "")):
+            empty = self.pool("project-c").reported()
+        self.assertIsNone(empty.dollars)
+        box_nebius.EXPORTS.clear()
+        with mock.patch.object(box_nebius.Nebius, "export_data", return_value=(None, "the export was not made")):
+            unread = self.pool("project-a").reported()
+        self.assertEqual((unread.dollars, unread.why), (None, "the export was not made"))
+        box_nebius.EXPORTS.clear()
+
     def test_gone_needs_not_found_and_a_listing_that_lacks_it(self):
         self.state({"instance": {}, "listing_fails": True})
         self.assertFalse(self.nebius.absent("instance", "vm-1"))

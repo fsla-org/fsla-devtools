@@ -1,8 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "b27e93033e170543", "target": "docs/specs/router/gpu-boxes.md#a-commands-idle-hold"}
-{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "bf00d644e43ac949", "target": "docs/specs/router/gpu-boxes.md#budget"}
-{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "c02465ffebc34f98", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "17cbfeb0a61d", "reviewed": true, "sha256": "471d58dd26b5d0a8", "target": "docs/specs/router/gpu-boxes.md#budget"}
+{"pinned_at": "17cbfeb0a61d", "reviewed": true, "sha256": "221f3c12dc1b5c27", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
 {"pinned_at": "2db37d432417", "reviewed": true, "sha256": "e047b290a6654e5c", "target": "docs/specs/router/gpu-boxes.md#the-routers-memory"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "f7cc61b715162c35", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "db25918a86f62470", "target": "docs/specs/router/placement.md#the-steps-history"}
