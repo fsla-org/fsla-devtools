@@ -45,11 +45,11 @@ hold it whole -- may as well run on a second box, "the same total time, just on 
 executors of its kind to the router (`router.providers`): the first named by the kind (`nebius`), the others `<kind>-2`, ...
 (`router.instance_name`), each its own VM, memory and logs, scheduler and worker API port (`NEBIUS_<n>`), `own_port`, tunnels
 and minder, and its own platform registration and lock (`gpu._lock`), so a second box starts while the first does. They share the entry's settings and its spend cap: every box's sessions are counted in the one
-spend, and the steps placed on every box hold the one cap (`Placer._assess_box`); the price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
+spend, and the steps placed on every box hold the one cap (`boxpool.BoxPool.price`); the price is read once. Each platform's route is placed among all of them. No other rule is added: the placer's cost
 of a cold box already weighs its start (its entry's `start_secs` of the start it would make: about 2 min resumed or created) against the queue a busy box
-has (`Placer._queue`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
+has (`boxpool.BoxPool.queue_wait`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, in the router's process, for a GPU step alone), and a step whose wait is shorter queues; a
-box already starting is waited for and never started again, and no more than `max_boxes` exist. A step whose only wait on a starting box is its queue behind the steps placed on that box starts no second box of its provider unless that queue is longer than a box's start (the start's own estimate): two cold boxes started together save no start (`Placer._assess_box`). Each box stops by the same idle
+box already starting is waited for and never started again, and no more than `max_boxes` exist. A step whose only wait on a starting box is its queue behind the steps placed on that box starts no second box of its provider unless that queue is longer than a box's start (the start's own estimate): two cold boxes started together save no start (`boxpool.BoxPool.price`). Each box stops by the same idle
 hold, its own minder's (`gpu.mind`: its entry's `idle_secs`, an idle box stopped, a box that ends itself seen ended and its session closed). THE BOX
 AFFINITY binds a group to one executor and its box id: a group on the second box stays there, and is lost only with that
 box. `bazel --gpu status` lists each box, `--provider <kind>-2` names one, `bazel --gpu boxes` and the box watch list every
@@ -264,7 +264,7 @@ left of its life and money covers one more hold, the box's own guard -- a sandbo
 idle time, renewed by the minder; once none is left to run, or the command ends, the keep ends at once and the hold
 after the box's last step is the one asked, as above.
 **What the placer prices a start at**: its entry's `start_secs` of the start it would make (`boxes.start_secs`,
-`placement.Placer._start_estimate`), both its wait and its billed part -- a resume of a stopped box (`resume`), a create
+`boxpool.BoxPool.start_estimate`), both its wait and its billed part -- a resume of a stopped box (`resume`), a create
 (`create`), and a create or resume that REBUILDS the image first (`rebuild`: `gpu.refreshed` re-prepares and saves it),
 each its provider's default where the entry names none (`box_nebius.START_SECS`: a create 133 s, a resume 122 s, a
 rebuild 374 s; `box_modal.START_SECS`: a sandbox's create 130 s; measured on 2026-12-10 as the idle hold's defaults

@@ -19,7 +19,7 @@ from unittest import mock
 from test_boxes import FakeProvider, _Box
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, gpu, router, spend
+from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, boxpool, gpu, router, spend
 
 IDENT = "router-id"
 
@@ -258,7 +258,7 @@ class Socket(_Controlled):
 
         with tempfile.TemporaryDirectory() as tmp:
             placer = placement.Placer.__new__(placement.Placer)
-            placer.folder, placer.starts = Path(tmp), {}
+            placer.folder = Path(tmp)
 
             def run(argv):
                 print(f"gpu: ran {argv}")
@@ -326,7 +326,6 @@ class Lifecycle(_Box):
         hand-off's mark the supervisor had inherited. A start on demand is the router's own -- the placer's child, the
         router's code -- whatever commit the workspace pins or the owner is: it starts no router, and its environment
         carries no mark."""
-        from fsla_devtools.graph import placement
 
         doc = config.merged(self.root)
         #: the machine config names an owner that is neither this code nor the workspace's (the pin moved on)
@@ -336,8 +335,8 @@ class Lifecycle(_Box):
         stale = {router.OWNER_RUN: "a3267c4ef822772fb00c0cc4344794794192ed5a"}
         #: the placer's start runs in its own process, the router's code: no process, no environment, no mark
         with mock.patch.dict(os.environ, stale), mock.patch.object(gpu, "run", return_value=0) as ran:
-            placer = placement.Placer.__new__(placement.Placer)
-            op = placer._spawn("nebius", placement._start_command("nebius", 600, None, "4193c781f633"), self.root / "s.log")
+            pool = boxpool.BoxPool.__new__(boxpool.BoxPool)
+            op = pool.spawn("nebius", boxpool.start_command("nebius", 600, None, "4193c781f633"), self.root / "s.log")
             op.thread.join(10)
         self.assertEqual(op.returncode, 0)
         self.assertEqual(ran.call_args.args[0][:3], ["--provider", "nebius", "start"])

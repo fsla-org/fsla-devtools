@@ -6,6 +6,7 @@ applies-to:
   - "fsla_devtools/graph/queue.py"
   - "fsla_devtools/graph/desk.py"
   - "fsla_devtools/graph/buildbuddy.py"
+  - "fsla_devtools/graph/boxpool.py"
 ---
 ## What
 
@@ -13,7 +14,7 @@ applies-to:
 
 The router's placer (`fsla_devtools.graph.placement`) places each step among PROVIDERS
 (`fsla_devtools.graph.providers.Provider`). A provider owns one or more UNITS, each a NativeLink child scheduler it
-runs steps on (`DESK`, `BUILDBUDDY`), so the placer's answer to the fork is a unit and the fork forwards the step to
+runs steps on (`DESK`, `BUILDBUDDY`, a box instance's `<KIND>_<i>`), so the placer's answer to the fork is a unit and the fork forwards the step to
 that scheduler; nothing of NativeLink or the fork names a provider.
 
 For each step the placer asks every provider that owns a candidate unit for a QUOTE (`Provider.quote`, an `Ask`: the
@@ -37,9 +38,11 @@ wait until the slots a step asks are free, `wait`) and its own health:
 |---|---|---|
 | the desk (`fsla_devtools.graph.desk.DeskProvider`) | `DESK`, the scheduler of its one worker | its worker's queue model: its CPU slots, each card's slots (a GPU step queued on the serving card that frees first), its part of the machine's memory; CPU work and a GPU step a card serves at 0 |
 | BuildBuddy (`fsla_devtools.graph.buildbuddy.BuildBuddyProvider`) | `BUILDBUDDY`, the CPU route's grpc scheduler to BuildBuddy | its queue on `remote_jobs` slots, its plan's prices, its key file's health; CPU work alone, never a quiet step |
+| a box pool (`fsla_devtools.graph.boxpool.BoxPool`), one a provider entry: Nebius, Modal | each instance's simple scheduler (`<KIND>_<i>`, up to `max_boxes`) | its boxes' queue model, its price (`Prices`), its health (its key file, its failed starts), its spend cap's room less every step placed on its boxes and every live quote, its starts on demand ([GPU boxes](gpu-boxes.md#gpu-boxes)) |
 
-The boxes of the provider entries (Nebius, Modal) are placed by the placer itself
-([GPU boxes](gpu-boxes.md#gpu-boxes)).
+A box pool's quote is the rule of [placement](placement.md#placement) for a box (the life a step fits, no second box
+for a short queue behind a starting one, the marginal money of a warm box); placed where its unit's box is neither up
+nor starting, it starts the box on demand and logs the start for the step's command.
 
 ## Why
 
