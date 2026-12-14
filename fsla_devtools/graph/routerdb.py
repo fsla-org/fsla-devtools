@@ -19,14 +19,15 @@ Its tables (`SCHEMA`):
   index a second open session of one box), and a row a fix the poll made to them with why (`spend.corrections`).
 - `spend_reports`: each read of a pool's own report of its spend ever (`spend.read`), answered or not, with when it was
   read: the spend is counted from it with no router running (`spend.load_reports`).
-- THE JOURNAL, a row a record the router and its box pools write, each its time `t`, its `op`, the columns its readers
+- THE JOURNAL, a row a record the router and its box pools write, each its time `t` (and `seq`, its order among
+  records of one time), its `op`, the columns its readers
   select by and the whole record (`record`, JSON): `placements` (`place`, `done`, `refused`, `routing_bug`, `reload`:
   the router's), `plans` (`schedule`, `settle`, `plan_end`, `hold`, `release`: the router's), `groups`
   (`affinity_lost`: the router's) and `box_events` (`box`, a box's lifecycle, and `start`, a start on demand: the box
   pools'). Rows past `JOURNAL_KEEP_SECS` are pruned (`prune`). The placer writes its records through `Journal`, a
   thread of its own, never on a request; a box event is one statement (`append`).
-- `cold_starts`: a row a box start (`fsla_devtools.graph.coldstart`), its one writer the start that made it and the pool
-  that hears its first step end.
+- `cold_starts`: a row a box start (`fsla_devtools.graph.boxpool.ColdStarts`), its one writer the start that made it
+  and the pool that hears its first step end.
 - `meta`: what was imported once (`import_journal`, `import_sessions`).
 """
 from __future__ import annotations
@@ -134,6 +135,7 @@ CREATE INDEX IF NOT EXISTS spend_reports_kind ON spend_reports (kind, read_at);
 CREATE TABLE IF NOT EXISTS placements (
     id INTEGER PRIMARY KEY,
     t REAL NOT NULL,
+    seq INTEGER NOT NULL,
     op TEXT NOT NULL,
     operation TEXT,
     command TEXT,
@@ -144,6 +146,7 @@ CREATE INDEX IF NOT EXISTS placements_command ON placements (command, id);
 CREATE TABLE IF NOT EXISTS plans (
     id INTEGER PRIMARY KEY,
     t REAL NOT NULL,
+    seq INTEGER NOT NULL,
     op TEXT NOT NULL,
     command TEXT,
     record TEXT NOT NULL
@@ -153,6 +156,7 @@ CREATE INDEX IF NOT EXISTS plans_op ON plans (op, id);
 CREATE TABLE IF NOT EXISTS groups (
     id INTEGER PRIMARY KEY,
     t REAL NOT NULL,
+    seq INTEGER NOT NULL,
     op TEXT NOT NULL,
     affinity TEXT,
     command TEXT,
@@ -162,6 +166,7 @@ CREATE INDEX IF NOT EXISTS groups_t ON groups (t);
 CREATE TABLE IF NOT EXISTS box_events (
     id INTEGER PRIMARY KEY,
     t REAL NOT NULL,
+    seq INTEGER NOT NULL,
     op TEXT NOT NULL,
     event TEXT,
     provider TEXT,
@@ -330,11 +335,14 @@ def shared(folder: Path) -> sqlite3.Connection:
     return db
 
 
-def journal_row(op: str, record: dict, t: float) -> tuple[str, dict]:
-    """The journal's table of a record of kind `op` (`TABLE_OF`) and its row: its time, its op, the columns its readers
-    select by (`COLUMNS`) and the whole record."""
+def journal_row(op: str, record: dict, t: float, seq: int | None = None) -> tuple[str, dict]:
+    """The journal's table of a record of kind `op` (`TABLE_OF`) and its row: its time, its order among records of one
+    time (`seq`: the writer's clock in nanoseconds when written, its line where imported), its op, the columns its
+    readers select by (`COLUMNS`) and the whole record."""
+    import time
+
     table = TABLE_OF.get(op, PLACEMENTS)
-    row = {"t": round(t, 1), "op": op, **{c: _text(record.get(c)) for c in COLUMNS[table]},
+    row = {"t": round(t, 1), "seq": time.time_ns() if seq is None else seq, "op": op, **{c: _text(record.get(c)) for c in COLUMNS[table]},
            "record": json.dumps({"t": round(t, 1), "op": op, **record}, default=str)}
     return table, row
 
@@ -344,7 +352,7 @@ def _text(value: object) -> str | None:
 
 
 def _insert(db: sqlite3.Connection, table: str, rows: list[dict]) -> None:
-    names = ("t", "op", *COLUMNS[table], "record")
+    names = ("t", "seq", "op", *COLUMNS[table], "record")
     db.executemany(f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join(':' + n for n in names)})", rows)
 
 
@@ -411,7 +419,7 @@ def records(folder: Path, tables: tuple[str, ...] = JOURNAL, ops: tuple[str, ...
             command: str | None = None, db: sqlite3.Connection | None = None) -> list[dict]:
     """THE JOURNAL READ: the records of `tables` (only `ops` where named, only those naming `command` where named; a
     box event is never cut by its command), after the row ids `after` holds by table (and `after` moved on to the last
-    read), in time order (a table's own order among equal times)."""
+    read), in time order (the order they were written in among equal times)."""
     db = db or shared(folder)
     out = []
     for rank, table in enumerate(tables):
@@ -422,10 +430,11 @@ def records(folder: Path, tables: tuple[str, ...] = JOURNAL, ops: tuple[str, ...
         if command is not None and table != BOX_EVENTS:
             where.append("command = ?")
             args.append(command)
-        rows = db.execute(f"SELECT id, t, record FROM {table} WHERE {' AND '.join(where)} ORDER BY id", args).fetchall()
+        rows = db.execute(f"SELECT id, t, seq, record FROM {table} WHERE {' AND '.join(where)} ORDER BY id",
+                          args).fetchall()
         for row in rows:
             try:
-                out.append((float(row["t"]), rank, int(row["id"]), json.loads(row["record"])))
+                out.append((float(row["t"]), int(row["seq"]), rank, json.loads(row["record"])))
             except ValueError:
                 continue
         if rows and after is not None:
@@ -476,7 +485,7 @@ def import_journal(folder: Path, now: float, db: sqlite3.Connection | None = Non
                         continue
                     if t < now - JOURNAL_KEEP_SECS:
                         continue
-                    table, row = journal_row(op, record, t)
+                    table, row = journal_row(op, record, t, count)
                     batch.setdefault(table, []).append(row)
                     count += 1
                     if len(batch[table]) >= 10000:

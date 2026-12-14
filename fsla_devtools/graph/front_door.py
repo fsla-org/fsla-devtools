@@ -101,6 +101,7 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -111,7 +112,7 @@ from pathlib import Path
 
 from fsla_devtools import agent, config, pinned
 from fsla_devtools.disk import contents, downloads, floor, stale, worktrees
-from fsla_devtools.graph import build_limit, bundle, devices, epochs, placement, plan, platforms, router, warmup
+from fsla_devtools.graph import build_limit, bundle, devices, epochs, placement, plan, platforms, router, routerdb, warmup
 
 #: the commands whose whole run is a build, and those whose build comes before a phase that holds no lock
 BUILDS = ("build",)
@@ -362,54 +363,81 @@ def held(record: dict) -> str:
 
 class Announcer(threading.Thread):
     """Prints, on the command's own output, each box the router starts on demand for a step of this command: the
-    placer's log (`placements.jsonl`) read from where it was at the command's start, the "start" records naming
-    `command` (the id the front door sent in `placement.COMMAND_HEADER`), and, where the command asked an idle hold,
-    the hold in force the box's minder logs for a provider its steps were placed on (`placement.hold_in_force`); and a
-    box its minder keeps past its idle hold for this command's planned GPU steps still to come (`held`)."""
+    router's journal (fsla_devtools.graph.routerdb: `placements` and `box_events`) read from where it was at the
+    command's start, the "start" records naming `command` (the id the front door sent in `placement.COMMAND_HEADER`),
+    and, where the command asked an idle hold, the hold in force the box's minder logs for a provider its steps were
+    placed on (`placement.hold_in_force`); and a box its minder keeps past its idle hold for this command's planned GPU
+    steps still to come (`held`). A router of protocol 1 (`router.PROTOCOLS`) keeps its journal in a file,
+    `placements.jsonl`, which is tailed instead (`spoken`)."""
 
-    def __init__(self, command: str, out, log: Path | None = None):
+    TABLES = ("placements", "box_events")
+
+    def __init__(self, command: str, out, folder: Path | None = None, spoken: int | None = None):
         super().__init__(daemon=True)
         self.command, self.out = command, out
-        self.log = log if log is not None else router.state_dir() / "placements.jsonl"
-        self.at = self.log.stat().st_size if self.log.exists() else 0
+        self.folder = folder if folder is not None else router.state_dir()
+        if spoken is None:
+            spoken = (router._state() or {}).get("protocol", router.PROTOCOL) if folder is None else router.PROTOCOL
+        #: THE FILE OF A PROTOCOL-1 ROUTER, read from its size at the command's start
+        self.file = self.folder / "placements.jsonl" if spoken < 2 else None
+        self.offset = self.file.stat().st_size if self.file is not None and self.file.exists() else 0
+        try:
+            self.at: dict | None = routerdb.last_ids(self.folder, self.TABLES) if self.file is None else {}
+        except (OSError, sqlite3.Error):
+            self.at = None
         self.stop = threading.Event()
         #: the idle hold this command asked of each provider its steps were placed on (a "place" record's `idle_hold_s`),
         #: and the holds in force already printed
         self.asked: dict[str, int] = {}
         self.said: set[tuple[str, object]] = set()
 
-    def poll(self) -> None:
+    def _tail(self) -> list[dict]:
+        """A protocol-1 router's file's whole lines written since the last read (a rotated file from its start)."""
         try:
-            with open(self.log, "rb") as f:
-                #: a journal rotated since (`router.rotate`) is a new, shorter file: read it from its start
-                if os.fstat(f.fileno()).st_size < self.at:
-                    self.at = 0
-                f.seek(self.at)
+            with open(self.file, "rb") as f:
+                if os.fstat(f.fileno()).st_size < self.offset:
+                    self.offset = 0
+                f.seek(self.offset)
                 data = f.read()
         except OSError:
-            return
+            return []
         whole = data.rfind(b"\n") + 1
-        self.at += whole
+        self.offset += whole
+        found = []
         for line in data[:whole].splitlines():
             with contextlib.suppress(ValueError):
-                record = json.loads(line)
-                if record.get("op") == "start" and record.get("command") == self.command:
-                    self.out.write(announcement(record).encode())
+                found.append(json.loads(line))
+        return found
+
+    def poll(self) -> None:
+        if self.file is not None:
+            found = self._tail()
+        else:
+            try:
+                if self.at is None:
+                    #: no database at the command's start (no router yet): every record from its first
+                    self.at = {}
+                found = routerdb.records(self.folder, self.TABLES, ("place", "start", "box"), self.at, self.command)
+            except (OSError, sqlite3.Error):
+                return
+        for record in found:
+            if record.get("op") == "start" and record.get("command") == self.command:
+                self.out.write(announcement(record).encode())
+                self.out.flush()
+            elif record.get("op") == "place" and record.get("command") == self.command:
+                if record.get("idle_hold_s") is not None and record.get("box"):
+                    self.asked[router.kind_of_name(str(record["box"]))] = int(record["idle_hold_s"])
+            elif record.get("op") == "box" and record.get("event") == "held" \
+                    and self.command in (record.get("commands") or []) and ("held", record.get("box")) not in self.said:
+                self.said.add(("held", record.get("box")))
+                self.out.write(held(record).encode())
+                self.out.flush()
+            elif record.get("op") == "box" and record.get("event") == "hold" and record.get("provider") in self.asked:
+                key = (record["provider"], int(record["hold"]))
+                if key not in self.said:
+                    self.said.add(key)
+                    self.out.write(placement.hold_in_force(self.asked[record["provider"]], record).encode())
                     self.out.flush()
-                elif record.get("op") == "place" and record.get("command") == self.command:
-                    if record.get("idle_hold_s") is not None and record.get("box"):
-                        self.asked[router.kind_of_name(str(record["box"]))] = int(record["idle_hold_s"])
-                elif record.get("op") == "box" and record.get("event") == "held" \
-                        and self.command in (record.get("commands") or []) and ("held", record.get("box")) not in self.said:
-                    self.said.add(("held", record.get("box")))
-                    self.out.write(held(record).encode())
-                    self.out.flush()
-                elif record.get("op") == "box" and record.get("event") == "hold" and record.get("provider") in self.asked:
-                    key = (record["provider"], int(record["hold"]))
-                    if key not in self.said:
-                        self.said.add(key)
-                        self.out.write(placement.hold_in_force(self.asked[record["provider"]], record).encode())
-                        self.out.flush()
 
     def run(self) -> None:
         while not self.stop.wait(0.5):

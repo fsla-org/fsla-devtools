@@ -38,7 +38,7 @@ and how many of each set's are device actions (`{"op": "schedule", "command", "p
 {"sm_90a": 4}}`, the command's id and process as its steps carry them);
 the placer records the plan in its memory (`Placer.plans`), each need set with the boxes' executors that serve it (one
 of their platforms offers every need, the one capability match, `fsla_devtools.needs.unmet`), and logs a `schedule`
-line in `router/placements.jsonl`. The query is loading alone, no analysis: on fsla's `//...` (97 rows) it took 0.24 to
+row in the journal (the `plans` table of the router's database, `router/router.db`). The query is loading alone, no analysis: on fsla's `//...` (97 rows) it took 0.24 to
 0.58 s with the server warm and 3 to 4 s cold, loading the build's own then skipped (a cold query then analysis 18.9 s,
 analysis alone 23.7 s). A query past `plan.PLAN_SECS` (60 s), one that fails, a command that names no pattern it reads,
 or a placer that predates the scheduler (it answers `no op`) leaves the command with no plan, as before. A rc file's

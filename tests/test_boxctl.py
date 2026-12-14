@@ -195,12 +195,12 @@ class Poll(_Controlled):
                 return round(minutes / 60, 3)
 
         with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            lines = [{"t": time.time() - 600, "op": "box", "event": "start", "provider": "modal", "box": "lost",
-                      "name": "n", "minutes": 70}]
-            log.write_text("".join(json.dumps(r) + "\n" for r in lines))
+            from fsla_devtools.graph import routerdb
+
+            routerdb.append(Path(tmp), "box", {"event": "start", "provider": "modal", "box": "lost", "name": "n",
+                                               "minutes": 70}, time.time() - 600)
             c = boxctl.Controller(kinds=["modal"])
-            with mock.patch.object(boxlog, "path", return_value=log), \
+            with mock.patch.object(boxlog, "folder", return_value=Path(tmp)), \
                     mock.patch.object(gpu, "read_state", return_value=None), \
                     mock.patch.object(boxctl.Controller, "names", return_value=["modal"]), \
                     redirect_out():
@@ -210,7 +210,7 @@ class Poll(_Controlled):
                 c.cache["modal"] = ({}, Provider([]))
                 events = c.poll()
                 self.assertEqual([(e["box"], e["by"], e["estimated"]) for e in events], [("lost", "poll", True)])
-                self.assertEqual(boxlog.current(boxlog.read(log), time.time()), [])
+                self.assertEqual(boxlog.current(boxlog.read(Path(tmp)), time.time()), [])
                 self.assertEqual(c.poll(), [])
 
     def test_the_poll_asks_each_provider_to_reconcile_its_own_resources_and_a_failure_fails_nothing(self):
@@ -232,12 +232,10 @@ class Poll(_Controlled):
                 return []
 
         with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "placements.jsonl"
-            log.write_text("")
             c = boxctl.Controller(kinds=["modal", "nebius", "bad"])
             good, bad = Provider(), Provider(fails=True)
             c.cache.update({"modal": ({}, good), "nebius": ({}, Plain()), "bad": ({}, bad)})
-            with mock.patch.object(boxlog, "path", return_value=log), \
+            with mock.patch.object(boxlog, "folder", return_value=Path(tmp)), \
                     mock.patch.object(gpu, "read_state", return_value=None), \
                     mock.patch.object(boxctl.Controller, "names", side_effect=lambda kind: [kind]), redirect_out():
                 self.assertEqual(c.poll(), [])
@@ -1009,11 +1007,15 @@ class Lifecycle(_Box):
         #: the minder's own word that the keep ended
         released = [*rows, {"t": 27, "op": "box", "event": "held", "provider": "modal", "box": "sb-1", "commands": []}]
         self.assertNotIn("held_for", boxlog.current(released, 30)[0])
-        #: and the log reads the plans' ends with its box events
-        log = Path(self.tmp.name) / "display.jsonl"
-        log.write_text("".join(json.dumps(r) + "\n" for r in [*ended, {"t": 28, "op": "place", "operation": "x"}]))
-        self.assertEqual([r["op"] for r in boxlog.read(log)], ["box", "box", "box", "plan_end"])
-        self.assertEqual(boxlog.current(boxlog.read(log), 30)[0]["held_for"], ["c2"])
+        #: and the journal reads the plans' ends with its box events
+        from fsla_devtools.graph import routerdb
+
+        folder = Path(self.tmp.name) / "display"
+        for r in [*ended, {"t": 28, "op": "place", "operation": "x"}]:
+            r = dict(r)
+            routerdb.append(folder, r.pop("op"), r, r.pop("t"))
+        self.assertEqual([r["op"] for r in boxlog.read(folder)], ["box", "box", "box", "plan_end"])
+        self.assertEqual(boxlog.current(boxlog.read(folder), 30)[0]["held_for"], ["c2"])
 
     def test_a_commands_end_ends_its_keep_at_once_and_the_box_holds_its_own_hold_from_its_last_step(self):
         #: the plan let go while the box was kept: the lease is no longer renewed, the box's own hold is written back

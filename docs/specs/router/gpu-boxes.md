@@ -329,14 +329,17 @@ each stop of ours, `gpu.stop`; Blake, 2026-12-10: "Ok"). A label the provider re
 front door sends each build, test and run command's id and process to the router (`x-fsla-command`, `x-fsla-pid`
 headers); it prints on the command's own output each box started on demand for its steps (provider, the step, what sent
 it there: `gpu_counters`, `gpu_clock_lock`, ... else a GPU, and the box's name), reading the placer's `start` records by
-the command's id. THE BOX LOG is `placements.jsonl` in the router's state directory (graph/boxlog.py), the
-placer's own log extended rather than a SQLite beside it: each process that rents a box (the start, its minder, a stop)
-appends one whole line with one `O_APPEND` write, which needs no lock, and the front door already tails it. It holds each
-action placed (`place`: step digest, `program` its mnemonic, `needs`, the `box` provider and `chosen` executor, the
+the command's id. THE BOX LOG is the journal of the router's database (`router/router.db` in the router's state
+directory, WAL mode; graph/boxlog.py, graph/routerdb.py; Blake, 2026-12-13: "Let's just move them all now"), a row a
+record in its table -- `placements`, `plans`, `groups` the router's, `box_events` the box pools' -- each its time, its
+kind, the columns its readers select by and the whole record: the placer's records written by its journal thread, never
+on a request, and each process that rents a box (the start, its minder, a stop, the poll) writing a box event in one
+statement under the database's short busy timeout; rows past 14 days (`routerdb.JOURNAL_KEEP_SECS`) are pruned, and the
+`placements.jsonl` files of before are read in once and left. It holds each action placed (`place`: step digest, `program` its mnemonic, `needs`, the `box` provider and `chosen` executor, the
 `command` and `pid` that asked, the time, the idle hold it asked; `done` ends it) and each box's lifecycle (`box` lines:
 `start`, `ready`, `idle` since and its hold, `busy`, `hold`, `held` with the commands its planned GPU steps keep it for
 (none once the keep ends),
-`stop`, `end` with the session's minutes and dollars), and each command's plan (`schedule`, `settle`, `plan_end`: [the
+`stop`, `end` with the session's minutes and dollars: `box_events`), and each command's plan (`schedule`, `settle`, `plan_end`: [the
 machine scheduler](scheduler.md#the-machine-scheduler)).
 `bazel --gpu boxes [--json]` prints the boxes the log says are up now, each with its state (`starting`, `busy`, `idle`,
 `stopped`), idle time and the commands it is kept for, and flags one idle past its hold (its minder gone: its hold, the guard's 120 s margin, the guard's

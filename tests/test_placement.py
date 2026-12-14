@@ -39,6 +39,12 @@ from fsla_devtools.graph import (
     spend,
 )
 
+
+def journal_lines(folder: Path) -> list[str]:
+    """The router's journal (fsla_devtools.graph.routerdb) as JSON lines, in time order: what a test reads it by."""
+    return [json.dumps(r) for r in routerdb.records(folder)]
+
+
 H100 = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [], "exec_properties": {"gpu_slots": "1"}}
 #: a box's clock-locked platform (Modal withholds the clock lock) and a quiet host's
 CLOCKED = {"name": "h100_clock", "arch": "sm_90a", "backend": "executor", "grants": ["gpu_clock_lock", "gpu_exclusive"],
@@ -266,7 +272,7 @@ class FaultingStep(_Placement):
             for attempt in range(placement.MAX_RETRIES + 1):
                 r = self.place(operation=f"r{i}", command_digest=f"t{i}", attempt=attempt,
                                tried=["NEBIUS_1"] if attempt else [])
-                logged = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+                logged = [json.loads(line) for line in journal_lines(self.root / "router")]
                 nebius = next(o for o in logged[-1]["options"] if o["scheduler"] == "NEBIUS_1")
                 self.assertEqual(nebius["queue_wait"], 0.0, (i, attempt, r))
                 self.placer.handle({"op": "done", "operation": f"r{i}", "scheduler": r["scheduler"],
@@ -322,21 +328,23 @@ class Affinity(_Placement):
         return self.place(operation=operation, properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "box_affinity": key},
                           **more)
 
-    def test_the_journal_is_rotated_at_the_logs_bound_and_keeps_each_record_whole(self):
-        """T485: `placements.jsonl` grew to 0.34 GB with no bound: at `router.router.log_mb` it is `placements.jsonl.1`."""
+    def test_the_journal_is_rows_of_the_router_s_database_pruned_past_its_retention(self):
+        """T485: `placements.jsonl` grew to 0.34 GB with no bound: the journal's rows past `JOURNAL_KEEP_SECS` are
+        deleted, each record whole until then."""
         folder = self.root / "router"
-        with mock.patch.object(router, "log_cap", return_value=400):
-            for i in range(30):
-                self.placer._log("probe", {"i": i})
-        both = [json.loads(line) for name in ("placements.jsonl.1", "placements.jsonl")
-                for line in (folder / name).read_text().splitlines()]
-        self.assertTrue((folder / "placements.jsonl.1").exists())
-        self.assertLess((folder / "placements.jsonl").stat().st_size, 400 + 100)
-        self.assertLess((folder / "placements.jsonl.1").stat().st_size, 400 + 100)
-        self.assertEqual([r["i"] for r in both if r["op"] == "probe"][-1], 29)
+        for i in range(30):
+            self.placer._log("probe", {"i": i})
+        db = routerdb.shared(folder)
+        #: the first ten aged past the retention
+        db.execute("UPDATE placements SET t = t - ? WHERE id IN (SELECT id FROM placements WHERE op = 'probe' "
+                   "ORDER BY id LIMIT 10)", (routerdb.JOURNAL_KEEP_SECS + 60,))
+        self.assertEqual(routerdb.prune(db, self.now), 10)
+        kept = [r["i"] for r in routerdb.records(folder, ops=("probe",))]
+        self.assertEqual(kept, list(range(10, 30)))
+        self.assertEqual(kept[-1], 29)
 
     def lost_log(self) -> list[dict]:
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         return [r for r in map(json.loads, lines) if r["op"] == "affinity_lost"]
 
     def test_every_action_of_a_key_is_placed_on_the_box_the_first_was_though_another_is_cheaper(self):
@@ -449,7 +457,7 @@ class Affinity(_Placement):
 
     def test_a_group_is_logged_with_its_key_and_epoch(self):
         self.keyed("r0")
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         placed = [r for r in map(json.loads, lines) if r["op"] == "place"][-1]
         self.assertEqual((placed["affinity"], placed["affinity_epoch"]), (self.KEY, 0))
 
@@ -495,7 +503,7 @@ class SecondBox(_Placement):
         self.assertEqual(name, "nebius-2")
         self.assertEqual(argv[argv.index("--provider") + 1], "nebius-2")
         self.assertIn("start", argv)
-        placed = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        placed = [json.loads(line) for line in journal_lines(self.root / "router")]
         self.assertEqual([r["box"] for r in placed if r["op"] == "place"], ["nebius", "nebius-2"])
         self.assertEqual([r["instance"] for r in placed if r["op"] == "start"], ["nebius-2"])
 
@@ -578,7 +586,7 @@ class SecondBox(_Placement):
         self.states["nebius"] = ({**self.states["nebius"][0], "box": {"created": self.now, "id": "replaced"}}, True)
         self.assertEqual(self.place(timeout=60.0, operation="g9", slots="4", candidates=["NEBIUS_1", "NEBIUS_2"],
                                     properties=keyed)["scheduler"], "NEBIUS_2")
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         self.assertEqual([r for r in map(json.loads, lines) if r["op"] == "affinity_lost"], [])
 
     def test_each_box_holds_its_entry_s_configured_idle_hold(self):
@@ -670,7 +678,7 @@ class Objective(_Placement):
         self.assertIsNone(last_row(self.placer, "step-x"))
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in journal_lines(self.root / "router")]
 
 
 class Filter(_Placement):
@@ -832,7 +840,7 @@ class ExpectedRun(_Placement):
         self.placer.handle({"op": "done", "operation": operation, "scheduler": "NEBIUS_1", "outcome": outcome,
                             "command_digest": digest, "duration_s": secs})
         self.placer.history.flush()
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         return [r for r in map(json.loads, lines) if r["op"] == "done" and r["operation"] == operation][-1]
 
     def test_a_warm_box_takes_a_step_whose_expected_run_fits_its_life_though_its_timeout_does_not(self):
@@ -865,7 +873,7 @@ class ExpectedRun(_Placement):
                                     program=test), {"scheduler": "NEBIUS_1"})
         self.assertAlmostEqual(self.placer.reserved["first"].end - self.placer.reserved["first"].begin, 40.0)
         chosen = self.place(timeout=1800, operation="second", slots="8", command_digest="unseen-b", program=test)
-        logged = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        logged = [json.loads(line) for line in journal_lines(self.root / "router")]
         self.assertEqual(chosen, {"scheduler": "NEBIUS_1"}, logged[-1]["options"])
         nebius = next(o for o in logged[-1]["options"] if o["scheduler"] == "NEBIUS_1")
         self.assertAlmostEqual(nebius["queue_wait"], 40.0)
@@ -1038,7 +1046,7 @@ class Command(_Placement):
         self.place(headers={placement.COMMAND_HEADER: "abc123", placement.PID_HEADER: "4242",
                             placement.IDLE_HOLD_HEADER: "0"},
                    properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_exclusive": "granted"})
-        rows = [json.loads(x) for x in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        rows = [json.loads(x) for x in journal_lines(self.root / "router")]
         placed = next(r for r in rows if r["op"] == "place")
         self.assertEqual((placed["command"], placed["pid"], placed["needs"], placed["box"], placed["idle_hold_s"]),
                          ("abc123", "4242", ["gpu_exclusive"], "modal", 0))
@@ -1097,7 +1105,7 @@ class Command(_Placement):
     def test_a_start_on_demand_is_logged_for_its_command_with_its_need(self):
         self.place(headers={placement.COMMAND_HEADER: "abc123"},
                    properties={"gpu_arch": "sm_90a", "gpu_slots": "1", "gpu_exclusive": "granted"})
-        rows = [json.loads(x) for x in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        rows = [json.loads(x) for x in journal_lines(self.root / "router")]
         start = next(r for r in rows if r["op"] == "start")
         self.assertEqual((start["command"], start["needs"], start["box"]),
                          ("abc123", ["gpu_exclusive"], "fsla-box-modal-<time>-abc123"))
@@ -1258,7 +1266,7 @@ class Holds(_Placement):
         return sum(r.worst for r in self.placer.reserved.values())
 
     def released(self) -> list[dict]:
-        lines = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        lines = journal_lines(self.root / "router")
         return [r for r in map(json.loads, lines) if r["op"] == "done" and r.get("outcome") == "released"]
 
     def test_a_step_that_ended_releases_its_hold(self):
@@ -1744,7 +1752,7 @@ class _Desk(_Placement):
         return next(o for o in self.log()[-1]["options"] if o["scheduler"] == scheduler)
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        return [json.loads(line) for line in journal_lines(self.root / "router")
                 if json.loads(line)["op"] == "place"]
 
 
@@ -1964,7 +1972,7 @@ class Reload(_Desk):
             self.gpu("g-2", arch="sm_90a", grants=())
         self.assertEqual(self.option("NEBIUS_0")["price_dph"], 9.5)
         self.assertIn("the machine config (price_dph)", self.option("NEBIUS_0")["price_source"])
-        reloads = [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        reloads = [json.loads(line) for line in journal_lines(self.root / "router")
                    if json.loads(line)["op"] == "reload"]
         self.assertEqual(len(reloads), 1)
         #: a config the placer refuses leaves the settings as they were
@@ -2221,7 +2229,7 @@ class CpuWork(_Placement):
         self.assertEqual((self.placer.reserved["xml"].memory, self.log()[-1]["memory_mb"]), (4, None))
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in journal_lines(self.root / "router")]
 
 
 class QuietHost(_Placement):
@@ -2309,7 +2317,7 @@ class Scheduler(_Placement):
     COMMAND = "4e2fac59558a"
 
     def log(self) -> list[dict]:
-        return [json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in journal_lines(self.root / "router")]
 
     def schedule(self, steps: dict, pid: int | None = None) -> dict:
         return self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": pid or os.getpid(), "steps": steps})
@@ -2530,8 +2538,7 @@ class Batch(_Placement):
             self.assertFalse(thread.is_alive(), "a held step was never released")
 
     def released(self):
-        return [r for r in (json.loads(line) for line in (self.root / "router" / "placements.jsonl").read_text()
-                            .splitlines()) if r["op"] == "release"]
+        return [r for r in (json.loads(line) for line in journal_lines(self.root / "router")) if r["op"] == "release"]
 
     def test_the_gpu_steps_wait_for_the_cpu_work_and_go_together_with_one_start(self):
         self.schedule(274)
@@ -2605,7 +2612,7 @@ class Batch(_Placement):
         self.cpu("c0")
         answer = self.place(operation="g0", candidates=["NEBIUS_1"], headers=self.headers())
         self.assertIn("refused", answer)
-        logged = (self.root / "router" / "placements.jsonl").read_text().splitlines()
+        logged = journal_lines(self.root / "router")
         self.assertNotIn("hold", [json.loads(line)["op"] for line in logged])
         #: a dry quote holds nothing of the provider's money
         self.assertEqual(self.pool("nebius").quotes, {})

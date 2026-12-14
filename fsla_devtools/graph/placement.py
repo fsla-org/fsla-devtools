@@ -98,7 +98,7 @@ from typing import Any
 
 from fsla_devtools import config
 from fsla_devtools.agent import server as _server
-from fsla_devtools.graph import providers, queue
+from fsla_devtools.graph import providers, queue, routerdb
 from fsla_devtools.graph.providers import (
     BUILDBUDDY,
     DESK,
@@ -199,6 +199,8 @@ PLACE_ANSWER_SECS = max(DRAIN_SECS + DRAIN_SLACK_SECS, HOLD_MAX_SECS) + 30
 #: THE SPEED OF THE DISPATCH PATH: the steps' history is written and its estimates rebuilt and loaded this often
 #: (`History.flush`, the upkeep thread's; a key file's row is read again after `providers.KEY_SECS`)
 HISTORY_WRITE_SECS = 5
+#: how often the upkeep prunes the journal past its retention (`routerdb.prune`)
+PRUNE_SECS = 3600
 #: THE EXIT OF A STEP ITS WORKER REFUSED BEFORE IT RAN (fsla_devtools.agent.server.REFUSED, every action's entrypoint): a
 #: need its machine can never grant, a routing bug (`Placer.done`)
 REFUSED_EXIT = _server.REFUSED
@@ -656,7 +658,9 @@ class Placer:
         #: `MAX_RETRIES` + 1 kept, cleared by a result
         self.step_faults: dict[str, list[tuple[float, str]]] = {}
         self.cache = _Cached()
-        self.log_file: Any = None
+        #: THE JOURNAL (fsla_devtools.graph.routerdb: `placements`, `plans`, `groups`, `box_events`), written by its own
+        #: thread once served (`serve`), never on a request
+        self.journal = routerdb.Journal(folder, now)
         self.left = 0
         self.lock = threading.RLock()
         #: set while the router admits new steps; cleared by a drain (`drain`), when `place` holds a first attempt
@@ -1463,18 +1467,8 @@ class Placer:
             print("placer: a client left before its answer (counted; not said again)", file=sys.stderr, flush=True)
 
     def _log(self, what: str, record: dict) -> None:
-        from fsla_devtools.graph import router
-
-        path = self.folder / "placements.jsonl"
-        cap = router.log_cap(self.routing)
-        if self.log_file is not None and self.log_file.tell() >= cap:
-            #: THE JOURNAL'S BOUND (`router.router.log_mb`): at the cap it is `placements.jsonl.1` and a new one begins
-            self.log_file.close()
-            self.log_file = None
-            router.rotate(path, cap)
-        if self.log_file is None:
-            self.log_file = open(path, "a", buffering=1)  # noqa: SIM115 -- the placer's life, reopened after a rotation
-        self.log_file.write(json.dumps({"t": round(self.now(), 1), "op": what, **record}, default=str) + "\n")
+        """One record of the journal, queued for its thread (`routerdb.Journal`)."""
+        self.journal.put(what, record)
 
 
 # -- the server ------------------------------------------------------------------------------------------------------
@@ -1564,8 +1558,14 @@ def main(argv: list[str]) -> int:
 
 def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
     """The placer on its socket in `folder`, served by threads of this process (the router's supervisor), and its
-    providers' prices refreshed off the dispatch path (`Placer.refresh`, its first at once)."""
+    providers' prices refreshed off the dispatch path (`Placer.refresh`, its first at once). The journal of before the
+    database (`placements.jsonl`) is read into it first, once (`routerdb.import_journal`)."""
+    imported = routerdb.import_journal(folder, time.time())
+    if imported:
+        print(f"placer: the journal's {imported} records of placements.jsonl read into the router's database (the files "
+              "are left)", flush=True)
     placer = Placer(routing, folder, watch=config.file("router"))
+    placer.journal.start()
     path = socket_path(folder)
     path.unlink(missing_ok=True)
     server = _Server(str(path), _Handler)
@@ -1595,11 +1595,19 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
         `HISTORY_WRITE_SECS`."""
         import sqlite3
 
+        pruned = 0.0
         while True:
             try:
                 placer.history.flush()
             except (OSError, sqlite3.Error) as unwritten:
                 print(f"placer: the steps' history unwritten ({unwritten})", file=sys.stderr, flush=True)
+            if time.time() - pruned > PRUNE_SECS:
+                #: THE JOURNAL'S RETENTION (`routerdb.JOURNAL_KEEP_SECS`)
+                try:
+                    routerdb.prune(routerdb.shared(folder), time.time())
+                    pruned = time.time()
+                except sqlite3.Error as unpruned:
+                    print(f"placer: the journal unpruned ({unpruned})", file=sys.stderr, flush=True)
             time.sleep(HISTORY_WRITE_SECS)
 
     threading.Thread(target=upkeep, daemon=True, name="placer upkeep").start()

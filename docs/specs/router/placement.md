@@ -38,7 +38,7 @@ request: the action's mnemonic, its target's label, its configuration's id; null
    step past its deadline -- the box's entrypoint runs every step under the sooner of its own timeout and the box's end
    less the margin (`boxes.DEADLINE`, counted once its locks are held; the end each start writes on the box,
    `boxes.END_FILE`), so it ends as a timeout, its result, never a lost worker placed again, and says so on its stderr
-   -- and the placer records that it was (`cut_at_box_end` in `router/placements.jsonl`; its run kept in the step's
+   -- and the placer records that it was (`cut_at_box_end` in the journal's `placements` table of `router/router.db`; its run kept in the step's
    history as a bound, never a sample: its expected run at least twice that run, at most its timeout). The box **has
    budget** (the step's worst case, its timeout at the provider's price plus a start where none is warm, with every
    step already placed on its provider's boxes, within what is left under the provider's spend cap: [the
@@ -144,7 +144,7 @@ a burst of placements filled the socket's backlog: 482 reports lost in a day; th
 time past** -- the step's timeout (its box's end where that kills it first) and `RESERVE_GRACE_SECS`; and **a restart**:
 holds live only in the placer's memory, so a restarted router's placer holds exactly the steps placed since, never the
 old one's. Each release the placer itself makes is logged as a `done` with `outcome: released` and `released:
-client_gone|expired` in `router/placements.jsonl`, so a `place` without a `done` there is a step still in flight. The
+client_gone|expired` in the journal's `placements` table, so a `place` without a `done` there is a step still in flight. The
 placer's `reap` op lets go what is stale now and says what the steps still in flight hold of each executor; the drain
 counts only steps whose client lives.
 

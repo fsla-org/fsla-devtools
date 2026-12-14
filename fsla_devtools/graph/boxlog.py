@@ -2,11 +2,12 @@
 or agent owns (Blake, 2026-12-01: the router knows Bazel, not our tasks; boxes are the router's resource, shared as it
 decides).
 
-It extends the placer's own log, `placements.jsonl` in the router's state directory (`router.state_dir()`), rather than
-a SQLite beside it: the log already holds every placement the placer makes, the front door already tails it for a
-start's announcement, and the processes that rent a box (`bazel --gpu start`, its minder, a stop) are not the placer's,
-so each appends one whole line with one `O_APPEND` write -- atomic where a database would need a lock and a schema for
-a record read whole and folded. A line is a JSON object with `t` (epoch seconds) and `op`:
+It is the journal of the router's database (fsla_devtools.graph.routerdb, `router/router.db` in the router's state
+directory, `router.state_dir()`), a row a record: the placer's records are written by its journal thread
+(`routerdb.Journal`), and the processes that rent a box (`bazel --gpu start`, its minder, a stop, the poll) write each
+box event as one statement (`event`). A record is a JSON object with `t` (epoch seconds) and `op`, its table's row
+naming its kind and the columns its readers select by (`routerdb.TABLE_OF`); rows past `routerdb.JOURNAL_KEEP_SECS`
+are pruned by the placer's upkeep:
 
 - `place`: an action placed (the placer's): `operation`, `step` (its digest), `program` (its mnemonic), `needs`,
   `chosen` (the executor), `box` (its provider's kind), `command` (the requesting command's id, `placement.COMMAND_HEADER`)
@@ -39,38 +40,34 @@ from the log.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-NAME = "placements.jsonl"
 #: a box idle this long past its hold is one whose minder is gone: the box's own guard ends it at its hold plus its margin
 #: (120 s) at its next poll (30 s), and the minder reads it every 15 s, so a box past that is one nothing ended (T241: the
 #: 120 s this was named a box "past its hold" in the very window its guard was still counting)
 SLACK_SECS = 195
 
 
-def path() -> Path:
+def folder() -> Path:
+    """The router's state directory, where its database is."""
     from fsla_devtools.graph import router
 
-    return router.state_dir() / NAME
+    return router.state_dir()
 
 
 def append(op: str, **record) -> None:
-    """One line, whole, at the log's end. A log never fails what it records."""
-    line = (json.dumps({"t": round(time.time(), 1), "op": op, **record}, default=str) + "\n").encode()
+    """One record, one statement, into its journal table. A log never fails what it records."""
+    import sqlite3
+
+    from fsla_devtools.graph import routerdb
+
     try:
-        where = path()
-        where.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(where, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-        try:
-            os.write(fd, line)
-        finally:
-            os.close(fd)
-    except OSError as error:
+        routerdb.append(folder(), op, record, time.time())
+    except (OSError, sqlite3.Error) as error:
         print(f"gpu: the box log was not written: {error}", file=sys.stderr)
 
 
@@ -79,23 +76,11 @@ def event(what: str, provider: str, box: str, name: str = "", **record) -> None:
 
 
 def read(where: Path | None = None) -> list[dict]:
-    """The box events of the log and its plans' ends (`plan_end`), in order (the placer's other lines are skipped
-    unparsed)."""
-    out = []
-    here = where or path()
-    #: the log is rotated at its size bound (`router.rotate`): the one before it, `<name>.1`, is read first
-    for part in (here.with_name(here.name + ".1"), here):
-        try:
-            with open(part, "rb") as f:
-                for line in f:
-                    if b'"op": "box"' in line or b'"op": "plan_end"' in line:
-                        try:
-                            out.append(json.loads(line))
-                        except ValueError:
-                            continue
-        except OSError:
-            pass
-    return out
+    """The box events of the journal and its plans' ends (`plan_end`), in time order, from the database in `where`
+    (the router's state directory by default)."""
+    from fsla_devtools.graph import routerdb
+
+    return routerdb.records(where or folder(), (routerdb.PLANS, routerdb.BOX_EVENTS), ("box", "plan_end"))
 
 
 #: a command's idle hold counts for this long after its last step was placed on the box, and a hold of 0 (none) is

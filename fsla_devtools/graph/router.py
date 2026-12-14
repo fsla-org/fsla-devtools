@@ -290,12 +290,13 @@ OWNER_RUN = "FSLA_ROUTER_OWNER_RUN"
 #: THE FRONT DOOR'S PROTOCOL WITH THE ROUTER (T337; Blake, 2026-12-02: "THEY SHOULD BE COMPLETELY INDEPENDENT"): what a
 #: front door at any fsla-devtools commit and the router at its owner's speak -- the endpoint at `router.router.port`
 #: (REAPI over gRPC), the headers a command's flags send (`placement.TIME_VALUE_HEADER`, `placement.COMMAND_HEADER`,
-#: `placement.PID_HEADER`, `placement.IDLE_HOLD_HEADER`), the placer's socket and log records (`placement.ask`,
-#: `placements.jsonl`), and the router's `state.json`. The router writes it in its state; a front door refuses only a
-#: router whose protocol is not one of `PROTOCOLS`, by name -- never because the two run different commits. A router
-#: that predates the number speaks 1
-PROTOCOL = 1
-PROTOCOLS = (1,)
+#: `placement.PID_HEADER`, `placement.IDLE_HOLD_HEADER`), the placer's socket and the journal's records (`placement.ask`,
+#: the router's database, fsla_devtools.graph.routerdb), and the router's `state.json`. The router writes it in its
+#: state; a front door refuses only a router whose protocol is not one of `PROTOCOLS`, by name -- never because the two
+#: run different commits. A router that predates the number speaks 1; 2 is the journal in the router's database (1 its
+#: file, `placements.jsonl`, which this front door tails for a router of 1: `front_door.Announcer`)
+PROTOCOL = 2
+PROTOCOLS = (1, 2)
 _PLACEHOLDER = re.compile(r'"@@KEY:([^"@]+)@@"')
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _HEADER_VALUE = re.compile(rf"({re.escape(HEADER)}[\"']?\s*[:=]\s*[\[\"']*)[^\s\"',\]}}]+", re.IGNORECASE)
@@ -491,9 +492,10 @@ DESK_PLATFORMS = (HOST_PLATFORM,)
 DESK_SLOTS = max(1, (os.cpu_count() or 2) // 2)
 DESK_WORK_GB = 6
 
-#: THE ROUTER'S LOGS' SIZE (`router.router.log_mb`): NativeLink's log (`nativelink.log`, the supervisor's pump) and the
-#: placer's journal (`placements.jsonl`) each hold at most this many megabytes, then the file is renamed `<name>.1` (the
-#: one before it dropped) and a new one begun, so a log and its predecessor are together under twice the bound
+#: THE ROUTER'S LOG'S SIZE (`router.router.log_mb`): NativeLink's log (`nativelink.log`, the supervisor's pump) holds at
+#: most this many megabytes, then the file is renamed `<name>.1` (the one before it dropped) and a new one begun, so the
+#: log and its predecessor are together under twice the bound (the placer's journal is rows of the router's database,
+#: kept `routerdb.JOURNAL_KEEP_SECS`)
 LOG_MB = 256
 
 
