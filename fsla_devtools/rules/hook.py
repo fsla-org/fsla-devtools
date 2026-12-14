@@ -3,7 +3,8 @@ references a path of the repository -- an Edit, a Read, a Grep's `path`, a Bash 
 string fields (`fsla_devtools.hooks.dispatcher.referenced`) -- the full text of every rule and spec whose `applies-to`
 matches a referenced path (a referenced directory or glob: whose globs reach under it) is put in the agent's context, once a
 session and agent (to a SUBAGENT, a call carrying an `agent_id`, each doc is ONE LINE,
-`<kind> <id>: <statement> (<its path>)`, with a header saying the full text is at each path, read where the line is relevant to the change; a subagent's context is small);
+`<kind> <id>: <statement> (<its path>)`, with a header saying the full text is at each path, read where the line is
+relevant to the change; a subagent's context is small);
 on a compaction (SessionStart, source `compact`) that agent's shown set is cleared, so the next call
 that references an in-scope path shows them again. A call that references many paths shows each DISTINCT doc once, naming
 the paths it covers (at most NAMED of them), never a block a path.
