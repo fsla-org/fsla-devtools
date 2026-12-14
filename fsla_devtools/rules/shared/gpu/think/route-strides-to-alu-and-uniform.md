@@ -2,10 +2,10 @@
 id: gpu/think/route-strides-to-alu-and-uniform
 rule: Route strides to `ALU`/`uniform` (`LEA`, integer `REDUX`).
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 enforced-by: review: how a person reasons about a kernel's performance is read in their account, not in a pattern
 order: 33
 ---

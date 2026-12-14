@@ -2,10 +2,10 @@
 id: gpu/layer-1/sm-and-scheduling
 spec: Layer 1, hardware: the streaming multiprocessor, its sub-partitions, warp scheduling and dependency tracking.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 1
 ---
 ## What

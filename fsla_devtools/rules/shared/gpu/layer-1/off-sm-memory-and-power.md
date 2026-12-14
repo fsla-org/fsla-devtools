@@ -2,10 +2,10 @@
 id: gpu/layer-1/off-sm-memory-and-power
 spec: Layer 1, hardware: L2 and its sectors, the memory latencies, and the power ceiling every engine shares.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 4
 ---
 ## What

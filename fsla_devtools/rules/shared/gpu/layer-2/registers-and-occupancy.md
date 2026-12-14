@@ -2,10 +2,10 @@
 id: gpu/layer-2/registers-and-occupancy
 spec: Layer 2, architectural abstractions: register budgets, spills and occupancy.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 8
 ---
 ## What

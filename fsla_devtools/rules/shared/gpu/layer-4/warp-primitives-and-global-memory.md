@@ -2,10 +2,10 @@
 id: gpu/layer-4/warp-primitives-and-global-memory
 spec: Layer 4, CUDA primitives: warp collectives, global-memory access and caching, atomics and reductions.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 19
 ---
 ## What

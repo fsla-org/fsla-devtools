@@ -2,10 +2,10 @@
 id: gpu/layer-4/shared-memory-and-swizzling
 spec: Layer 4, CUDA primitives: shared-memory allocation and alignment, bank conflicts and TMA swizzling.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 17
 ---
 ## What

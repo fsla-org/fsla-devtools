@@ -682,3 +682,17 @@ class ThisRepository(unittest.TestCase):
                 parse(path.read_text(), str(path), shared=True)
             except FormError as ex:
                 self.fail(str(ex))
+
+    def test_the_gpu_reference_applies_to_hopper_paths_alone(self):
+        from fsla_devtools.rules import load
+
+        docs, _ = load(ROOT)
+        reference = [d for d in docs if d.shared and d.id.startswith("gpu/")]
+        self.assertEqual(len(reference), 45)
+        for path in ("csrc/fsla/src/carry/hopper/carry.cuh", "csrc/fsla/src/hopper/a.cu", "docs/specs/kernels/carry/hopper.md",
+                     "probes/sm90a.cu", "probes/common/wgmma.cuh"):
+            self.assertEqual(sum(d.applies(path) for d in reference), 45, path)
+        for path in ("csrc/fsla/src/carry/blackwell/carry.cuh", "csrc/fsla/src/carry/carry.cuh",
+                     "docs/specs/kernels/carry/blackwell.md", "docs/specs/kernels/carry/carry.md", "probes/sm100a.cu",
+                     "probes/sm80.cu", "probes/common/tcgen05.cuh", "probes/common/core.cuh"):
+            self.assertEqual(sum(d.applies(path) for d in reference), 0, path)

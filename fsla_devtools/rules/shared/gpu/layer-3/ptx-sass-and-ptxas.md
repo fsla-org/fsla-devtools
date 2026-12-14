@@ -2,10 +2,10 @@
 id: gpu/layer-3/ptx-sass-and-ptxas
 spec: Layer 3, instruction sets: PTX, SASS, what ptxas decides, and what the programmer controls.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 11
 ---
 ## What

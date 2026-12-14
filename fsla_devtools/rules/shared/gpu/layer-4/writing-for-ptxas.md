@@ -2,10 +2,10 @@
 id: gpu/layer-4/writing-for-ptxas
 spec: Layer 4, CUDA primitives: writing for ptxas, the resource floor, ILP before warps, and the pipe hazards to check in SASS.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 21
 ---
 ## What

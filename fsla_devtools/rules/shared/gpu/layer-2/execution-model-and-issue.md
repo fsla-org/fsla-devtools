@@ -2,10 +2,10 @@
 id: gpu/layer-2/execution-model-and-issue
 spec: Layer 2, architectural abstractions: threads, warps, warpgroups, CTAs, clusters and grids, their binding to sub-partitions, issue and the warp states.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 5
 ---
 ## What

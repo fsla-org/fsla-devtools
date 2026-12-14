@@ -2,10 +2,10 @@
 id: gpu/layer-4/synchronization-and-fences
 spec: Layer 4, CUDA primitives: CTA, warp, cluster and named barriers, mbarrier, and fences.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 18
 ---
 ## What

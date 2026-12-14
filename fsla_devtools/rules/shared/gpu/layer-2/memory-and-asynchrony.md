@@ -2,10 +2,10 @@
 id: gpu/layer-2/memory-and-asynchrony
 spec: Layer 2, architectural abstractions: shared memory and its banks, the memory tiers, the cost of a load, store or atomic, and what asynchrony removes.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 9
 ---
 ## What

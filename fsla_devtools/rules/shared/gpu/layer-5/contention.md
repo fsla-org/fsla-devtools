@@ -2,10 +2,10 @@
 id: gpu/layer-5/contention
 spec: Layer 5, the kernel as roles over time: the seven surfaces co-running roles contend on, and how demand grows near a queue's capacity.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 24
 ---
 ## What

@@ -2,10 +2,10 @@
 id: gpu/think/questions
 spec: How to think: the nine questions to ask, in order, to find what binds a kernel's time.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 44
 ---
 ## What

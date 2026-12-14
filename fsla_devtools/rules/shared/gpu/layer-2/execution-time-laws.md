@@ -2,10 +2,10 @@
 id: gpu/layer-2/execution-time-laws
 spec: Layer 2, architectural abstractions: the execution-time laws (the resource floor, the critical chain, the clock) and where kernel floors miss.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 10
 ---
 ## What

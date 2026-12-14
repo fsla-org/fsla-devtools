@@ -2,10 +2,10 @@
 id: gpu/layer-5/rings-and-critical-cycle
 spec: Layer 5, the kernel as roles over time: steady state, rings of stages, and the critical cycle.
 applies-to:
-  - "csrc/fsla/src/**"
-  - "docs/specs/kernels/**"
-  - "probes/**/*.cu"
-  - "probes/**/*.cuh"
+  - "csrc/fsla/src/**/hopper/**"
+  - "docs/specs/kernels/**/hopper.md"
+  - "probes/sm90a.cu"
+  - "probes/common/wgmma.cuh"
 order: 23
 ---
 ## What
