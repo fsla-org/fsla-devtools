@@ -24,7 +24,7 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_modal, box_nebius, boxctl, boxes, front_door, placement, router, spend
+from fsla_devtools.graph import box_modal, box_nebius, boxctl, boxes, front_door, placement, queue, router, spend
 
 H100 = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [], "exec_properties": {"gpu_slots": "1"}}
 #: a box's clock-locked platform (Modal withholds the clock lock) and a quiet host's
@@ -539,25 +539,25 @@ class Objective(_Placement):
 
     def test_a_step_past_its_expected_end_is_queued_again_for_its_run(self):
         #: within their runs: as placed
-        self.assertEqual(placement.overdue_ends(2, [(90.0, 110.0, 1), (95.0, 130.0, 1)], 100.0),
+        self.assertEqual(queue.overdue_ends(2, [(90.0, 110.0, 1), (95.0, 130.0, 1)], 100.0),
                          [(110.0, 1), (130.0, 1)])
         #: past their ends: each its run again, on the first slot free, in the order placed
-        self.assertEqual(placement.overdue_ends(2, [(10.0, 20.0, 1), (11.0, 21.0, 1), (12.0, 22.0, 1)], 100.0),
+        self.assertEqual(queue.overdue_ends(2, [(10.0, 20.0, 1), (11.0, 21.0, 1), (12.0, 22.0, 1)], 100.0),
                          [(110.0, 1), (110.0, 1), (120.0, 1)])
-        self.assertEqual(placement.overdue_ends(2, [(90.0, 150.0, 1), (10.0, 30.0, 1)], 100.0),
+        self.assertEqual(queue.overdue_ends(2, [(90.0, 150.0, 1), (10.0, 30.0, 1)], 100.0),
                          [(120.0, 1), (150.0, 1)])
-        held = placement.overdue_ends(2, [(10.0, 20.0, 1), (11.0, 21.0, 1), (12.0, 22.0, 1)], 100.0)
-        self.assertEqual(placement.queue_wait(2, 1, held, 100.0), 10.0)
+        held = queue.overdue_ends(2, [(10.0, 20.0, 1), (11.0, 21.0, 1), (12.0, 22.0, 1)], 100.0)
+        self.assertEqual(queue.queue_wait(2, 1, held, 100.0), 10.0)
         #: a step holding none of the kind is none of its queue
-        self.assertEqual(placement.overdue_ends(2, [(10.0, 20.0, 0)], 100.0), [])
+        self.assertEqual(queue.overdue_ends(2, [(10.0, 20.0, 0)], 100.0), [])
 
     def test_the_queue_waits_only_for_a_slot_that_fits(self):
-        self.assertEqual(placement.queue_wait(4, 1, [(110.0, 1), (200.0, 2)], 100.0), 0.0)
-        self.assertEqual(placement.queue_wait(4, 4, [(110.0, 1), (200.0, 2)], 100.0), 100.0)
-        self.assertEqual(placement.queue_wait(4, 2, [(110.0, 1), (200.0, 2)], 100.0), 10.0)
-        self.assertEqual(placement.queue_wait(4, 3, [(110.0, 1), (200.0, 2)], 100.0), 100.0)
+        self.assertEqual(queue.queue_wait(4, 1, [(110.0, 1), (200.0, 2)], 100.0), 0.0)
+        self.assertEqual(queue.queue_wait(4, 4, [(110.0, 1), (200.0, 2)], 100.0), 100.0)
+        self.assertEqual(queue.queue_wait(4, 2, [(110.0, 1), (200.0, 2)], 100.0), 10.0)
+        self.assertEqual(queue.queue_wait(4, 3, [(110.0, 1), (200.0, 2)], 100.0), 100.0)
         #: a step past the box's capacity waits for the whole box
-        self.assertEqual(placement.queue_wait(4, 9, [(110.0, 1)], 100.0), 10.0)
+        self.assertEqual(queue.queue_wait(4, 9, [(110.0, 1)], 100.0), 10.0)
 
     def test_ties_go_to_the_config_s_order(self):
         self.fakes["nebius"] = FakeProvider("nebius", MODAL_DPH, True)
@@ -1297,10 +1297,10 @@ class Burst(_Placement):
                 begin = rng.uniform(50, 150)
                 held.append((begin, begin + rng.choice([0, 1, 5, 20, 60]), rng.randint(0, min(3, capacity + 1))))
             need = rng.randint(1, capacity + 1)
-            want = placement.queue_wait(capacity, need, placement.overdue_ends(capacity, held, ready), ready)
+            want = queue.queue_wait(capacity, need, queue.overdue_ends(capacity, held, ready), ready)
             ends = sorted((end, slots, str(i)) for i, (_, end, slots) in enumerate(held) if slots)
             begins = {str(i): begin for i, (begin, _, _) in enumerate(held)}
-            got = placement.queue_wait_held(capacity, need, ends, begins.__getitem__, ready) if ends else 0.0
+            got = queue.queue_wait_held(capacity, need, ends, begins.__getitem__, ready) if ends else 0.0
             self.assertAlmostEqual(got, want, msg=f"{capacity=} {need=} {held=}")
 
     def test_a_price_read_that_hangs_delays_no_place(self):
@@ -1564,8 +1564,10 @@ class DeskCards(_Desk):
         #: (the machine's agent offers its quiet lock), the whole desk drained for it
         refused = self.gpu(operation="g-2", grants=("gpu_exclusive", "gpu_clock_lock"))["refused"]
         self.assertIn("desk: its card offers no gpu_clock_lock (it grants gpu_exclusive, host_quiet)", refused)
-        self.placer.reserved["cpu"] = placement.Reserved("cpu", "DESK", "desk", 0.0, self.now + 4000, 0, slots=0,
-                                                         begin=self.now - 60, end=self.now + 300, cpu=1)
+        #: a CPU step placed on the desk, held by the router and by the desk's own queue
+        busy = placement.Reserved("cpu", "DESK", "desk", 0.0, self.now + 4000, 0, slots=0, begin=self.now - 60,
+                                  end=self.now + 300, cpu=1)
+        self.placer.reserved["cpu"] = self.placer.provider_of["DESK"].holds["cpu"] = busy
         self.gpu(operation="g-3", grants=("gpu_exclusive", "host_quiet"))
         desk = self.option("DESK")
         self.assertTrue(desk["ok"], desk["why"])
@@ -1929,7 +1931,7 @@ class CpuWork(_Placement):
         self.assertAlmostEqual(desk["queue_wait"], self.placer.reserved["big"].end - self.now)
         #: a step stating none asks a slot's share, 4 units: it waits as well, and BuildBuddy, whose memory is its own,
         #: counts none
-        self.assertEqual(self.placer.memory_units(self.placer.entries["DESK"], self.placer.step({"properties": {}})), 4)
+        self.assertEqual(queue.memory_units(self.placer.entries["DESK"], self.placer.step({"properties": {}})), 4)
         self.assertEqual(self.cpu("share", self.lacking(0)), {"scheduler": "BUILDBUDDY"})
         [desk] = [o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK"]
         self.assertAlmostEqual(desk["queue_wait"], self.placer.reserved["big"].end - self.now)

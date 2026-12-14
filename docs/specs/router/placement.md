@@ -129,7 +129,7 @@ on a place, and the placer wrote its answer to a closed pipe). Measured in the p
 place waited for the placer's lock): 2,920 places arrived in about two seconds, each one's work was a pass over every
 step already placed -- 0.6 ms with 500 in flight, 2.5 ms with 3,000 -- and they queued on the one lock, the last waiting
 7.6 s. The same burst replayed against the code before (2,900 places, 32 clients over the socket): 12.1 s, 4.2 ms a place
-serialized. Now: **a place reads indexes kept as steps come and go** (`placement._Held`: the steps by executor and by
+serialized. Now: **a place reads indexes kept as steps come and go** (`queue.Held`: the steps by executor and by
 box kind, the earliest hold end, and each executor's holders of each kind of slot sorted by expected end, so the queue
 is one search in a running sum, `queue_wait_held`, equal to `queue_wait` of `overdue_ends` over every step -- tested
 against it), only the kinds of slot the step asks of are looked at, `_expire` scans only when a hold can have ended or

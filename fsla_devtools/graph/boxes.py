@@ -12,7 +12,7 @@ safeguards of the sessions it replaces (the 2026-11-15 rules, after a VM ran 13 
   the delete repeated until then.
 Credentials stay in each provider's own config: a provider's program reads them, this module never does.
 
-THE INTERFACE (`Provider`):
+THE INTERFACE (`BoxApi`, a vendor's box API; the router's providers are fsla_devtools.graph.providers'):
 - `start(image, minutes, command, instance, taken, labels) -> Box`: a box booted from the image family, its watchdog
   armed at `minutes`, its name carrying its provider, start time and the starting command's id (`box_name`) where the
   provider names boxes, and its labels (`labels`, with its end, `END_LABEL`) on the provider;
@@ -21,7 +21,7 @@ THE INTERFACE (`Provider`):
 - `label(box, labels) -> bool`: labels added to the box on the provider (a Nebius VM's labels, a Modal sandbox's tags);
 - `status(box) -> Status`: its state and address, `verified` when the two reads agree;
 - `stop(box)` / `resume(box)`: a stopped box keeps its disk (and its warm cache) and is billed for its disk alone, where
-  the provider says so (`Provider.stops`); `resume` boots it again;
+  the provider says so (`BoxApi.stops`); `resume` boots it again;
 - `destroy(box) -> bool`: the box and its disk gone, by the two reads;
 - `save_image(box, family) -> str`: its boot disk as an image of the family (the box stopped first);
 - `cost(running_minutes, minutes) -> dollars`, ACTUAL DOLLARS (Blake, 2026-12-02): at the provider's real price as
@@ -137,7 +137,7 @@ class Preempted(SystemExit):
         self.box, self.capacity = box, capacity
 
 
-class Provider(Protocol):
+class BoxApi(Protocol):
     kind: str
     #: whether a stopped box is billed for its disk alone (else it is destroyed, never stopped)
     stops: bool
@@ -245,8 +245,8 @@ def box_name(kind: str, stamp: str, command: str | None = None, instance: str | 
 
 
 #: A BOX'S LABELS ON ITS PROVIDER (Blake, 2026-12-10: "anything that is related to life state is live queried"): what the
-#: router reads of a box from its provider's own listing (`Provider.listing`), set at its create (`labels`) and added to
-#: where it changes (`Provider.label`): the router whose box it is (`router.ident`), the executor's instance it is
+#: router reads of a box from its provider's own listing (`BoxApi.listing`), set at its create (`labels`) and added to
+#: where it changes (`BoxApi.label`): the router whose box it is (`router.ident`), the executor's instance it is
 #: (`router.instance_name`), the command that started it, its end (epoch seconds: its creation and its start's
 #: `minutes`), the recipe that prepared it, and when it was last used (epoch seconds, written at each stop of ours;
 #: Blake, 2026-12-10: "Ok")
@@ -508,7 +508,7 @@ def median(values: list[float]) -> float:
     return recent[mid] if len(recent) % 2 else (recent[mid - 1] + recent[mid]) / 2
 
 
-def provider(kind: str, settings: dict) -> Provider:
+def provider(kind: str, settings: dict) -> BoxApi:
     """The provider of `kind` on its (validated) settings."""
     makers = {kind: maker for kind, (_, maker) in _modules().items()}
     if kind not in makers:
@@ -533,7 +533,7 @@ __all__ = ["COMMAND_LABEL", "END_LABEL", "INSTANCE_LABEL", "LAST_USED_LABEL", "R
            "label_value", "labels",
            "SPEND_SETTINGS", "DEADLINE", "DEADLINE_BIN", "END_FILE", "END_MARGIN_SECS", "HOLD_FILE", "IDLE_GUARD",
            "IDLE_MARGIN_SECS", "PLACEMENT_SETTINGS", "START_KINDS", "STOPPED_SETTINGS", "STEP_ENV", "STEP_TIMEOUT",
-           "WORKER", "Box", "Price", "Provider", "Reported",
+           "WORKER", "Box", "BoxApi", "Price", "Reported",
            "Setting", "Status", "arm_watchdog", "box_end", "deadline_script",
            "end_line", "filled", "hold", "hold_settings", "idle_guard", "invalid_settings", "median", "provider",
            "report_settings", "schemas", "start_secs", "step_run", "withheld", "box_name"]
