@@ -19,7 +19,22 @@ from unittest import mock
 from test_boxes import FakeProvider, _Box
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, boxpool, gpu, router, spend
+from fsla_devtools.graph import box_nebius, boxctl, boxes, boxlog, boxpool, gpu, providers, router, spend
+
+
+def placed(operation: str, unit: str, at: float, box: str = "", command: str = "", cpu: bool = False,
+           idle_hold: int | None = None) -> providers.StepPlaced:
+    """The router's event of a step placed on `unit` at `at`."""
+    return providers.StepPlaced(operation, unit, box, command, cpu, idle_hold, at)
+
+
+def told(*events, book: boxlog.PlanBook | None = None) -> boxlog.PlanBook:
+    """A box pool's memory (`boxlog.PlanBook`) told `events`, in order, as the router tells it."""
+    book = book or boxlog.PlanBook()
+    for event in events:
+        book.on(event)
+    return book
+
 
 IDENT = "router-id"
 
@@ -849,15 +864,12 @@ class Lifecycle(_Box):
         self.assertEqual(len(idle), 1)
 
     def test_a_commands_idle_hold_replaces_the_default_the_longest_of_the_recent_asks(self):
-        log = Path(self.tmp.name) / "holds.jsonl"
         now = time.time()
-        rows = [{"t": now - 10, "op": "place", "box": "nebius", "idle_hold_s": 0},
-                {"t": now - 5, "op": "place", "box": "nebius", "idle_hold_s": 600},
-                {"t": now - 5, "op": "place", "box": "modal", "idle_hold_s": 5},
-                {"t": now - 99999, "op": "place", "box": "nebius", "idle_hold_s": 9000},
-                {"t": now - 1, "op": "place", "box": "nebius", "idle_hold_s": None}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(placed("a", "NEBIUS_0", now - 99999, box="nebius", idle_hold=9000),
+                     placed("b", "NEBIUS_0", now - 10, box="nebius", idle_hold=0),
+                     placed("c", "NEBIUS_0", now - 5, box="nebius", idle_hold=600),
+                     placed("d", "MODAL_1", now - 5, box="modal", idle_hold=5),
+                     placed("e", "NEBIUS_0", now - 1, box="nebius"))
         self.assertEqual(watch.asked("nebius", now)[0], 600)
         self.assertIsNone(watch.asked("buildbuddy", now))
         self.assertEqual(gpu.commanded(320, None), 320)
@@ -867,23 +879,15 @@ class Lifecycle(_Box):
 
     def test_a_step_placed_on_the_box_and_not_yet_begun_there_is_in_flight_to_its_minder(self):
         #: T404 run A: the minder stopped the box 25 s after a step was placed on it, before the step reached it
-        log = Path(self.tmp.name) / "placed.jsonl"
         now = time.time()
-        rows = [{"t": now - 20, "op": "place", "operation": "a", "chosen": "NEBIUS_0", "box": "nebius"},
-                {"t": now - 40, "op": "place", "operation": "b", "chosen": "NEBIUS_0", "box": "nebius"},
-                {"t": now - 30, "op": "done", "operation": "b", "scheduler": "NEBIUS_0", "outcome": "result"},
-                {"t": now - 10, "op": "place", "operation": "c", "chosen": "NEBIUS_1", "box": "nebius"},
-                {"t": now - boxlog.PLACED_SECS - 5, "op": "place", "operation": "d", "chosen": "NEBIUS_0"}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(placed("b", "NEBIUS_0", now - 40), placed("a", "NEBIUS_0", now - 20),
+                     providers.StepEnded("b", "NEBIUS_0", "result"), placed("c", "NEBIUS_1", now - 10),
+                     placed("d", "NEBIUS_0", now - boxlog.PLACED_SECS - 5))
         #: a's place is open; b's done closed it; c is another box's; d is past PLACED_SECS (its done never came)
         self.assertEqual(watch.placed("NEBIUS_0", now), 1)
         self.assertEqual(watch.placed("NEBIUS_1", now), 1)
         #: re-placed on another box: the first box's place is the re-place's, not the first's
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": now - 5, "op": "done", "operation": "a", "scheduler": "NEBIUS_0",
-                                "outcome": "fault"}) + "\n")
-            f.write(json.dumps({"t": now - 4, "op": "place", "operation": "a", "chosen": "NEBIUS_1"}) + "\n")
+        told(providers.StepEnded("a", "NEBIUS_0", "fault"), placed("a", "NEBIUS_1", now - 4), book=watch)
         self.assertEqual(watch.placed("NEBIUS_0", now), 0)
         self.assertEqual(watch.placed("NEBIUS_1", now), 2)
 
@@ -894,7 +898,7 @@ class Lifecycle(_Box):
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"{now - 5000}\n\n{now}\n", stderr="")
         polls = iter([1, 1, 0])
         clock = iter(range(now, now + 10**6, 400))
-        with mock.patch.object(boxlog.HoldWatch, "placed", lambda self, scheduler, now=None: next(polls)), \
+        with mock.patch.object(boxlog.PlanBook, "placed", lambda self, scheduler, now=None: next(polls)), \
                 mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
                 mock.patch.object(gpu, "close_tunnel"):
             self.assertEqual(gpu.mind(), 0)
@@ -910,8 +914,8 @@ class Lifecycle(_Box):
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"{now - 5000}\n\n{now}\n", stderr="")
         looks = iter([["4e2fac59558a"], ["4e2fac59558a"], []])
         clock = iter(range(now, now + 10**6, 400))
-        with mock.patch.object(boxlog.HoldWatch, "pending", lambda self, scheduler, alive=None, serves=None: next(looks)), \
-                mock.patch.object(boxlog.HoldWatch, "placed", lambda self, scheduler, now=None: 0), \
+        with mock.patch.object(boxlog.PlanBook, "pending", lambda self, scheduler, alive=None, serves=None: next(looks)), \
+                mock.patch.object(boxlog.PlanBook, "placed", lambda self, scheduler, now=None: 0), \
                 mock.patch.object(gpu, "hold_bound", lambda *a, **k: 10**6), \
                 mock.patch.object(gpu.time, "sleep"), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
                 mock.patch.object(gpu, "close_tunnel"):
@@ -933,16 +937,11 @@ class Lifecycle(_Box):
         self.assertNotIn("held_for", boxlog.current(records, time.time())[0])
 
     def test_a_box_is_not_kept_for_a_step_it_cannot_serve(self):
-        log = Path(self.tmp.name) / "serve.jsonl"
         clocked = "sm_90a+gpu_clock_lock+gpu_exclusive"
-        rows = [{"t": 1, "op": "schedule", "command": "c1", "pid": 11,
-                 "gpu": {clocked: {"count": 2, "served_by": ["NEBIUS_0"]},
-                         "sm_86": {"count": 2, "served_by": ["NEBIUS_0"]}}},
-                {"t": 2, "op": "place", "operation": "o1", "chosen": "NEBIUS_0", "command": "c1", "cpu": False},
-                {"t": 2, "op": "place", "operation": "o2", "chosen": "MODAL_1", "command": "c1", "cpu": False},
-                {"t": 3, "op": "settle", "command": "c1", "remaining": {clocked: 2}}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(providers.CommandPlanned("c1", 11, {clocked: 2, "sm_86": 2},
+                                              {clocked: ["NEBIUS_0"], "sm_86": ["NEBIUS_0"]}),
+                     placed("o1", "NEBIUS_0", 2, command="c1"), placed("o2", "MODAL_1", 2, command="c1"),
+                     providers.PlanProgress("c1", {clocked: 2}))
         alive = {11: True}.get
         #: the clock lock its platforms declare, its own agent does not offer: the step runs on no such box
         bare = {"agent": {"offers": ["gpu_lock", "quiet_lock"]}}
@@ -981,25 +980,22 @@ class Lifecycle(_Box):
         self.assertEqual(gpu.start(30), 0)
         now = int(time.time())
         self.ssh.return_value = mock.Mock(returncode=0, stdout=f"{now - 5000}\n\n{now}\n", stderr="")
-        log = boxlog.path()
         state = gpu.read_state()
         scheduler = next(e["scheduler"] for e in router.providers(router.settings()) if e["name"] == "nebius")
-        rows = [{"t": now, "op": "schedule", "command": "c1", "pid": os.getpid(),
-                 "gpu": {"sm_90a": {"count": 3, "served_by": [scheduler]}}},
-                {"t": now, "op": "place", "operation": "o1", "chosen": scheduler, "command": "c1", "cpu": False},
-                {"t": now, "op": "done", "operation": "o1", "scheduler": scheduler, "outcome": "result"}]
-        with open(log, "a") as f:
-            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        #: what the router told the box's pool -- its memory, which the minder reads; the log holds none of it, so
+        #: the keep below is read from no file
+        book = told(providers.CommandPlanned("c1", os.getpid(), {"sm_90a": 3}, {"sm_90a": [scheduler]}),
+                    placed("o1", scheduler, now, command="c1"), providers.StepEnded("o1", scheduler, "result"))
         looks = iter(range(3))
 
         def sleep(_):
             #: the command ends after the minder's first look
             if next(looks) == 1:
-                with open(log, "a") as f:
-                    f.write(json.dumps({"t": now, "op": "plan_end", "command": "c1", "released": "ended"}) + "\n")
+                book.on(providers.CommandEnded("c1", "ended"))
 
         clock = iter(range(now, now + 10**6, 400))
         with mock.patch.object(gpu, "hold_bound", lambda *a, **k: 10**6), \
+                mock.patch.object(boxpool, "book_of", lambda kind: book), \
                 mock.patch.object(gpu.time, "sleep", sleep), mock.patch.object(gpu.time, "time", lambda: next(clock)), \
                 mock.patch.object(gpu, "close_tunnel"):
             self.assertEqual(gpu.mind(), 0)
@@ -1013,32 +1009,23 @@ class Lifecycle(_Box):
         self.assertNotIn("held_for", boxlog.current(boxlog.read(), time.time())[0])
 
     def test_a_command_that_never_used_the_box_or_whose_plan_is_done_keeps_nothing(self):
-        log = Path(self.tmp.name) / "plans.jsonl"
-        rows = [{"t": 1, "op": "schedule", "command": "c1", "pid": 11,
-                 "gpu": {"sm_90a": {"count": 3, "served_by": ["NEBIUS_0", "MODAL_1"]},
-                         "sm_86": {"count": 2, "served_by": []}}},
-                {"t": 2, "op": "place", "operation": "o1", "chosen": "NEBIUS_0", "command": "c1", "cpu": False},
-                {"t": 2, "op": "place", "operation": "o2", "chosen": "BUILDBUDDY", "command": "c1", "cpu": True},
-                {"t": 3, "op": "schedule", "command": "c2", "pid": 12,
-                 "gpu": {"sm_90a": {"count": 1, "served_by": ["NEBIUS_0"]}}}]
-        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        watch = boxlog.HoldWatch(log)
+        watch = told(providers.CommandPlanned("c1", 11, {"sm_90a": 3, "sm_86": 2},
+                                              {"sm_90a": ["NEBIUS_0", "MODAL_1"], "sm_86": []}),
+                     placed("o1", "NEBIUS_0", 2, command="c1"), placed("o2", "BUILDBUDDY", 2, command="c1", cpu=True),
+                     providers.CommandPlanned("c2", 12, {"sm_90a": 1}, {"sm_90a": ["NEBIUS_0"]}))
         alive = {11: True, 12: True}
         #: c2 never placed a GPU step on the box; c1's CPU step went elsewhere
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), ["c1"])
         self.assertEqual(watch.pending("MODAL_1", alive.get), [])
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": 4, "op": "settle", "command": "c1", "remaining": {"sm_86": 2}}) + "\n")
+        told(providers.PlanProgress("c1", {"sm_86": 2}), book=watch)
         #: what is left needs no box this executor serves
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": 5, "op": "settle", "command": "c1", "remaining": {"sm_90a": 1}}) + "\n")
+        told(providers.PlanProgress("c1", {"sm_90a": 1}), book=watch)
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), ["c1"])
         alive[11] = False
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
         alive[11] = True
-        with open(log, "a") as f:
-            f.write(json.dumps({"t": 6, "op": "plan_end", "command": "c1", "released": "ended"}) + "\n")
+        told(providers.CommandEnded("c1", "ended"), book=watch)
         self.assertEqual(watch.pending("NEBIUS_0", alive.get), [])
 
     def test_a_start_past_the_cap_rents_nothing(self):

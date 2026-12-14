@@ -26,10 +26,17 @@ adds the time value's term (`Placer._total`) and takes the smallest total of eve
 quote's reservation becomes the step's hold) and releases every other quote (`Provider.release`), however the place
 ends. A quote's reservation not placed or released within `QUOTE_TTL_SECS` is let go by the provider's next quote.
 
-The placer tells every provider what it learns (`Provider.on`): a step ended (`StepEnded`: the fork's `done`, or a
-hold the placer let go because its client is gone or its time passed), which lets the step's hold go from its unit's
-queue. A quote and an event are answered from memory, under the placer's lock: no file is read and no vendor is
-called.
+The placer tells every provider what it learns (`Provider.on`, `Placer._tell`), and each acts on what concerns it: a
+step placed (`StepPlaced`: its unit, the command that asked, the idle hold it asked) or ended (`StepEnded`: the fork's
+`done`, or a hold the placer let go because its client is gone or its time passed), which lets the step's hold go from
+its unit's queue; a command's plan of its GPU steps (`CommandPlanned`: its steps by need set and the units serving
+each), its progress (`PlanProgress`: what is left after Bazel's report or the router's own end of a step) and its end
+(`CommandEnded`). A box pool keeps what it is told in its memory (`boxlog.PlanBook`), which its boxes' minders read
+(`boxpool.book_of`): the holds commands asked, the steps placed on a box and not begun there, and the commands still to
+run steps a box serves ([the machine scheduler](scheduler.md#the-machine-scheduler)). An event is told synchronously,
+under the placer's lock, before the request that caused it is answered, so a provider's memory and its queue model are
+never behind the router's answer and a quote's queue wait is the same as when the router kept the queues itself. A
+quote and an event are answered from memory: no file is read and no vendor is called.
 
 Each provider keeps its own QUEUE MODEL (`fsla_devtools.graph.queue`: the steps placed on its units, `Held`, and the
 wait until the slots a step asks are free, `wait`) and its own health:

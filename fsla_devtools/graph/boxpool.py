@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fsla_devtools.graph import queue, spend
+from fsla_devtools.graph import boxlog, queue, spend
 from fsla_devtools.graph.providers import QUEUED_LOGGED, Option, Provider, Reserved, Step
 
 #: a provider whose start failed is not placed on for this long
@@ -27,6 +27,9 @@ PRICE_SECS = 86400
 ROUTER_COMMAND = "router"
 #: how stale the pool's reading of a box's state may be
 LOOK_SECS = 0.5
+#: each provider kind's box pool the router's placer holds in this process (`placement.Placer`, kept across a reload): a
+#: box's minder reads its pool's memory (`book_of`)
+POOLS: dict[str, BoxPool] = {}
 
 
 class BoxPool(Provider):
@@ -47,6 +50,8 @@ class BoxPool(Provider):
         self.faults: dict[str, tuple[float, str]] = {}
         self.last_end: dict[str, float] = {}
         self.boxes: dict[str, tuple[float, dict | None, bool]] = {}
+        #: what the router told it that its minders keep a box by (`boxlog.PlanBook`): its boxes' minders read it
+        self.book = boxlog.PlanBook()
         super().__init__(entries, copy_rate, now)
 
     def refuses(self, entry: dict, s: Step) -> str | None:
@@ -83,10 +88,12 @@ class BoxPool(Provider):
                            "box": boxes.box_name(self.kind, "<time>", s.command, name)})
 
     def on(self, event: Any) -> None:
-        """A step of one of its units ended: its hold let go and its instance's last step's end noted."""
+        """Every event into its memory (`book`); a step of one of its units ended: its hold let go and its instance's
+        last step's end noted."""
         from fsla_devtools.graph.providers import StepEnded
 
         super().on(event)
+        self.book.on(event)
         if isinstance(event, StepEnded) and event.unit in self.entries:
             self.last_end[self.entries[event.unit]["name"]] = self.now()
 
@@ -389,3 +396,10 @@ def start_command(kind: str, timeout: float, replace: str | None, command: str =
 
 
 __all__ = ["FAULT_SECS", "PRICE_SECS", "ROUTER_COMMAND", "BoxPool", "Prices", "start_command"]
+
+
+def book_of(kind: str) -> boxlog.PlanBook:
+    """The memory of `kind`'s box pool in this process (`BoxPool.book`), which its boxes' minders read; an empty one
+    where this process runs no pool of that kind."""
+    pool = POOLS.get(kind)
+    return pool.book if pool is not None else boxlog.PlanBook()

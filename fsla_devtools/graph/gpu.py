@@ -1057,11 +1057,14 @@ def mind(kind: str | None = None, token: object | None = None) -> int:
     if not first:
         return 0
     box, since, said = first["box"]["id"], time.time(), None
-    #: THE LEASE THE BOX'S OWN GUARD HOLDS while a command's planned GPU steps keep it (`boxlog.HoldWatch.pending`): the
+    #: THE LEASE THE BOX'S OWN GUARD HOLDS while a command's planned GPU steps keep it (`boxlog.PlanBook.pending`): the
     #: hold last written to the box for it, and the commands it was kept for
     lease, kept_for = None, []
-    #: the idle holds commands asked, from the router's log (`--gpu_idle_hold_min`)
-    watch = boxlog.HoldWatch()
+    #: what its box pool knows (`boxpool.book_of`, the router's events in memory): the idle holds commands asked
+    #: (`--gpu_idle_hold_min`), the steps placed on the box and the commands' plans
+    from fsla_devtools.graph import boxpool
+
+    watch = boxpool.book_of(kind)
     shown, shown_busy = "unset", None
     while True:
         time.sleep(MIND_SECS)
@@ -1163,7 +1166,7 @@ def extra(name: str) -> bool:
 
 
 def commanded(hold: int, asked: tuple[int, float] | None, bound: float | None = None) -> int:
-    """The idle hold a box keeps: the default `hold`, or, where a recent command asked one (`boxlog.HoldWatch.asked`: the
+    """The idle hold a box keeps: the default `hold`, or, where a recent command asked one (`boxlog.PlanBook.asked`: the
     longest), that -- a 0 is `boxlog.ZERO_HOLD_SECS` -- never past `bound` (`hold_bound`)."""
     if asked is None:
         return hold

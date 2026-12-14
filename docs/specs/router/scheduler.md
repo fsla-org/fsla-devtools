@@ -71,8 +71,8 @@ goes at the placer's next look (`client_gone`, `CLIENT_LOOK_SECS`), as a placed 
 step on it has planned steps STILL TO RUN -- not yet done, by Bazel's report or the router's own end -- that THIS BOX can
 serve: a need set its provider entry's platforms serve (the plan's `served_by`) and whose grants its own host agent offers
 (`boxlog.box_serves`: the clock lock where the box's start recorded `lock_clock`), the one capability match the placer
-uses; never for a step only another provider or another box can serve (`boxlog.HoldWatch.pending`, read by its minder from the
-log, the command's process looked at by the minder itself). The minder keeps it, logs `held` with the commands, and
+uses; never for a step only another provider or another box can serve (`boxlog.PlanBook.pending`, its box pool's memory of
+the router's events, which its minder reads, the command's process looked at by the minder itself). The minder keeps it, logs `held` with the commands, and
 keeps the box's own guard one hold ahead of its idle time -- writing the guard's hold as its idle time plus its hold
 whenever less than half a hold is left -- so a desk gone stops the renewal and the box ends itself a hold after, as
 before. It is bounded as every hold is: while what is left of the box's lifetime and money (`gpu.hold_bound`) covers one

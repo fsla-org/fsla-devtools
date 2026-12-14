@@ -19,7 +19,7 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
 - `box`: a box's lifecycle, each its `event` with `provider`, `box` (its id) and `name`:
   `start` (`command`, `pid`, `minutes`; `resumed` for a stopped box resumed), `ready` (its worker registered), `idle`
   (`since`, `hold`: no action in flight since then, stopped at the hold) and `busy`, `held` (`commands`: kept past its
-  hold for their planned GPU steps still to run that it serves, `HoldWatch.pending`; `[]` once no command keeps it, the
+  hold for their planned GPU steps still to run that it serves, `PlanBook.pending`; `[]` once no command keeps it, the
   keep ended and its own hold standing again), `stop` (its disk kept: `dollars`
   to date), and `end` (its end: `minutes`, `running_minutes`, `dollars`, `gone` once the provider's two
   reads agree it is; `by` `poll` where the router's poll (`fsla_devtools.graph.boxctl`) found the provider no longer
@@ -31,7 +31,9 @@ a record read whole and folded. A line is a JSON object with `t` (epoch seconds)
 
 `current(records, now)` folds the box events to the boxes not ended, with their state and idle time, and the commands
 each is kept for whose plan has not ended (`plan_end`); `bazel --gpu boxes` prints them, and the machine's box watch
-reads that.
+reads that. The log is a journal for those readers: what a box's minder decides by -- the holds asked, the steps placed
+on its box, the commands' plans -- is its box pool's memory (`PlanBook`), told by the router's events, never read back
+from the log.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -107,76 +110,47 @@ ZERO_HOLD_SECS = 30
 PLACED_SECS = 300
 
 
-class HoldWatch:
-    """The idle holds commands asked, read from the log as it grows (`place` records' `idle_hold_s`, by their box's
-    provider): `asked(provider)` is the longest any command asked within `RECENT_SECS`, or None where none did (the
-    default hold stands), and the time of the latest ask."""
+class PlanBook:
+    """A box pool's memory of what the router tells it (`providers.Provider.on`, under the placer's lock): the idle holds
+    commands asked (`asked(name)`: the longest any command asked within `RECENT_SECS` of steps placed on the unit named
+    `name`, or None where none did -- the default hold stands -- and the time of the latest ask), the steps placed and
+    not ended (`placed`), and the commands' plans and the units each command's GPU steps were placed on (`pending`).
+    Its minder (`gpu.mind`) reads it from another thread of the router's process, and reads no file."""
 
-    def __init__(self, where: Path | None = None):
-        self.where, self.at, self.asks = where, 0, []
-        #: each operation's latest place (its time and executor) until its `done` on that executor (`placed`)
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.asks: list[tuple[float, str, int]] = []
+        #: each operation's latest place (its time and unit) until its end on that unit (`placed`)
         self.open: dict[str, tuple[float, str]] = {}
-        #: THE COMMANDS' PLANS (the placer's `schedule`, `settle` and `plan_end` lines), by command: its front door's
-        #: process, its GPU steps left by need set and the executors serving each; and the executors each command's GPU
-        #: steps were placed on (`pending`)
+        #: THE COMMANDS' PLANS (the placer's `schedule`, its settles and its plan's end), by command: its front door's
+        #: process, its GPU steps left by need set and the units serving each; and the units each command's GPU steps
+        #: were placed on (`pending`)
         self.plans: dict[str, dict] = {}
         self.used: dict[str, set[str]] = {}
 
-    def poll(self) -> None:
-        try:
-            with open(self.where or path(), "rb") as f:
-                #: a log rotated since is a new, shorter file: read from its start
-                if os.fstat(f.fileno()).st_size < self.at:
-                    self.at = 0
-                f.seek(self.at)
-                data = f.read()
-        except OSError:
-            return
-        whole = data.rfind(b"\n") + 1
-        self.at += whole
-        for line in data[:whole].splitlines():
-            if b'"op": "done"' in line:
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                held = self.open.get(str(r.get("operation")))
-                if held and held[1] == r.get("scheduler"):
-                    del self.open[str(r.get("operation"))]
-                continue
-            if b'"op": "place"' in line and b'"chosen"' in line:
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                self.open[str(r.get("operation"))] = (float(r["t"]), str(r.get("chosen")))
-                if r.get("command") and not r.get("cpu"):
-                    self.used.setdefault(str(r["command"]), set()).add(str(r.get("chosen")))
-            elif b'"op": "schedule"' in line or b'"op": "settle"' in line or b'"op": "plan_end"' in line:
-                self._plan(line)
-            if b'"op": "place"' in line and b'"idle_hold_s": null' not in line and b'"idle_hold_s"' in line:
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                if r.get("idle_hold_s") is not None:
-                    self.asks.append((r["t"], r.get("box"), int(r["idle_hold_s"])))
+    def on(self, event: object) -> None:
+        from fsla_devtools.graph import providers
 
-    def _plan(self, line: bytes) -> None:
-        try:
-            r = json.loads(line)
-        except ValueError:
-            return
-        command = str(r.get("command") or "")
-        if r.get("op") == "schedule":
-            gpu = r.get("gpu") or {}
-            self.plans[command] = {"pid": int(r.get("pid") or 0), "remaining": {s: int(v["count"]) for s, v in gpu.items()},
-                                   "served": {s: list(v.get("served_by") or []) for s, v in gpu.items()}}
-        elif r.get("op") == "settle" and command in self.plans:
-            self.plans[command]["remaining"] = {s: int(n) for s, n in (r.get("remaining") or {}).items()}
-        elif r.get("op") == "plan_end":
-            self.plans.pop(command, None)
-            self.used.pop(command, None)
+        with self.lock:
+            if isinstance(event, providers.StepPlaced):
+                self.open[event.operation] = (event.at, event.unit)
+                if event.command and not event.cpu:
+                    self.used.setdefault(event.command, set()).add(event.unit)
+                if event.idle_hold is not None:
+                    self.asks = [a for a in self.asks if event.at - a[0] <= RECENT_SECS]
+                    self.asks.append((event.at, event.box, int(event.idle_hold)))
+            elif isinstance(event, providers.StepEnded):
+                held = self.open.get(event.operation)
+                if held and held[1] == event.unit:
+                    del self.open[event.operation]
+            elif isinstance(event, providers.CommandPlanned):
+                self.plans[event.command] = {"pid": int(event.pid or 0), "remaining": dict(event.steps),
+                                             "served": {s: list(v) for s, v in event.served.items()}}
+            elif isinstance(event, providers.PlanProgress) and event.command in self.plans:
+                self.plans[event.command]["remaining"] = dict(event.remaining)
+            elif isinstance(event, providers.CommandEnded):
+                self.plans.pop(event.command, None)
+                self.used.pop(event.command, None)
 
     def pending(self, scheduler: str, alive: Callable[[int], bool] | None = None,
                 serves: Callable[[str], bool] | None = None) -> list[str]:
@@ -188,11 +162,12 @@ class HoldWatch:
         another box serves keeps it never."""
         from fsla_devtools.graph import placement
 
-        self.poll()
         alive = alive or placement.pid_alive
+        with self.lock:
+            plans = [(c, p, set(self.used.get(c, ()))) for c, p in self.plans.items()]
         out = []
-        for command, plan in list(self.plans.items()):
-            if scheduler not in self.used.get(command, ()):
+        for command, plan, used in plans:
+            if scheduler not in used:
                 continue
             if not any(n > 0 and scheduler in plan["served"].get(s, []) and (serves is None or serves(s))
                        for s, n in plan["remaining"].items()):
@@ -205,17 +180,16 @@ class HoldWatch:
     def placed(self, scheduler: str, now: float | None = None) -> int:
         """The steps placed on `scheduler` (an executor: `NEBIUS_0`) within `PLACED_SECS` whose `done` has not come: work
         on its way to the box, which its minder counts as in flight."""
-        self.poll()
         now = time.time() if now is None else now
-        stale = [op for op, (t, _) in self.open.items() if now - t > PLACED_SECS]
-        for op in stale:
-            del self.open[op]
-        return sum(1 for _, chosen in self.open.values() if chosen == scheduler)
+        with self.lock:
+            for op in [op for op, (t, _) in self.open.items() if now - t > PLACED_SECS]:
+                del self.open[op]
+            return sum(1 for _, unit in self.open.values() if unit == scheduler)
 
-    def asked(self, provider: str, now: float | None = None) -> tuple[int, float] | None:
-        self.poll()
+    def asked(self, name: str, now: float | None = None) -> tuple[int, float] | None:
         now = time.time() if now is None else now
-        held = [(t, s) for t, p, s in self.asks if p == provider and now - t <= RECENT_SECS]
+        with self.lock:
+            held = [(t, s) for t, p, s in self.asks if p == name and now - t <= RECENT_SECS]
         return (max(s for _, s in held), max(t for t, _ in held)) if held else None
 
 

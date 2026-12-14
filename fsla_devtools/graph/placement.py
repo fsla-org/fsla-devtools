@@ -101,7 +101,20 @@ from typing import Any
 from fsla_devtools import config
 from fsla_devtools.agent import server as _server
 from fsla_devtools.graph import providers, queue
-from fsla_devtools.graph.providers import BUILDBUDDY, DESK, HERE, Ask, Option, Reserved, Step, StepEnded
+from fsla_devtools.graph.providers import (
+    BUILDBUDDY,
+    DESK,
+    HERE,
+    Ask,
+    CommandEnded,
+    CommandPlanned,
+    Option,
+    PlanProgress,
+    Reserved,
+    Step,
+    StepEnded,
+    StepPlaced,
+)
 from fsla_devtools.graph.queue import (
     MEMORY_UNIT_MB,
     Held,
@@ -683,6 +696,9 @@ class Placer:
         self.providers = [*[p for p in held if any(m.kind == p.kind for m in made)],
                           *[m for m in made if m.kind not in kept]]
         self.provider_of = {unit: p for p in self.providers for unit in p.units}
+        from fsla_devtools.graph import boxpool
+
+        boxpool.POOLS.update({p.kind: p for p in self.providers if isinstance(p, boxpool.BoxPool)})
 
     def _stamp(self) -> tuple[int, int] | None:
         if self.watch is None:
@@ -856,7 +872,7 @@ class Placer:
             if why is None:
                 continue
             del self.reserved[operation]
-            self._ended(StepEnded(operation, held.scheduler, "released", why))
+            self._tell(StepEnded(operation, held.scheduler, "released", why))
             if held.command in self.plans:
                 self.plans[held.command].cpu_ops.discard(operation)
             let_go.append(operation)
@@ -997,6 +1013,7 @@ class Placer:
                     served={s: self.boxes_serving(s) for s in steps}, jobs=_jobs(request.get("jobs")),
                     cpu_at=self.now(), actions=actions)
         self.plans[command] = plan
+        self._tell(CommandPlanned(command, plan.pid, dict(steps), {s: list(plan.served[s]) for s in steps}))
         self._log("schedule", {"command": command, "pid": plan.pid, "jobs": plan.jobs, "batch_bound": plan.batch_bound(),
                                "gpu": {s: {"count": n, "served_by": plan.served[s],
                                            **({"actions": actions[s]} if s in actions else {})}
@@ -1017,6 +1034,7 @@ class Placer:
             if s in plan.actions:
                 plan.settled_actions[s] = min(plan.actions[s], plan.settled_actions.get(s, 0) + int(n))
         self._log("settle", {"command": plan.command, "settled": request.get("settled"), "remaining": plan.remaining()})
+        self._tell(PlanProgress(plan.command, plan.remaining()))
         return {"remaining": plan.remaining()}
 
     def _ran(self, held: Reserved, request: dict) -> None:
@@ -1038,6 +1056,7 @@ class Placer:
         plan.ran.setdefault(sets[0], set()).add(held.step)
         self._log("settle", {"command": plan.command, "ran": {sets[0]: 1}, "operation": held.operation,
                              "remaining": plan.remaining()})
+        self._tell(PlanProgress(plan.command, plan.remaining()))
 
     def unschedule(self, request: dict) -> dict:
         """`unschedule`: the command ended; its plan goes."""
@@ -1048,6 +1067,7 @@ class Placer:
         plan = self.plans.pop(command, None)
         if plan is not None:
             self._log("plan_end", {"command": command, "pid": plan.pid, "released": why, "remaining": plan.remaining()})
+            self._tell(CommandEnded(command, why))
 
     def step(self, request: dict) -> Step:
         """The step a place request asks about (`Step`): CPU work where it carries no GPU architecture or is a test's
@@ -1121,8 +1141,10 @@ class Placer:
                 if provider.kind in quotes:
                     provider.release(quotes[provider.kind].id)
 
-    def _ended(self, event: StepEnded) -> None:
-        """A step ended, or its hold let go: every provider told (`providers.Provider.on`)."""
+    def _tell(self, event: Any) -> None:
+        """What the router learns, told to every provider (`providers.Provider.on`), each acting on what concerns it: a
+        step placed or ended (or its hold let go), a command's plan, its progress and its end. Told under the placer's
+        lock, before the request is answered, so a provider's memory is never behind the router's answer."""
         for provider in self.providers:
             provider.on(event)
 
@@ -1231,6 +1253,7 @@ class Placer:
                 if other is not provider:
                     other.holds.pop(operation, None)
             provider.place(quotes[provider.kind].id, self.reserved[operation], chosen, s)
+        self._tell(StepPlaced(operation, chosen.scheduler, name, s.command, s.cpu, s.idle_hold, round(self.now(), 1)))
         self._log("place", {"operation": operation, "step": s.digest, "timeout_s": s.timeout, "time_value_dph": s.value,
                             "waited_us": getattr(self, "waited_us", 0),
                             "cpu": s.cpu, "quiet": s.quiet, "program": request.get("program"), "memory_mb": s.memory_mb,
@@ -1289,7 +1312,7 @@ class Placer:
         entry = self.entries.get(request.get("scheduler"))
         if entry is not None:
             #: its unit's provider lets its hold go and notes the unit's last step's end
-            self._ended(StepEnded(operation, entry["scheduler"], str(request.get("outcome") or "")))
+            self._tell(StepEnded(operation, entry["scheduler"], str(request.get("outcome") or "")))
         digest = request.get("command_digest") or ""
         if request.get("outcome") == "fault" and digest and NO_STORE_UP not in str(request.get("error") or ""):
             kept = self.step_faults.setdefault(digest, [])

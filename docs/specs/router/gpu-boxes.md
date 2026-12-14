@@ -259,7 +259,7 @@ survey, its scheduler's queue) is in flight, for `boxlog.PLACED_SECS` after its 
 step was placed on it sent the step to a second, new box and a cold staging); a Modal sandbox is given its hold at its
 start and ends itself at it.
 NO BOX IS ENDED BY ITS HOLD WHILE A LIVING COMMAND THAT USED IT HAS PLANNED GPU STEPS STILL TO RUN that this box can
-serve ([the machine scheduler](scheduler.md#the-machine-scheduler), `boxlog.HoldWatch.pending`): its minder keeps it while what is
+serve ([the machine scheduler](scheduler.md#the-machine-scheduler), `boxlog.PlanBook.pending`): its minder keeps it while what is
 left of its life and money covers one more hold, the box's own guard -- a sandbox's too -- a lease one hold past its
 idle time, renewed by the minder; once none is left to run, or the command ends, the keep ends at once and the hold
 after the box's last step is the one asked, as above.
@@ -366,7 +366,7 @@ earlier process of this router left (`gpu.stray_tunnels`: the ssh tunnels to the
 router's) are ended and a start reaches the box again -- its tunnels, its worker, its agent's offer and its minder.
 A COMMAND'S OWN IDLE HOLD: `--gpu_idle_hold_min=<minutes>` on a build or test command (0: none) is how long a box its steps ran
 on stays after its last step, carried as the `x-fsla-idle-hold` header, in seconds (no part of any action's key) and logged on the
-`place` line. The box keeps the longest hold any command asked within the last hour (the log's `HoldWatch`), else the default
+`place` line. The box keeps the longest hold any command asked within the last hour (its box pool's memory, `boxlog.PlanBook`, told by the router's events), else the default
 hold, never past the box's lifetime or the money left; a hold of 0 is 30 s (`ZERO_HOLD_SECS`: the settle between
 a command's steps) and waits for an action that began after the ask. The minder (and a Modal sandbox, given its hold at
 its start by `--idle-hold`, in seconds) ends the box itself, so no recipe starts or destroys one by hand.

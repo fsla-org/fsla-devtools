@@ -181,6 +181,47 @@ class StepEnded:
     released: str | None = None
 
 
+@dataclass(frozen=True)
+class StepPlaced:
+    """An event: a step placed on `unit` (`box`, the unit's name the place record logs) at `at`, for `command`'s front
+    door; `idle_hold`, the idle hold it asked (`--gpu_idle_hold_min`), or None."""
+
+    operation: str
+    unit: str
+    box: str
+    command: str
+    cpu: bool
+    idle_hold: int | None
+    at: float
+
+
+@dataclass(frozen=True)
+class CommandPlanned:
+    """An event: a command's plan of its GPU steps (`schedule`): its front door's process, its steps by need set and the
+    units serving each (`served`, the placer's capability match)."""
+
+    command: str
+    pid: int
+    steps: dict
+    served: dict
+
+
+@dataclass(frozen=True)
+class PlanProgress:
+    """An event: a command's planned steps not yet done, by need set (after Bazel's report or the router's own end)."""
+
+    command: str
+    remaining: dict
+
+
+@dataclass(frozen=True)
+class CommandEnded:
+    """An event: a command's plan let go (`ended`, `client_gone`, `expired`)."""
+
+    command: str
+    why: str
+
+
 class Provider:
     """One provider (the module docstring): its units (`entries`, each a unit's executor entry, `router.placed`), the
     steps placed on them and not ended (`holds`), its quotes' reservations, and its key files' rows."""

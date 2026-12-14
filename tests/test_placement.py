@@ -1282,6 +1282,86 @@ class Burst(_Placement):
         self.assertEqual(len(self.placer.reserved), 0)
         return sorted(waited)
 
+    def test_places_plans_and_a_box_start_on_demand_at_once_never_wait_on_each_other(self):
+        """The router of 2026-12-13 19:05 stopped placing while a box pool owned the starts: every request kind at once --
+        places and dones from 32 clients, a command's plan, its settles and its end, the fork's checks -- while a box
+        starts on demand in this process (the start holding its instance's lock, reading the router's memory of its box
+        and asking the placer over the socket, as `gpu.start` does) and a minder reads its pool's memory. Each answers
+        inside the client's deadline and no thread is left waiting."""
+        from fsla_devtools.graph import gpu
+
+        folder = self.serve()
+        self.fake_boxes()
+        started: list[threading.Thread] = []
+
+        def start(kind, argv, log):
+            proc = Started()
+
+            def run() -> None:
+                with boxctl.MEMORY.lock(kind):
+                    gpu.write_state({"state": "starting", "box": {"id": "vm-1", "name": "b"}}, kind)
+                    for _ in range(20):
+                        placement.ask(folder, {"op": "box_state", "name": kind}, timeout=self.DEADLINE)
+                        placement.ask(folder, {"op": "reap"}, timeout=self.DEADLINE)
+                        time.sleep(0.01)
+                    self.warm(kind, minutes=100000)
+                proc.returncode = 0
+
+            started.append(threading.Thread(target=run, daemon=True))
+            started[-1].start()
+            return proc
+
+        for pool in self.placer.providers:
+            if isinstance(pool, boxpool.BoxPool):
+                pool.starter = start
+        headers = {placement.COMMAND_HEADER: "c1", placement.PID_HEADER: str(os.getpid())}
+        failed: list[str] = []
+        stop = threading.Event()
+
+        def planner() -> None:
+            placement.ask(folder, {"op": "schedule", "command": "c1", "pid": os.getpid(), "steps": {"sm_90a": 400}},
+                          timeout=self.DEADLINE)
+            while not stop.is_set():
+                placement.ask(folder, {"op": "settle", "command": "c1", "settled": {"sm_90a": 1}},
+                              timeout=self.DEADLINE)
+                placement.ask(folder, {"op": "check", "operation": "g0", "scheduler": "NEBIUS_1"},
+                              timeout=self.DEADLINE)
+                boxpool.book_of("nebius").pending("NEBIUS_1")
+                boxpool.book_of("nebius").placed("NEBIUS_1")
+            placement.ask(folder, {"op": "unschedule", "command": "c1"}, timeout=self.DEADLINE)
+
+        def client(first: int) -> None:
+            for n in range(first, 400, 32):
+                try:
+                    answer = placement.ask(folder, {
+                        "op": "place", "operation": f"g{n}", "candidates": ["MODAL_0", "NEBIUS_1"], "timeout_s": 30,
+                        "properties": {"gpu_arch": "sm_90a", "gpu_slots": "1"}, "command_digest": f"step-g{n}",
+                        "attempt": 1, "tried": [], "headers": headers}, timeout=self.DEADLINE)
+                    if "scheduler" not in answer:
+                        failed.append(str(answer))
+                        continue
+                    placement.ask(folder, {"op": "done", "operation": f"g{n}", "scheduler": answer["scheduler"],
+                                           "outcome": "result", "duration_s": 3.0, "command_digest": f"step-g{n}"},
+                                  timeout=self.DEADLINE)
+                except Exception as error:  # noqa: BLE001 -- a request that did not answer is the failure counted
+                    failed.append(f"{type(error).__name__}: {error}")
+
+        plans = threading.Thread(target=planner, daemon=True)
+        plans.start()
+        clients = [threading.Thread(target=client, args=(i,), daemon=True) for i in range(32)]
+        for t in clients:
+            t.start()
+        for t in clients:
+            t.join(60)
+        stop.set()
+        plans.join(60)
+        for t in started:
+            t.join(60)
+        self.assertFalse([t for t in [*clients, plans, *started] if t.is_alive()], "a thread is still waiting")
+        self.assertEqual(failed, [])
+        self.assertTrue(started, "no box was started on demand")
+        self.assertEqual(len(self.placer.reserved), 0)
+
     def test_a_burst_of_places_answers_every_one_inside_the_clients_deadline(self):
         folder = self.serve()
         self.warm("nebius", minutes=100000)
@@ -2071,7 +2151,7 @@ class Scheduler(_Placement):
     command's end or with its front door; a run's needs refused, since the terminal offers none. The replay is the
     measured device run of 2026-12-09 (command 4e2fac59558a, 274 device tests, the GPU steps arriving in bursts while
     their inputs built): between bursts the box its steps ran on reads as still wanted by a living command
-    (`boxlog.HoldWatch.pending`, what its minder reads), and only by the box that command used."""
+    (`boxlog.PlanBook.pending`, its box pool's memory, what its minder reads), and only by the box that command used."""
 
     COMMAND = "4e2fac59558a"
 
@@ -2080,6 +2160,18 @@ class Scheduler(_Placement):
 
     def schedule(self, steps: dict, pid: int | None = None) -> dict:
         return self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": pid or os.getpid(), "steps": steps})
+
+    def test_a_box_s_minder_reads_the_memory_of_the_pool_the_router_tells_kept_across_a_reload(self):
+        pool = self.pool("nebius")
+        self.assertIs(boxpool.book_of("nebius"), pool.book)
+        self.schedule({"sm_90a": 3})
+        self.assertEqual(pool.book.plans[self.COMMAND]["remaining"], {"sm_90a": 3})
+        #: a reload rebuilds the providers and keeps the ones it held: the minder's pool is still the one told
+        self.placer._derived(self.placer.routing)
+        self.assertIs(boxpool.book_of("nebius"), self.pool("nebius").book)
+        self.assertIs(self.pool("nebius"), pool)
+        self.placer.handle({"op": "unschedule", "command": self.COMMAND})
+        self.assertNotIn(self.COMMAND, pool.book.plans)
 
     def test_a_plan_is_recorded_with_the_boxes_serving_each_need_set(self):
         self.assertEqual(self.placer.handle({"op": "schedule", "probe": True}), {"boxes": True})
@@ -2099,11 +2191,9 @@ class Scheduler(_Placement):
                                              "steps": [{"label": "//x:z", "needs": []}]}), {"planned": 0})
 
     def test_the_measured_burst_keeps_the_box_its_steps_ran_on_wanted_until_its_last_step_is_done(self):
-        from fsla_devtools.graph import boxlog
-
         self.warm("nebius")
         self.schedule({"sm_90a": 274})
-        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        watch = self.pool("nebius").book
         headers = {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: str(os.getpid())}
         #: the first burst: 128 steps placed on the warm box and done (5 s tests)
         for n in range(128):
@@ -2144,12 +2234,10 @@ class Scheduler(_Placement):
         #: the live case of 2026-12-10 (command c948b38fbf86): 3 device tests and 4 comparison batches, device actions
         #: that are no requested target; every step had run, yet Bazel had reported only the tests, and the box was kept
         #: for "the GPU steps still to come" until the command's end
-        from fsla_devtools.graph import boxlog
-
         self.warm("nebius")
         self.placer.handle({"op": "schedule", "command": self.COMMAND, "pid": os.getpid(), "steps": {"sm_90a": 7},
                             "actions": {"sm_90a": 4}})
-        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        watch = self.pool("nebius").book
         for n in range(3):
             self.run_on(f"t{n}", self.TEST)
         self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 3}})
@@ -2206,14 +2294,12 @@ class Scheduler(_Placement):
         self.assertEqual(self.placer.plans[self.COMMAND].remaining(), {"sm_90a": 1, "gpu_device": 1})
 
     def test_a_plan_goes_with_its_front_door_and_a_box_is_no_longer_wanted_by_it(self):
-        from fsla_devtools.graph import boxlog
-
         self.warm("nebius")
         self.placer.alive = lambda pid: True
         self.schedule({"sm_90a": 274}, pid=4242)
         headers = {placement.COMMAND_HEADER: self.COMMAND, placement.PID_HEADER: "4242"}
         self.place(operation="a0", candidates=["NEBIUS_1"], headers=headers)
-        watch = boxlog.HoldWatch(self.root / "router" / "placements.jsonl")
+        watch = self.pool("nebius").book
         self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: True), [self.COMMAND])
         #: its front door killed: the minder's own look at the process lets the box go at once; the placer's at its next
         self.assertEqual(watch.pending("NEBIUS_1", alive=lambda pid: False), [])
