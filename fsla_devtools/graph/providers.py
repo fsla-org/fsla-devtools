@@ -14,7 +14,8 @@ from memory, under the router's lock: no file, no call to its vendor. Each provi
 units' capacities and the steps placed on them, fsla_devtools.graph.queue) and its own health. `on` is called under the
 router's lock too and only updates memory; a provider's slow work runs on threads of its own.
 
-The desk (fsla_devtools.graph.desk) and BuildBuddy (fsla_devtools.graph.buildbuddy) are providers."""
+The desk (fsla_devtools.graph.desk), BuildBuddy (fsla_devtools.graph.buildbuddy) and each provider entry's boxes
+(fsla_devtools.graph.boxpool) are providers."""
 from __future__ import annotations
 
 import time
@@ -31,6 +32,8 @@ DESK, BUILDBUDDY = "desk", "buildbuddy"
 HERE = (DESK, BUILDBUDDY)
 #: how long a key file's row is kept before it is read again
 KEY_SECS = 10
+#: the placed steps' operations an offer lists as queued ahead (the rest as their count)
+QUEUED_LOGGED = 40
 #: a reservation neither placed nor released this long after its quote is let go by the provider's next quote
 QUOTE_TTL_SECS = 5.0
 
@@ -265,8 +268,9 @@ class Provider:
 
     # -- the place, the release, the events ----------------------------------------------------------------------
 
-    def place(self, quote_id: str, held: Reserved) -> None:
-        """The step placed on the unit of one of the quote's offers: its reservation becomes the step's hold."""
+    def place(self, quote_id: str, held: Reserved, offer: Option | None = None, s: Step | None = None) -> None:
+        """The step `s` placed on the unit of one of the quote's offers (`offer`): its reservation becomes the step's
+        hold."""
         self.quotes.pop(quote_id, None)
         self.holds[held.operation] = held
 
@@ -280,19 +284,25 @@ class Provider:
             self.holds.pop(event.operation, None)
 
 
-def build(placed: list[dict], copy_rate: float, now: Callable[[], float] = time.time) -> list[Provider]:
-    """The providers of the router's executors (`router.placed`, the placer's entries): the desk and BuildBuddy, each
-    of its entries' units."""
-    from fsla_devtools.graph import buildbuddy, desk
+def build(placed: list[dict], copy_rate: float, now: Callable[[], float] = time.time, **pool: Any) -> list[Provider]:
+    """The providers of the router's executors (`router.placed`, the placer's entries): the desk, BuildBuddy, and a box
+    pool a provider entry (its instances its units; `pool`: its state folder, its starter and its log), in the entries'
+    order."""
+    from fsla_devtools.graph import boxpool, buildbuddy, desk
 
-    kinds = {DESK: desk.DeskProvider, BUILDBUDDY: buildbuddy.BuildBuddyProvider}
-    out = []
-    for kind, make in kinds.items():
-        mine = [e for e in placed if e["kind"] == kind]
-        if mine:
-            out.append(make(mine, copy_rate, now))
+    kinds: dict[str, list[dict]] = {}
+    for e in placed:
+        kinds.setdefault(e["kind"], []).append(e)
+    out: list[Provider] = []
+    for kind, mine in kinds.items():
+        if kind == DESK:
+            out.append(desk.DeskProvider(mine, copy_rate, now))
+        elif kind == BUILDBUDDY:
+            out.append(buildbuddy.BuildBuddyProvider(mine, copy_rate, now))
+        else:
+            out.append(boxpool.BoxPool(mine, copy_rate, now, **pool))
     return out
 
 
-__all__ = ["BUILDBUDDY", "DESK", "HERE", "KEY_SECS", "QUOTE_TTL_SECS", "Ask", "Option", "Provider", "Quote", "Reserved",
-           "Step", "StepEnded", "build"]
+__all__ = ["BUILDBUDDY", "DESK", "HERE", "KEY_SECS", "QUEUED_LOGGED", "QUOTE_TTL_SECS", "Ask", "Option", "Provider",
+           "Quote", "Reserved", "Step", "StepEnded", "build"]

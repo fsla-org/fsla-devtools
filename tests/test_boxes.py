@@ -26,7 +26,19 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config, pinned
-from fsla_devtools.graph import box_nebius, box_sandbox, boxctl, boxes, boxlog, cache_reach, gpu, platforms, router, spend
+from fsla_devtools.graph import (
+    box_nebius,
+    box_sandbox,
+    boxctl,
+    boxes,
+    boxlog,
+    boxpool,
+    cache_reach,
+    gpu,
+    platforms,
+    router,
+    spend,
+)
 
 IDENT = "NVIDIA H100 80GB HBM3 / 580"
 SHARED = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [],
@@ -1142,12 +1154,11 @@ class Poll(unittest.TestCase):
         self.assertEqual(filled["stopped_keep_secs"], 21600)
 
     def test_a_box_started_for_a_step_with_no_command_is_named_for_the_router_not_a_hand(self):
-        from fsla_devtools.graph import placement
 
-        argv = placement._start_command("modal", 60, None)
-        self.assertEqual(argv[argv.index("--command") + 1], placement.ROUTER_COMMAND)
-        self.assertIn("abc", placement._start_command("modal", 60, None, "abc"))
-        self.assertEqual(boxes.box_name("modal", "s", placement.ROUTER_COMMAND), "fsla-box-modal-s-router")
+        argv = boxpool.start_command("modal", 60, None)
+        self.assertEqual(argv[argv.index("--command") + 1], boxpool.ROUTER_COMMAND)
+        self.assertIn("abc", boxpool.start_command("modal", 60, None, "abc"))
+        self.assertEqual(boxes.box_name("modal", "s", boxpool.ROUTER_COMMAND), "fsla-box-modal-s-router")
 
     def test_a_run_carries_its_command_id_as_a_build_and_a_test_do(self):
         from fsla_devtools.graph import front_door

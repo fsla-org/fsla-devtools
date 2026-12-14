@@ -24,7 +24,19 @@ import fake_agent
 from fake_reach import declared
 
 from fsla_devtools import config
-from fsla_devtools.graph import box_modal, box_nebius, boxctl, boxes, front_door, placement, queue, router, spend
+from fsla_devtools.graph import (
+    box_modal,
+    box_nebius,
+    boxctl,
+    boxes,
+    boxpool,
+    front_door,
+    placement,
+    providers,
+    queue,
+    router,
+    spend,
+)
 
 H100 = {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [], "exec_properties": {"gpu_slots": "1"}}
 #: a box's clock-locked platform (Modal withholds the clock lock) and a quiet host's
@@ -121,7 +133,22 @@ class _Placement(unittest.TestCase):
         with mock.patch.object(boxes, "provider", lambda kind, settings: self.fakes[kind]):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start)
-        self.placer._box = lambda kind: self.states.get(kind, (None, False))
+        self.fake_boxes()
+
+    def held(self, held: placement.Reserved) -> None:
+        """A step placed and not ended, held by the router and by its unit's provider (its queue, its money)."""
+        self.placer.reserved[held.operation] = held
+        self.placer.provider_of[held.scheduler].holds[held.operation] = held
+
+    def pool(self, kind: str):
+        """The box pool of a provider entry."""
+        return next(p for p in self.placer.providers if p.kind == kind)
+
+    def fake_boxes(self) -> None:
+        """Every box pool's boxes read from the test's states (`states`, by instance), never from the router's memory."""
+        for provider in self.placer.providers:
+            if isinstance(provider, boxpool.BoxPool):
+                provider.box = lambda name: self.states.get(name, (None, False))
 
     def start(self, kind, argv, log):
         self.started.append((kind, argv))
@@ -411,8 +438,8 @@ class SecondBox(_Placement):
     def starting_first(self):
         """The first box is not up but its start is under way (ready in 320 s); the second is cold."""
         self.states["nebius"] = (None, False)
-        self.placer.starts["nebius"] = Started()
-        self.placer.ready["nebius"] = self.now + 320.0
+        self.pool("nebius").starts["nebius"] = Started()
+        self.pool("nebius").ready["nebius"] = self.now + 320.0
 
     def test_no_second_box_for_a_queue_no_longer_than_a_start_behind_a_starting_box(self):
         """Blake (2026-12-10): "Your your fixes seem fine". Two cold boxes started together save no start: a 14.9 s queue
@@ -454,7 +481,7 @@ class SecondBox(_Placement):
         for i in range(6):
             self.assertIn(self.clocked(f"c{i}")["scheduler"], {"NEBIUS_1", "NEBIUS_2"})
         self.assertEqual([n for n, _ in self.started], ["nebius-2"], "one start, and no third box")
-        self.assertEqual(set(self.placer.starts), {"nebius-2"})
+        self.assertEqual(set(self.pool("nebius").starts), {"nebius-2"})
 
     def test_a_box_that_cannot_start_faults_only_its_own_steps(self):
         self.clocked("a")
@@ -492,7 +519,7 @@ class SecondBox(_Placement):
 
     def test_each_box_holds_its_entry_s_configured_idle_hold(self):
         self.warm("nebius-2", age=10.0)
-        self.assertEqual([self.placer._hold(self.placer.entries[s]) for s in ("NEBIUS_1", "NEBIUS_2")], [320.0, 320.0])
+        self.assertEqual([self.pool("nebius").hold(self.placer.entries[s]) for s in ("NEBIUS_1", "NEBIUS_2")], [320.0, 320.0])
 
 
 class Objective(_Placement):
@@ -525,14 +552,14 @@ class Objective(_Placement):
 
     def test_a_box_running_a_long_chunk_loses_a_short_step_to_modal(self):
         self.warm("nebius", minutes=720)
-        self.placer.reserved["chunk"] = placement.Reserved("chunk", "NEBIUS_1", "nebius", 1.0, self.now + 40000, 0,
-                                                           slots=4, begin=self.now - 60, end=self.now + 36000)
+        self.held(placement.Reserved("chunk", "NEBIUS_1", "nebius", 1.0, self.now + 40000, 0,
+                                                           slots=4, begin=self.now - 60, end=self.now + 36000))
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
 
     def test_a_box_freeing_its_slot_in_twenty_seconds_keeps_the_step(self):
         self.warm("nebius", minutes=720)
-        self.placer.reserved["almost"] = placement.Reserved("almost", "NEBIUS_1", "nebius", 0.1, self.now + 600, 0,
-                                                            slots=4, begin=self.now - 100, end=self.now + 20)
+        self.held(placement.Reserved("almost", "NEBIUS_1", "nebius", 0.1, self.now + 600, 0,
+                                                            slots=4, begin=self.now - 100, end=self.now + 20))
         self.assertEqual(self.place(), {"scheduler": "NEBIUS_1"})
         [option] = [o for o in self.log()[-1]["options"] if o["scheduler"] == "NEBIUS_1"]
         self.assertEqual(option["queue_wait"], 20.0)
@@ -665,7 +692,7 @@ class Filter(_Placement):
         fault = self.placer.handle({"op": "check", "operation": "op-1", "scheduler": "MODAL_0"}).get("fault", "")
         self.assertIn("exit 75", fault)
         self.assertTrue(self.placer.assess("MODAL_0", 30, "s", 30.0).ok)
-        self.assertNotIn("modal", self.placer.faults)
+        self.assertNotIn("modal", self.pool("modal").faults)
 
     def test_a_box_warm_after_its_failed_start_is_healthy_again(self):
         #: an on-demand start stops at an image this recipe has not prepared (exit 3): the provider is faulted
@@ -697,7 +724,7 @@ class Filter(_Placement):
         self.assertEqual(self.place(operation="op-8", attempt=1, tried=["NEBIUS_1"]), {"scheduler": "MODAL_0"})
         #: faulted (unhealthy) and gone are each left; a tried one is taken where no other is left
         (self.root / "modal.toml").unlink()
-        self.now += placement.KEY_SECS + 1
+        self.now += providers.KEY_SECS + 1
         self.assertEqual(self.place(operation="op-9", attempt=2, tried=["NEBIUS_1", "MODAL_0"]),
                          {"scheduler": "NEBIUS_1"})
 
@@ -831,10 +858,11 @@ class BoxState(_Placement):
     def test_a_provider_with_no_box_is_cold_whatever_another_provider_s_box_is(self):
         from fsla_devtools.graph import gpu
 
-        self.placer._box = placement.Placer._box.__get__(self.placer)
+        for kind in ("modal", "nebius"):
+            del self.pool(kind).box
         gpu.write_state({"kind": "modal", "state": "running", "tunnel": os.getpid(), "box": {"id": "sb"}}, "modal")
-        self.assertEqual(self.placer._box("nebius"), (None, False))
-        self.assertTrue(self.placer._box("modal")[1])
+        self.assertEqual(self.pool("nebius").box("nebius"), (None, False))
+        self.assertTrue(self.pool("modal").box("modal")[1])
 
 
 class Clock(_Placement):
@@ -940,7 +968,7 @@ class Money(_Placement):
         self.fakes["nebius"]._price = 2.0
         said = self.placer.refresh()
         self.assertTrue(any("nebius: price" in line and "2.0" in line for line in said))
-        dph, source = self.placer.prices.get("nebius", self.placer.entries["NEBIUS_1"]["settings"],
+        dph, source = self.pool("nebius").prices.get("nebius", self.placer.entries["NEBIUS_1"]["settings"],
                                              self.fakes["nebius"], self.now)
         self.assertEqual((dph, source.split(",")[0]), (2.0, "the fake's source"))
         self.configure(nebius={"price_dph": 1.25})
@@ -1473,7 +1501,7 @@ class _Desk(_Placement):
         with mock.patch.object(boxes, "provider", lambda kind, settings: self.fakes[kind]):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start, watch=config.file("router"))
-        self.placer._box = lambda kind: self.states.get(kind, (None, False))
+        self.fake_boxes()
 
     def gpu(self, operation: str = "g-1", arch: str = "sm_86", grants: tuple = ("gpu_exclusive",),
             timeout: float = 60.0) -> dict:
@@ -1567,7 +1595,7 @@ class DeskCards(_Desk):
         #: a CPU step placed on the desk, held by the router and by the desk's own queue
         busy = placement.Reserved("cpu", "DESK", "desk", 0.0, self.now + 4000, 0, slots=0, begin=self.now - 60,
                                   end=self.now + 300, cpu=1)
-        self.placer.reserved["cpu"] = self.placer.provider_of["DESK"].holds["cpu"] = busy
+        self.held(busy)
         self.gpu(operation="g-3", grants=("gpu_exclusive", "host_quiet"))
         desk = self.option("DESK")
         self.assertTrue(desk["ok"], desk["why"])
@@ -1651,7 +1679,7 @@ class DeskCards(_Desk):
         with mock.patch.object(boxes, "provider", lambda kind, settings: self.fakes[kind]):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start)
-        self.placer._box = lambda kind: self.states.get(kind, (None, False))
+        self.fake_boxes()
         self.assertEqual(self.placer.entries["DESK"]["capacities"]["memory"], 24)
 
         def step(operation, memory):
@@ -1693,7 +1721,7 @@ class MarginalMoney(_Placement):
         self.assertAlmostEqual(option.extends, 100.0)
         self.assertAlmostEqual(option.money, option.price_dph / 3600 * 100.0)
         #: a box whose idle end has passed ends now: the step extends it by its run and the hold after it
-        self.placer.last_end["nebius"] = self.now - 1000
+        self.pool("nebius").last_end["nebius"] = self.now - 1000
         self.assertAlmostEqual(self.placer.assess("NEBIUS_1", 600, "step-op-1", 30.0).extends, 400.0)
 
 
@@ -1755,7 +1783,7 @@ class CpuWork(_Placement):
         with mock.patch.object(boxes, "provider", lambda kind, settings: self.fakes[kind]):
             self.placer = placement.Placer(router.settings(), self.root / "router", now=lambda: self.now,
                                            starter=self.start)
-        self.placer._box = lambda kind: self.states.get(kind, (None, False))
+        self.fake_boxes()
 
     def cpu(self, operation: str = "c-1", absent: dict | None = None, timeout: float = 0.0, **more) -> dict:
         return self.placer.handle({"op": "place", "operation": operation, "candidates": ["DESK", "BUILDBUDDY",
@@ -1975,8 +2003,8 @@ class QuietHost(_Placement):
         self.warm("nebius", minutes=720)
         self.warm("modal", minutes=720)
         #: the box runs a step for ten more minutes, using one of its four slots: a quiet step there waits its drain
-        self.placer.reserved["busy"] = placement.Reserved("busy", "NEBIUS_1", "nebius", 0.1, self.now + 4000, 0,
-                                                          slots=1, begin=self.now - 60, end=self.now + 600)
+        self.held(placement.Reserved("busy", "NEBIUS_1", "nebius", 0.1, self.now + 4000, 0,
+                                                          slots=1, begin=self.now - 60, end=self.now + 600))
         self.assertEqual(self.quiet(), {"scheduler": "MODAL_0"})
         [nebius] = [o for o in Objective.log(self)[-1]["options"] if o["scheduler"] == "NEBIUS_1"]
         self.assertEqual(nebius["queue_wait"], 600.0)
@@ -2004,7 +2032,7 @@ class StartKinds(unittest.TestCase):
     def placer(self, kind, state, rebuild, start_secs=None):
         settings = boxes.filled(boxes.schemas()[kind], {"start_secs": start_secs} if start_secs else {})
         with mock.patch("fsla_devtools.graph.gpu.rebuild_owed", return_value=rebuild):
-            return placement.Placer._start_estimate({"kind": kind, "settings": settings}, state)
+            return boxpool.BoxPool.start_estimate({"kind": kind, "settings": settings}, state)
 
     def test_the_resume_the_create_and_the_rebuild_are_priced_apart_and_the_rebuild_where_it_would_be_triggered(self):
         kinds = {"create": 200, "resume": 100, "rebuild": 500}

@@ -74,7 +74,7 @@ worktree's own included -- does two things and no more:
   (`router.PROTOCOLS`), by name; no check anywhere compares a repository's devtools to the router's.
 
 The router alone starts, stops and minds the boxes and their providers: the placer starts a box inside the router (a thread
-of its own process, the router's code: `placement.Placer._spawn`, `boxctl.run_op`), and a box's start never starts the router (it ran the front
+of its own process, the router's code: `boxpool.BoxPool.spawn`, `boxctl.run_op`), and a box's start never starts the router (it ran the front
 door's hand-off inside the router, and once restarted the router from inside itself). The hand-off's mark
 (`router.OWNER_RUN`: the owner it handed to) is its one child's: that child's `ensure` takes it out of its environment
 as it reads it and every process the router starts gets `router.service_env`, so nothing the router starts inherits it
