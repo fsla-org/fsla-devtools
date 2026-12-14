@@ -57,7 +57,10 @@ guide the tree does not hold, an id two docs carry, and a glob of the repository
 
 **The rules hook**, `python -m fsla_devtools.rules hook` (the call on stdin): on ANY tool call that references a path of the
 repository, every rule and spec whose globs match it is put in the agent's context in full -- the statement, the
-enforcement, the guide, the body -- once a session and agent. A call references a path only where the call USES IT AS A PARAMETER
+enforcement, the guide, the body -- once a session and agent. To a SUBAGENT (a call that carries an `agent_id`; its context is
+small) each doc is ONE LINE instead, `<kind> <id>: <statement> (<path of the doc>)` (the line `for` prints, plus the path), under a
+one-line header saying the full text is at each path and is read where the line is relevant to the change; a doc whose line was
+shown is marked shown for that agent. The main thread (no `agent_id`) gets the full text. A call references a path only where the call USES IT AS A PARAMETER
 (`fsla_devtools.hooks.dispatcher.referenced`): a tool field whose job is to name a path (a Read's, an Edit's or a NotebookEdit's
 `file_path` or `notebook_path`, a Grep's `path` and `glob`, a Glob's `pattern`); in a Bash command an argument of a command, a
 redirection's target, a `cd` / `pushd` / `git -C` directory (`cd dir && tool file` takes both against the call's directory). The
@@ -159,3 +162,6 @@ Blake (2026-12-01): "ok then we dont need a parallel tree, we can just have like
 
 Blake (2026-12-09), on the GPU reference put in the agent's context as pages when kernel work starts, "the whole layers
 built up": "can we split it into atomic sections and inject each" and "can our hooks coordinate".
+
+Blake (2026-12-13), after five agents ran out of context on injected rule text (an agent could receive some 390 KB, 100k tokens,
+because wide globs make nearly every doc apply to a layout change): "ok to inject the one line for sub agents".
