@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Collection
@@ -70,6 +71,9 @@ SETTINGS = {
     "key_file": Setting("path", None, "the CLI profile's credentials file (its own config; checked by existence and "
                         "mode, never read here)"),
     "image": Setting("str", None, "the image family the box boots from, the project's own (the prepared image)"),
+    "base_image": Setting("str", "ubuntu24.04-cuda13.0", "the provider's public image family a create boots from where the "
+                          "project lists no image of `image` yet (its driver serves Hopper and Blackwell): the start "
+                          "prepares that box and saves it as `image`"),
     "policy": Setting("str", None, "the spot pricing policy's id (its cap is `max_dph`)"),
     "profile": Setting("str", None, "the CLI profile the calls act as"),
     "project": Setting("str", None, "the project (its id) the box, its disk and the images live in"),
@@ -187,6 +191,12 @@ class Nebius:
         code, out, _ = self.cli("compute", kind, "list", "--parent-id", self.s["project"], "--format", "json",
                                 timeout=120)
         return as_json(out).get("items", []) if code == 0 else None
+
+    def has_image(self, family: str) -> bool:
+        """Whether the project lists an image of `family`; a listing that fails says yes (the create then names the family
+        and fails as it did)."""
+        items = self._list("image")
+        return items is None or any(i.get("spec", {}).get("image_family") == family for i in items)
 
     def listing(self) -> list[dict] | None:
         """The instances the project lists, each `{"id", "name", "state", "labels", "created"}` (the router's poll), or
@@ -330,13 +340,18 @@ class Nebius:
         public = Path(self.s["ssh_key"] + ".pub").read_text().strip()
         started = time.time()
         marked = ["--labels", label_arg({**labels, END_LABEL: str(int(started + minutes * 60))})] if labels else []
+        family, parent = image, ["--boot-disk-managed-disk-source-image-family-parent-id", self.s["project"]]
+        if not self.has_image(image):
+            #: the project lists no image of the family (a new project): the box boots from the provider's public image,
+            #: with no parent id, and the start's refresh prepares it and saves it as `image`
+            family, parent = self.s["base_image"], []
+            print(f"nebius: the project has no image of family {image}: booting from the public {family}", file=sys.stderr)
         code, out, err = self.cli(
             "compute", "instance", "create", "--parent-id", self.s["project"], "--name", name,
             "--resources-platform", self.s["platform"], "--resources-preset", self.s["preset"],
             "--boot-disk-managed-disk-name", f"{name}-boot", "--boot-disk-managed-disk-type", "network_ssd",
             "--boot-disk-managed-disk-size-gibibytes", str(self.s["disk_gib"]),
-            "--boot-disk-managed-disk-source-image-family-image-family", image,
-            "--boot-disk-managed-disk-source-image-family-parent-id", self.s["project"],
+            "--boot-disk-managed-disk-source-image-family-image-family", family, *parent,
             "--boot-disk-attach-mode", "READ_WRITE",
             "--network-interfaces", json.dumps([{"name": "eth0", "ip_address": {}, "public_ip_address": {},
                                                  "subnet_id": self.s["subnet"]}]),

@@ -31,6 +31,7 @@ which the router holds to the provider's schema (`box_nebius.SETTINGS`; `samples
 |---|---|
 | `key_file`, `profile` | the CLI profile's credentials file (checked by existence and mode, never read) and the profile the calls act as |
 | `image`, `policy`, `project`, `subnet` | the image family the box boots from (the project's own: the prepared image), the spot pricing policy, where the box lives |
+| `base_image` | the provider's public image family (`ubuntu24.04-cuda13.0` by default: its driver serves Hopper and Blackwell) a create boots from, with no family parent id, where the project lists no image of `image`; the start then prepares that box and saves it as the family's first image (`gpu.refreshed`), so a pool in a new project starts once from it |
 | `spend_cap_usd`, `log` | the provider's spend ever, before tax, it may reach ([the spend](#budget): every provider's; none refuses every start) and the API log |
 | `idle_secs`, `start_secs` | every provider's constants, tuned in its entry: the idle hold (a Nebius box's 122 s by default) and the seconds each kind of its start takes from the ask to its first step (`{"create": 133, "resume": 122, "rebuild": 374}` by default, a kind it names replacing the default's): the idle hold, below |
 | `stopped_keep_secs` | every provider's: how long its last box stays stopped before the router ends it (21600 s): [the scaler's down](#stopped-lifetime) |
