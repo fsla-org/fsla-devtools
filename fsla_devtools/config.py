@@ -41,8 +41,9 @@ class Key:
 
 
 #: THE CARDS' DEFAULT LEVELS (`clock.levels`' default): the desk's RTX 3080 Ti at the 1665 MHz it holds under the carry's
-#: power (fsla's docs/internals/common/sm_clock.md), the H100 SXM at its 1980 MHz maximum (to be proven on a box)
-LEVELS = {"NVIDIA GeForce RTX 3080 Ti": 1665, "NVIDIA H100 80GB HBM3": 1980}
+#: power (fsla's docs/internals/common/sm_clock.md), the H100 SXM at its 1980 MHz maximum (to be proven on a box), the B200
+#: at its 1965 MHz maximum (read on a box 2026-12-13: `nvidia-smi`, driver 580.196.07)
+LEVELS = {"NVIDIA GeForce RTX 3080 Ti": 1665, "NVIDIA H100 80GB HBM3": 1980, "NVIDIA B200": 1965}
 
 #: THE LOCAL-ONLY ROUTER (Blake, 2026-11-29: the default machine config is local-only, the desk's worker alone, no
 #: accounts): one cache tier on this machine and the desk running Bazel's host platform's actions (and its cards' steps)

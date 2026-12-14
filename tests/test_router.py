@@ -708,7 +708,7 @@ class Samples(unittest.TestCase):
         self.assertEqual([(p["kind"], p["scheduler"], [x["name"] for x in p["platforms"]]) for p in pools],
                          [("nebius", "NEBIUS_0", ["h100", "h100_exclusive"]),
                           ("nebius", "NEBIUS_1", ["h100", "h100_exclusive"]),
-                          ("nebius-b200", "NEBIUS-B200_2", ["b200", "b200_exclusive"])])
+                          ("nebius-b200", "NEBIUS-B200_2", ["b200", "b200_exclusive", "b200_clock"])])
         self.assertEqual([p["reach"]["own"] for p in pools], [["disk"]] * 3)
         self.assertEqual({p["kind"]: router.vendor_of({p["kind"]: p["settings"]}) for p in pools},
                          {"nebius": "nebius", "nebius-b200": "nebius"})
@@ -716,6 +716,10 @@ class Samples(unittest.TestCase):
         b200 = [r for r in routes if r["match"].get("gpu_arch") == "sm_100a"]
         self.assertEqual({tuple(r["place"]) for r in b200}, {("NEBIUS-B200_2",)})
         self.assertEqual({r["match"]["gpu_card"] for r in b200}, {"b200"})
+        locked = [r for r in b200 if r["match"].get("gpu_clock_lock") == "granted"]
+        self.assertEqual(len(locked), 1)
+        self.assertEqual({r["match"].get("gpu_exclusive") for r in locked}, {"granted"})
+        self.assertEqual(config.LEVELS["NVIDIA B200"], 1965)
 
 
 class Pools(unittest.TestCase):
