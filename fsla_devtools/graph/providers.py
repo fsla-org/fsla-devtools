@@ -70,6 +70,13 @@ class Step:
     #: it JOINS its affinity group's box, where earlier members of the group are placed or finished: its worst case adds
     #: no money of its own (the group's first member held it; the box's end, its start's cap, bounds the group's cost)
     joins: bool = False
+    #: WHAT BAZEL NAMES IT (the fork's place request, from Bazel's `RequestMetadata`; "" from a fork that sends none):
+    #: its history's keys (`placement.History.keys`)
+    mnemonic: str = ""
+    target: str = ""
+    configuration: str = ""
+    #: its expected run on each candidate and where that came from (`placement.History.expected_all`, once a place)
+    expected: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -105,6 +112,9 @@ class Option:
     #: a warm box: how long the step extends its life past its idle end (the marginal money's seconds)
     extends: float = 0.0
     expected: float = 0.0
+    #: the level the expected run came from (`History.expected_all`): `digest`, `target`, `mnemonic`, `program`, another
+    #: executor's scaled, or its timeout
+    expected_from: str = ""
     price_dph: float = 0.0
     price_source: str = ""
     worst: float = 0.0
@@ -140,8 +150,13 @@ class Reserved:
     cut_at: float = 0.0
     #: its exec properties, its needs: what a routing bug names (`Placer.done`)
     properties: dict = field(default_factory=dict)
-    #: its program, its run's class among its executor's CPU steps (`program_class`)
+    #: its program, and what Bazel names the step (its mnemonic, its target, its configuration) and its memory need, MB:
+    #: its row of the steps' history when it ends (`History.record`)
     program: str = ""
+    mnemonic: str = ""
+    target: str = ""
+    configuration: str = ""
+    memory_mb: int | None = None
     #: its Bazel client's front door process (`PID_HEADER`), 0 where none was named: the hold goes with it; its command
     pid: int = 0
     command: str = ""
@@ -160,6 +175,8 @@ class Ask:
     step: Step
     units: tuple[str, ...]
     expected: dict[str, float]
+    #: where each unit's expected run came from (`Option.expected_from`)
+    expected_from: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -320,6 +337,7 @@ class Provider:
         out.absent_bytes = int(lacking.get("bytes") or 0)
         out.transfer = out.absent_bytes / (self.copy_rate * 1e6)
         out.expected = ask.expected[unit]
+        out.expected_from = ask.expected_from.get(unit, "")
         return self.price(entry, s, out)
 
     def refuses(self, entry: dict, s: Step) -> str | None:

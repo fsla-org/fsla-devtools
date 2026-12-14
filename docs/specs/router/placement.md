@@ -19,7 +19,9 @@ at 0, and GPU work a card of it serves at 0: [the desk's worker](router.md#the-d
 limit, never a hard stop: past it a gigabyte of the cache's transfer is priced at the plan's price and the step still runs), **each provider's box** (its GPU
 platforms, and CPU work where its entry serves `"host"`, only on a box already up). For each step the fork first
 **surveys** every candidate's reach (one walk of the step's inputs, each store asked once, nearest first: per
-candidate the blobs and bytes its reads lack, `absent` in the place request, and the program the step runs), then:
+candidate the blobs and bytes its reads lack, `absent` in the place request, and the program the step runs) and names
+what the step is, as Bazel's `RequestMetadata` on its Execute says (`mnemonic`, `target` and `configuration` in the place
+request: the action's mnemonic, its target's label, its configuration's id; null where the client sent none), then:
 
 1. **the filter**: the executors that run its kind of work (CPU work: Bazel's host platform's actions and a test's XML
    spawn; a GPU step its needs: every entry listing its platform) and its needs (a quiet host, `host_quiet`, only a
@@ -53,11 +55,9 @@ candidate the blobs and bytes its reads lack, `absent` in the place request, and
    there; 0 where they are free; a step placed and not ended past its expected end still holds its slots, queued
    again for its run behind the others), the start's wait (0 on a warm worker, else its provider entry's configured seconds of the start it would make -- a Nebius resume, a create, one that rebuilds the image, a Modal sandbox's create: `start_secs`, [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
    **the data movement** (the bytes its reads lack, which the presence rule copies first, at `cache_reach.copy_rate`)
-   and the expected run (the step's recorded durations' median, by its command's digest, else for CPU work the recent
-   CPU steps' median of its program on that executor (a test's `test-setup.sh`, `python3`, `gcc`), else of every
-   program there -- the desk's docker start is not BuildBuddy's -- else its own runs on any executor, else every
-   executor's recent CPU steps; for GPU work the recent GPU steps' median, never past the step's timeout, so a warm box's queue is what its steps take; else its
-   timeout, the default only with no run recorded) -- plus **the money, marginal**: the desk 0; BuildBuddy its plan's price of
+   and **the expected run** ([the steps' history](#the-steps-history): per executor, the median of the first level
+   with enough recent runs there -- the exact command's digest, the target and its mnemonic, the mnemonic, the program
+   -- a comparison's executors on one level, else its timeout) -- plus **the money, marginal**: the desk 0; BuildBuddy its plan's price of
    the run and of the copy's transfer; a box already up only the time the step extends its life -- its
    idle end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
    ends, else its last step's end, plus its idle hold, never before now), each within its cap: a step inside the idle
@@ -90,9 +90,34 @@ route's first candidate), else on a box already up, never starting one; an execu
 
 **Fast enough for every action** (the budget, before the code: the placer's answer at most 2 ms at the median and 10 ms
 at the 99th percentile, the survey beyond the presence check at most 5 ms and 50 ms): the placer reads no file on
-the dispatch path (the boxes and the spend are the router's memory, a key file's row read every 10 s), keeps
-the steps' durations in memory (`router/steps.json` written at most every 5 s); the fork
-logs each placement's `survey_us` and `placer_us`.
+the dispatch path (the boxes and the spend are the router's memory, a key file's row read every 10 s) and queries no
+database: the steps' estimates are its memory, loaded after each rebuild ([the steps' history](#the-steps-history)); the
+fork logs each placement's `survey_us` and `placer_us`.
+
+<a id="the-steps-history"></a>**The steps' history** (Blake, 2026-12-13: "I prefer a real database, sqlite seems fine";
+on taking, per executor, the most specific key with enough samples: "This sounds good"). It is the `steps` table of the
+router's database (`fsla_devtools.graph.routerdb`, `router/router.db` in the router's state directory, WAL mode),
+append-only, a row a finished attempt the placer heard end with a result, a timeout or its box's end (`Placer.done`):
+its mnemonic, target and configuration (from the place request), its command's digest, its program's name, its
+executor, its seconds on its worker (the fork's `duration_s`, the sample), its command's own and its staging's seconds
+(`run_s`, `staging_s` of the fork's `done`), its memory need, its outcome, whether its box's end cut it and when. The
+placer's process is its one writer: a `done` queues the row in memory and the upkeep thread writes the rows and REBUILDS
+THE ESTIMATES every `HISTORY_WRITE_SECS` (5 s; `History.flush`) -- the `estimates` table, SQLite having no
+materialized view: one row a (level, key, executor) with its median (window functions: the middle row of each group)
+and its count over the recent window (`routerdb.WINDOW_SECS`, three days), and a `cut` row a step with its longest run
+its box's end killed -- then loads it into the placer's memory. THE LOOKUP (`History.expected_all`), per executor: the
+first level with `routerdb.MIN_SAMPLES` (three) recent runs there -- the exact command's digest; the target and its
+mnemonic; the mnemonic; the program's name (`test-setup.sh`, `python3`, `gcc`) -- else the step's timeout. A
+comparison never sets a fine key against a coarse one: its executors use the most specific level all of them have,
+else the most specific level any has, an executor without it taking another's estimate scaled by the two executors'
+ratio at the mnemonic level where both have it (unscaled where they do not). An estimate of a level other than the
+step's own digest is never past its timeout; a run its box's end cut is a bound from below, never a sample (its
+expected run at least `CUT_GROWTH` times that run, at most its timeout). A place request with no mnemonic or target (a
+fork before 1.9.0-fsla.12) is looked up by its digest and its program. Every queue the placer models -- the desk's
+slots and memory, each card's, a box's -- is the expected runs of the steps placed on it, so ten queued compiles count as
+their median minutes, not a program's seconds. Each place line logs each option's `expected` and `expected_from`
+(the level, another executor's scaled, or its timeout), and the step's `mnemonic` and `target`. The JSON history of
+before (`router/steps.json`) is read once into rows (by digest alone) where the table is empty, and left as a file.
 
 One command's time value is the front door's `--gpu_urgency_dph=batch` (0: the cheapest money alone) or
 `--gpu_urgency_dph=<dollars an hour>`, carried as a request header (`--remote_exec_header=x-fsla-time-value=...`, dollars an hour), never an
@@ -137,8 +162,8 @@ the clients are due a look (`CLIENT_LOOK_SECS`), and a place record lists the la
 ahead and their count, not every one: a place costs 0.2 ms at 100 steps in flight and at 3,000, and the 2,900-place burst
 answers in 3.3 s, the slowest place 92 ms. **Nothing slow runs under the lock or on a request**: the providers' prices
 are the refresh thread's (`Placer.refresh`) and their reports of their spend the box controller's ([the spend](gpu-boxes.md#budget)), the steps'
-durations are written by the upkeep thread every `HISTORY_WRITE_SECS` from a snapshot (`History.flush`: 90 ms of the 2.5 MB file, no
-longer under the lock). A client gone before its answer (`BrokenPipeError`, a closed socket) is counted and said once
+history is written and its estimates rebuilt by the upkeep thread every `HISTORY_WRITE_SECS` (`History.flush`, under no
+lock a place takes). A client gone before its answer (`BrokenPipeError`, a closed socket) is counted and said once
 (`Placer.client_left`), never a traceback a request. Tests (`tests/test_placement.py`, `Burst`): a burst answers every
 place inside the client's 10 s; a price read and a history write that hang delay no place.
 
