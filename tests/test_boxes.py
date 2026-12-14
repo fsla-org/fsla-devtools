@@ -945,6 +945,22 @@ class NebiusCli(_Box):
         self.state({"instance": {"vm-1": {"metadata": {"id": "vm-1"}}}})
         self.assertFalse(self.nebius.absent("instance", "vm-1"))
 
+    def test_a_create_with_no_family_image_boots_from_the_base_with_no_parent_id(self):
+        with mock.patch.object(box_nebius, "arm_watchdog", return_value=1):
+            self.nebius.start("fsla-box", 20)
+        create = [c for c in (self.dir / "calls.txt").read_text().splitlines() if "instance create" in c][0]
+        self.assertIn("source-image-family-image-family ubuntu24.04-cuda13.0", create)
+        self.assertNotIn("source-image-family-parent-id", create)
+
+    def test_a_create_with_a_family_image_boots_from_the_project_s_family(self):
+        self.state({"image": {"img-1": {"metadata": {"id": "img-1", "name": "fsla-box-x"},
+                                        "spec": {"image_family": "fsla-box"}}}})
+        with mock.patch.object(box_nebius, "arm_watchdog", return_value=1):
+            self.nebius.start("fsla-box", 20)
+        create = [c for c in (self.dir / "calls.txt").read_text().splitlines() if "instance create" in c][0]
+        self.assertIn("source-image-family-image-family fsla-box ", create + " ")
+        self.assertIn("source-image-family-parent-id project-1", create)
+
     def test_start_arms_the_watchdog_and_destroy_repeats_until_both_reads_agree(self):
         with mock.patch.object(box_nebius, "arm_watchdog", return_value=4242) as dog:
             box = self.nebius.start("fsla-box", 20)
