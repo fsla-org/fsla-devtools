@@ -198,6 +198,8 @@ class StepEnded:
     unit: str
     outcome: str
     released: str | None = None
+    #: when the unit's worker began it (the fork's `done`: `worker_start_at`, epoch seconds), else None
+    worker_start_at: float | None = None
 
 
 @dataclass(frozen=True)

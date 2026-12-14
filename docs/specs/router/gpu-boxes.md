@@ -266,8 +266,16 @@ serve ([the machine scheduler](scheduler.md#the-machine-scheduler), `boxlog.Plan
 left of its life and money covers one more hold, the box's own guard -- a sandbox's too -- a lease one hold past its
 idle time, renewed by the minder; once none is left to run, or the command ends, the keep ends at once and the hold
 after the box's last step is the one asked, as above.
-**What the placer prices a start at**: its entry's `start_secs` of the start it would make (`boxes.start_secs`,
-`boxpool.BoxPool.start_estimate`), both its wait and its billed part -- a resume of a stopped box (`resume`), a create
+**What the placer prices a start at** (Blake, 2026-12-13: "With proper state management I'm ok to bring back tracking
+cold start times as long as it's done reliably and correctly"): the pool's own starts of the kind it would make, the
+median of the last five complete rows of the router's database's `cold_starts` of that kind under the present worker
+release (`boxpool.COLD_LAST`; the wait from the ask to the first step's own worker start, the billed part from the box
+RUNNING to it; `boxpool.cold_load`, the refresh thread's, a placement reading memory), and under three such rows
+(`boxpool.COLD_MIN`) its entry's `start_secs` of that kind (`boxes.start_secs`, `boxpool.BoxPool.start_estimate`). A
+row is a start (`gpu.start`: its pool, instance, box, kind, the NativeLink release pinned, asked, billing began, worker
+ready, outcome), its first step filled by the pool when a step of its unit ends with the fork's `worker_start_at`; a
+start that failed, was preempted or whose box stopped or ended before a step keeps no first step and is never priced,
+and the poll writes no row. The kinds of start -- a resume of a stopped box (`resume`), a create
 (`create`), and a create or resume that REBUILDS the image first (`rebuild`: `gpu.refreshed` re-prepares and saves it),
 each its provider's default where the entry names none (`box_nebius.START_SECS`: a create 133 s, a resume 122 s, a
 rebuild 374 s; `box_modal.START_SECS`: a sandbox's create 130 s; measured on 2026-12-10 as the idle hold's defaults

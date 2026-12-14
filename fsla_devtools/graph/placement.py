@@ -270,6 +270,13 @@ class Group:
     finished: dict = field(default_factory=dict)
 
 
+def _float(value: object) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _pid(text: object) -> int:
     """A client's process id from its header, 0 where it names none."""
     try:
@@ -1368,7 +1375,8 @@ class Placer:
         entry = self.entries.get(request.get("scheduler"))
         if entry is not None:
             #: its unit's provider lets its hold go and notes the unit's last step's end
-            self._tell(StepEnded(operation, entry["scheduler"], str(request.get("outcome") or "")))
+            self._tell(StepEnded(operation, entry["scheduler"], str(request.get("outcome") or ""),
+                                 worker_start_at=_float(request.get("worker_start_at"))))
         digest = request.get("command_digest") or ""
         if request.get("outcome") == "fault" and digest and NO_STORE_UP not in str(request.get("error") or ""):
             kept = self.step_faults.setdefault(digest, [])

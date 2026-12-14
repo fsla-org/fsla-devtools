@@ -53,7 +53,7 @@ request: the action's mnemonic, its target's label, its configuration's id; null
    a step asking the card to itself -- and on the desk's worker its memory, CPU and GPU steps alike, counted like slots
    in 256 MiB units of its one part, by the expected ends of the steps placed
    there; 0 where they are free; a step placed and not ended past its expected end still holds its slots, queued
-   again for its run behind the others), the start's wait (0 on a warm worker, else its provider entry's configured seconds of the start it would make -- a Nebius resume, a create, one that rebuilds the image, a Modal sandbox's create: `start_secs`, [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
+   again for its run behind the others), the start's wait (0 on a warm worker, else the start it would make -- a Nebius resume, a create, one that rebuilds the image, a Modal sandbox's create -- at the median of the pool's last five complete starts of that kind under the present release, its entry's configured `start_secs` under three: [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
    **the data movement** (the bytes its reads lack, which the presence rule copies first, at `cache_reach.copy_rate`)
    and **the expected run** ([the steps' history](#the-steps-history): per executor, the median of the first level
    with enough recent runs there -- the exact command's digest, the target and its mnemonic, the mnemonic, the program
@@ -62,7 +62,7 @@ request: the action's mnemonic, its target's label, its configuration's id; null
    idle end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
    ends, else its last step's end, plus its idle hold, never before now), each within its cap: a step inside the idle
    window still moves the end, since the minder restarts the hold after it -- at its price; a cold
-   one its start (its configured seconds) and the run, at its price
+   one its start (as above) and the run, at its price
    (`price()`, each provider's own, Modal's included: its monthly credits are spend like any other); the smallest wins,
    ties to the routes' order (the desk, BuildBuddy, then the machine config's). A provider that must start is started
    on demand for a GPU step (`bazel --gpu --provider KIND start --for-secs <timeout>`, in the router's process; its log
@@ -181,7 +181,9 @@ ever, read in the background, and the router's session log beside it ([the spend
 ## Why
 
 Blake (2026-12-10): "any constants of the provider is part of its configuration we need to tune properly"; "why
-measure things". A start is priced at its provider entry's configured seconds.
+measure things"; then (2026-12-13): "With proper state management I'm ok to bring back tracking cold start times as long
+as it's done reliably and correctly". A start is priced at its pool's measured starts of its kind, its entry's
+configured seconds until three are complete.
 
 Blake (2026-12-10), on the fixes to the router's box names, each provider's start priced from its own kind and no second box for a short queue behind a starting box: "Your your fixes seem fine".
 

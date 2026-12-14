@@ -1251,18 +1251,33 @@ def start(minutes: int | None, kind: str | None = None, for_secs: int | None = N
           pid: int | None = None, idle_hold: int | None = None) -> int:
     """`_start_once`, a spot preemption under it retried at once (`PREEMPT_RETRIES`); one that outlasts the retries exits
     `boxes.PREEMPTED_EXIT`, which the placer holds no provider unhealthy for (a preemption is no fault)."""
+    from fsla_devtools.graph import boxpool
+
     fresh = False
     for attempt in range(PREEMPT_RETRIES + 1):
+        #: THE START'S ROW (`boxpool.cold_begin`, made where the start asks a box), its outcome written at its end
+        _COLD.row = None
         try:
-            return _start_once(minutes, kind, for_secs, command, pid, idle_hold, new_box=fresh)
+            code = _start_once(minutes, kind, for_secs, command, pid, idle_hold, new_box=fresh)
         except boxes.Preempted as gone:
+            boxpool.cold_finish(_COLD.row, "preempted")
             print(f"gpu: preempted (attempt {attempt + 1} of {PREEMPT_RETRIES + 1}): {gone}", file=sys.stderr)
             if attempt == PREEMPT_RETRIES:
                 raise
             fresh = gone.capacity
             print("gpu: " + ("a new box (the resume was refused for capacity)" if fresh else "resuming it at once"),
                   file=sys.stderr)
+            continue
+        except BaseException as failed:
+            boxpool.cold_finish(_COLD.row, f"failed: {failed}"[:300])
+            raise
+        boxpool.cold_finish(_COLD.row, f"exit {code}" if code else "no worker registered")
+        return code
     return 1
+
+
+#: the start under way in this thread's row of `cold_starts` (`start`, `_start_once`)
+_COLD = threading.local()
 
 
 def listed_box(provider: object, kind: str, settings: dict, name: str, names: list[str],
@@ -1317,6 +1332,8 @@ def listed_box(provider: object, kind: str, settings: dict, name: str, names: li
 
 def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | None = None, command: str | None = None,
                 pid: int | None = None, idle_hold: int | None = None, new_box: bool = False) -> int:
+    from fsla_devtools.graph import boxpool
+
     asked = time.time()
     #: THE STARTING COMMAND's id (`--command`, which the router's placer passes: `placement.COMMAND_HEADER`) and its
     #: process: in the box's name (`boxes.box_name`) and the router's box log (`boxlog`); none owns the box
@@ -1393,6 +1410,8 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
             worst = worst_minutes(provider, settings, minutes, for_secs, resume=True, rebuild=rebuild_owed(entry, state))
             spend.refuse(kind, settings, provider.cost(worst, worst))
             cold_now = True
+            _COLD.row = boxpool.cold_begin(kind, name, boxes.start_secs(settings, True, rebuild_owed(entry, state))[1],
+                                           asked)
             box = provider.resume(boxes.Box.from_json(state["box"]))
             state["state"], state["box"] = "running", box.to_json()
             state["command"] = command
@@ -1400,6 +1419,8 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         else:
             spend.refuse(kind, settings, provider.cost(worst, worst))
             cold_now = True
+            _COLD.row = boxpool.cold_begin(kind, name, boxes.start_secs(settings, False, rebuild_owed(entry, state))[1],
+                                           asked)
             #: a provider whose box holds the providers' key itself (`key_env`) is handed the key file's path
             provider.direct = entry.get("buildbuddy")
             try:
@@ -1422,6 +1443,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         write_state(state, name)
         #: RUNNING: its billing begins, and its session (`spend.LOG`) with it
         _session(kind, name, provider, box, "running")
+        boxpool.cold_mark(getattr(_COLD, "row", None), box=box.id, billing_began=time.time())
         boxlog.event("start", kind, box.id, box.name, command=command, pid=pid, minutes=minutes,
                      resumed=resumed)
         print(f"gpu: {kind} box {box.id} ({box.name}) at {box.address}: about ${provider.cost(worst, worst):.2f} at "
@@ -1511,6 +1533,7 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         else:
             _mark(state, "worker registered")
             boxlog.event("ready", kind, box.id, box.name)
+            boxpool.cold_mark(getattr(_COLD, "row", None), ready=time.time(), outcome="up")
             state["registered_at"] = time.time()
         write_state(state, name)
         _arm_minder(name)
@@ -1646,8 +1669,12 @@ def destroy(kind: str | None = None, *, expired: str | None = None, found: dict 
 def _session(kind: str, name: str, provider: object, box: boxes.Box, what: str) -> None:
     """Box `box` of instance `name` reads `what` (`running`, `stopped`) from now: its session in the session log
     (`spend.LOG`), at the provider's price of a running hour, or of a stopped one."""
+    from fsla_devtools.graph import boxpool
+
     running, stopped, source = spend.rates(provider)
     spend.LOG.begin(kind, name, box.id, box.name, what, running if what == "running" else stopped, source)
+    if what == "stopped":
+        boxpool.cold_ended(box.id)
 
 
 def _end_session(kind: str, provider: object, state: dict, box: boxes.Box, gone: bool,
@@ -1659,8 +1686,11 @@ def _end_session(kind: str, provider: object, state: dict, box: boxes.Box, gone:
     if getattr(provider, "ends_at_cap", False) and state.get("minutes"):
         #: a box its provider ends at the cap (Modal's sandbox) ran no longer than the cap, however late its end is seen
         minutes, running = min(minutes, state["minutes"] + 1), min(running, state["minutes"] + 1)
+    from fsla_devtools.graph import boxpool
+
     dollars = provider.cost(running, minutes)
     spend.LOG.end(box.id, why)
+    boxpool.cold_ended(box.id)
     boxlog.event("end", kind, box.id, box.name, minutes=round(minutes, 1), running_minutes=round(running, 1),
                  dollars=dollars, gone=gone, **({"by": "stopped_expiry", "reason": state["destroyed_for"]}
                                                  if state.get("destroyed_for") else {}))

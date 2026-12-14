@@ -17,6 +17,7 @@ finds its tunnel closed says so the same way (`box_changed`). So `gpu.start`'s s
 preemption and the minder's stop each reach the router as the memory write they make."""
 from __future__ import annotations
 
+import sqlite3
 import sys
 import threading
 import time
@@ -118,6 +119,11 @@ class BoxPool(Provider):
         self.book.on(event)
         if isinstance(event, StepEnded) and event.unit in self.entries:
             self.last_end[self.entries[event.unit]["name"]] = self.now()
+            if event.worker_start_at:
+                #: THE FIRST STEP OF ITS UNIT'S LAST START (its row of `cold_starts`), off the router's lock
+                threading.Thread(target=cold_first_step, args=(self.entries[event.unit]["name"],
+                                                               float(event.worker_start_at)),
+                                 daemon=True, name="cold start's first step").start()
 
     def reconfigure(self, entries: list[dict], copy_rate: float) -> None:
         super().reconfigure(entries, copy_rate)
@@ -147,6 +153,10 @@ class BoxPool(Provider):
 
         stopped = bool(state and state.get("state") == "stopped")
         secs, kind = boxes.start_secs(entry["settings"], stopped, gpu.rebuild_owed(entry, state))
+        #: ITS OWN STARTS' TIMES, where its kind has `COLD_MIN` complete ones under the present release (amendment 2)
+        measured = COLD.get((entry["kind"], kind))
+        if measured is not None and measured[2] >= COLD_MIN:
+            return measured[0], measured[1], kind
         return secs, secs, kind
 
     def starting(self, name: str) -> bool:
@@ -388,6 +398,10 @@ class BoxPool(Provider):
                 said.append(f"{kind}: price {'from the machine config' if price is None else price}")
             except (OSError, SystemExit, ValueError) as unread:
                 said.append(f"{kind}: price unread ({unread})")
+        try:
+            cold_load()
+        except sqlite3.Error as unread:
+            said.append(f"{self.kind}: the cold starts unread ({unread})")
         return said
 
     def spawn(self, kind: str, argv: list[str], log: Path) -> Any:
@@ -473,7 +487,121 @@ def start_command(kind: str, timeout: float, replace: str | None, command: str =
     return start if not replace else [*gpu, replace, "&&", *start]
 
 
-__all__ = ["FAULT_SECS", "PRICE_SECS", "ROUTER_COMMAND", "Account", "BoxPool", "Prices", "start_command"]
+#: THE COLD STARTS (Blake, 2026-12-13: "With proper state management I'm ok to bring back tracking cold start times as long
+#: as it's done reliably and correctly"; the router's database's `cold_starts`, fsla_devtools.graph.routerdb): a row a
+#: start, its one writer the start that made it (`cold_begin`, `cold_mark`, `cold_finish`: `gpu.start`) -- its pool,
+#: instance and box, its kind (`boxes.START_KINDS`), the worker's release (`cold_release`), when it was asked, its
+#: billing began (the box RUNNING), its worker was ready and its outcome (`up`, `preempted`, a failure's words) -- and its
+#: first step's worker start (the fork's `done`, `worker_start_at`) filled by the pool that hears that step end
+#: (`cold_first_step`). A start whose box ends before a step is marked so (`cold_ended`) and never priced; the poll writes
+#: no row. A pool prices a start of a kind by the median of its last `COLD_LAST` complete rows under the present release
+#: (`cold_load`, the refresh thread's, into `COLD`), its configured seconds under `COLD_MIN` (`BoxPool.start_estimate`)
+COLD_LAST, COLD_MIN = 5, 3
+COLD: dict[tuple[str, str], tuple[float, float, int]] = {}
+#: the medians of each pool's kinds of start: the last `COLD_LAST` complete rows of each under the release
+COLD_MEDIANS = f"""
+WITH complete AS (
+    SELECT provider, kind, first_step - asked AS wait, first_step - COALESCE(billing_began, asked) AS billed,
+           ROW_NUMBER() OVER (PARTITION BY provider, kind ORDER BY id DESC) AS recent
+    FROM cold_starts WHERE release = :release AND outcome = 'up' AND first_step IS NOT NULL
+), last AS (
+    SELECT * FROM complete WHERE recent <= {COLD_LAST}
+), ranked AS (
+    SELECT provider, kind, wait, billed,
+           ROW_NUMBER() OVER (PARTITION BY provider, kind ORDER BY wait) AS by_wait,
+           ROW_NUMBER() OVER (PARTITION BY provider, kind ORDER BY billed) AS by_billed,
+           COUNT(*) OVER (PARTITION BY provider, kind) AS n
+    FROM last
+)
+SELECT provider, kind,
+       AVG(CASE WHEN by_wait IN ((n + 1) / 2, (n + 2) / 2) THEN wait END) AS wait,
+       AVG(CASE WHEN by_billed IN ((n + 1) / 2, (n + 2) / 2) THEN billed END) AS billed,
+       MAX(n) AS n
+FROM ranked GROUP BY provider, kind
+"""
+
+
+def _cold_db() -> sqlite3.Connection:
+    from fsla_devtools.graph import router, routerdb
+
+    return routerdb.shared(router.state_dir())
+
+
+def cold_release() -> str:
+    """THE WORKER'S RELEASE a box runs: the NativeLink release pinned (`pins/nativelink_pin.json`'s version)."""
+    from fsla_devtools import pinned
+
+    try:
+        return str(pinned.read_pin("nativelink")["version"])
+    except (OSError, ValueError, KeyError):
+        return ""
+
+
+def cold_begin(pool: str, instance: str, kind: str, asked: float) -> int | None:
+    """A start's row, at its ask: its id, or None where the database refused (the start goes on, unrecorded)."""
+    try:
+        return int(_cold_db().execute(
+            "INSERT INTO cold_starts (provider, instance, kind, release, asked) VALUES (?, ?, ?, ?, ?)",
+            (pool, instance, kind, cold_release(), asked)).lastrowid)
+    except sqlite3.Error as unwritten:
+        print(f"gpu: the start's row not written ({unwritten})", file=sys.stderr)
+        return None
+
+
+def cold_mark(row: int | None, **columns: object) -> None:
+    """The start's row's `billing_began` (with its `box`), `ready` or `outcome`, one statement; a column once set is
+    kept."""
+    if row is None:
+        return
+    names = [c for c in columns if c in ("box", "billing_began", "ready", "outcome")]
+    try:
+        _cold_db().execute(f"UPDATE cold_starts SET {', '.join(f'{c} = COALESCE({c}, :{c})' for c in names)} "
+                           "WHERE id = :id", {**{c: columns[c] for c in names}, "id": row})
+    except sqlite3.Error as unwritten:
+        print(f"gpu: the start's row not marked ({unwritten})", file=sys.stderr)
+
+
+def cold_finish(row: int | None, outcome: str) -> None:
+    """The start's outcome where it has none yet (a failure, a preemption, a start that ended unready)."""
+    cold_mark(row, outcome=outcome)
+
+
+def cold_first_step(instance: str, at: float) -> None:
+    """A step of the unit `instance` ended whose worker began it at `at` (the fork's `worker_start_at`): its last start's
+    row, up, ready before `at` and with no earlier first step, takes it -- one statement -- and the medians are read
+    again."""
+    try:
+        changed = _cold_db().execute(
+            "UPDATE cold_starts SET first_step = :at WHERE id = (SELECT MAX(id) FROM cold_starts WHERE instance = :i) "
+            "AND outcome = 'up' AND ready IS NOT NULL AND ready <= :at AND (first_step IS NULL OR first_step > :at)",
+            {"at": at, "i": instance}).rowcount
+        if changed:
+            cold_load()
+    except sqlite3.Error as unwritten:
+        print(f"placer: the cold start's first step not written ({unwritten})", file=sys.stderr, flush=True)
+
+
+def cold_ended(box: str) -> None:
+    """The box `box` stopped or ended: its start that reached no first step is marked so, never priced."""
+    try:
+        _cold_db().execute("UPDATE cold_starts SET outcome = 'ended before a step' WHERE box = ? AND outcome = 'up' "
+                           "AND first_step IS NULL", (box,))
+    except sqlite3.Error as unwritten:
+        print(f"gpu: the start's end not marked ({unwritten})", file=sys.stderr)
+
+
+def cold_load(db: sqlite3.Connection | None = None) -> dict[tuple[str, str], tuple[float, float, int]]:
+    """Each pool's kinds of start's medians under the present release into `COLD` (`COLD_MEDIANS`)."""
+    rows = (db or _cold_db()).execute(COLD_MEDIANS, {"release": cold_release()}).fetchall()
+    found = {(r["provider"], r["kind"]): (float(r["wait"]), float(r["billed"]), int(r["n"])) for r in rows}
+    COLD.clear()
+    COLD.update(found)
+    return found
+
+
+__all__ = ["COLD", "COLD_LAST", "COLD_MIN", "FAULT_SECS", "PRICE_SECS", "ROUTER_COMMAND", "Account", "BoxPool", "Prices",
+           "cold_begin", "cold_ended", "cold_finish", "cold_first_step", "cold_load", "cold_mark", "cold_release",
+           "start_command"]
 
 
 def memory_changed(name: str, old: dict | None, new: dict | None) -> None:

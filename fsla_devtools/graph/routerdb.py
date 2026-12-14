@@ -342,7 +342,8 @@ def journal_row(op: str, record: dict, t: float, seq: int | None = None) -> tupl
     import time
 
     table = TABLE_OF.get(op, PLACEMENTS)
-    row = {"t": round(t, 1), "seq": time.time_ns() if seq is None else seq, "op": op, **{c: _text(record.get(c)) for c in COLUMNS[table]},
+    row = {"t": round(t, 1), "seq": time.time_ns() if seq is None else seq, "op": op,
+           **{c: _text(record.get(c)) for c in COLUMNS[table]},
            "record": json.dumps({"t": round(t, 1), "op": op, **record}, default=str)}
     return table, row
 

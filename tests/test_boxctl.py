@@ -1389,3 +1389,98 @@ class Spend(unittest.TestCase):
         self.now[0] += 400
         self.assertEqual(len(controller.report()), 1)
         self.assertEqual((Provider.reads, spend.REPORTS["modal"].dollars), (2, 3.0))
+
+
+class ColdStarts(unittest.TestCase):
+    """THE COLD STARTS (fsla_devtools.graph.boxpool): a row a start, its first step filled from the step's own worker
+    start, a start priced by the median of its kind's last five complete rows under the present release, its configured
+    seconds under three; a start that reached no first step, or failed, never priced."""
+
+    def setUp(self):
+        from fsla_devtools.graph import routerdb
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for patch in (mock.patch.object(router, "state_dir", return_value=Path(self.tmp.name)),
+                      mock.patch.object(boxpool, "cold_release", return_value="1.9.0-fsla.12"),
+                      mock.patch.dict(boxpool.COLD, clear=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.db = routerdb.shared(Path(self.tmp.name))
+        self.entry = {"kind": "nebius", "settings": {"start_secs": {"create": 300, "resume": 120}}}
+
+    def start(self, at, wait, box="vm", kind="create", instance="nebius", first=True):
+        row = boxpool.cold_begin("nebius", instance, kind, at)
+        boxpool.cold_mark(row, box=box, billing_began=at + 10)
+        boxpool.cold_mark(row, ready=at + wait - 5, outcome="up")
+        if first:
+            boxpool.cold_first_step(instance, at + wait)
+        return row
+
+    def estimate(self, state=None):
+        with mock.patch.object(gpu, "rebuild_owed", return_value=False):
+            return boxpool.BoxPool.start_estimate(self.entry, state)
+
+    def test_a_kind_with_three_complete_starts_is_priced_by_their_median_and_another_kind_by_its_setting(self):
+        self.start(0, 100)
+        self.start(1000, 200)
+        self.assertEqual(self.estimate(), (300.0, 300.0, "create"))
+        self.start(2000, 150)
+        self.assertEqual(self.estimate(), (150.0, 140.0, "create"))
+        self.assertEqual(self.estimate({"state": "stopped"}), (120.0, 120.0, "resume"))
+
+    def test_the_last_five_complete_starts_of_the_present_release_alone_are_counted(self):
+        with mock.patch.object(boxpool, "cold_release", return_value="1.9.0-fsla.11"):
+            for i in range(3):
+                self.start(i * 1000, 900)
+        boxpool.cold_load()
+        self.assertEqual(self.estimate()[0], 300.0)
+        for i, wait in enumerate((5000, 5000, 100, 110, 120, 130, 140)):
+            self.start(10_000 + i * 1000, wait)
+        self.assertEqual(self.estimate()[0], 120.0)
+
+    def test_a_start_that_failed_or_whose_box_ended_before_a_step_is_never_priced(self):
+        failed = boxpool.cold_begin("nebius", "nebius", "create", 0)
+        boxpool.cold_finish(failed, "failed: no capacity")
+        boxpool.cold_first_step("nebius", 50)
+        self.start(1000, 100, box="vm-a", first=False)
+        boxpool.cold_ended("vm-a")
+        #: a step that ends later on another start's box fills that start, never the ended one
+        boxpool.cold_first_step("nebius", 1200)
+        rows = self.db.execute("SELECT outcome, first_step FROM cold_starts ORDER BY id").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("failed: no capacity", None), ("ended before a step", None)])
+        self.assertEqual(boxpool.cold_load(), {})
+
+    def test_the_earliest_worker_start_after_the_worker_was_ready_is_the_first_step(self):
+        row = self.start(0, 100, first=False)
+        boxpool.cold_first_step("nebius", 90)
+        boxpool.cold_first_step("nebius", 130)
+        boxpool.cold_first_step("nebius", 99)
+        boxpool.cold_first_step("nebius", 120)
+        self.assertEqual(self.db.execute("SELECT first_step FROM cold_starts WHERE id = ?", (row,)).fetchone()[0], 99)
+
+    def test_the_poll_s_corrections_write_no_start(self):
+        from fsla_devtools.graph import routerdb
+
+        class Provider:
+            ends_at_cap = True
+
+            def listing(self):
+                return []
+
+            def status(self, box):
+                return boxes.Status("GONE", None, True)
+
+            def cost(self, running, minutes):
+                return 0.0
+
+        #: a box the log has up and the listing lacks: the poll records its end, and no start's row
+        routerdb.append(Path(self.tmp.name), "box", {"event": "start", "provider": "modal", "box": "lost", "name": "n",
+                                                     "minutes": 70}, time.time() - 600)
+        c = boxctl.Controller(kinds=["modal"])
+        with mock.patch.object(boxlog, "folder", return_value=Path(self.tmp.name)), \
+                mock.patch.object(gpu, "read_state", return_value=None), \
+                mock.patch.object(boxctl.Controller, "names", return_value=["modal"]), redirect_out():
+            c.cache["modal"] = ({}, Provider())
+            self.assertEqual([e["by"] for e in c.poll()], ["poll"])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM cold_starts").fetchone()[0], 0)
