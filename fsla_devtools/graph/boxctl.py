@@ -300,7 +300,7 @@ class Controller:
                 continue
             provider = self.provider(kind)[1]
             for line in spend.LOG.hold(kind, self.ours(kind), confirm_gone=lambda box, name, k=kind: confirm(k, box, name),
-                                       rate=lambda p=provider: spend.rates(p),
+                                       rate=lambda p=provider, k=kind: spend.rates(p, k),
                                        instance_of=lambda i, k=kind: self.labelled(i).get(boxes.INSTANCE_LABEL) or k):
                 print(f"router: the session log {line}", flush=True)
         stopped_at = {(b["provider"], b["box"]): b["stopped_at"] for b in boxlog.current(records, now)

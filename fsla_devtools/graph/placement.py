@@ -87,6 +87,7 @@ import contextlib
 import json
 import os
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -455,7 +456,7 @@ class History:
         self.now = now
         self.db = routerdb.connect(folder)
         #: the JSON history of before the database, read once into its rows and left beside it
-        routerdb.import_history(self.db, folder / "steps.json")
+        routerdb.writer(folder).run(lambda db: routerdb.import_history(db, folder / "steps.json"))
         self.pending: list[dict] = []
         self.queued = threading.Lock()
         self.flushing = threading.Lock()
@@ -477,13 +478,17 @@ class History:
         with self.flushing:
             with self.queued:
                 rows, self.pending = self.pending, []
+
+            def write(db: sqlite3.Connection) -> None:
+                routerdb.insert_steps(db, rows)
+                routerdb.rebuild(db, self.now())
+
             try:
-                routerdb.insert_steps(self.db, rows)
+                routerdb.writer(self.folder).run(write)
             except Exception:
                 with self.queued:
                     self.pending[:0] = rows
                 raise
-            routerdb.rebuild(self.db, self.now())
             self.estimates = routerdb.load(self.db)
             self.written = self.now()
 
@@ -1601,8 +1606,6 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
     def upkeep() -> None:
         """What a request never waits on: the steps' history written and its estimates rebuilt, every
         `HISTORY_WRITE_SECS`."""
-        import sqlite3
-
         pruned = 0.0
         while True:
             try:
@@ -1612,7 +1615,7 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
             if time.time() - pruned > PRUNE_SECS:
                 #: THE JOURNAL'S RETENTION (`routerdb.JOURNAL_KEEP_SECS`)
                 try:
-                    routerdb.prune(routerdb.shared(folder), time.time())
+                    routerdb.writer(folder).run(lambda db: routerdb.prune(db, time.time()))
                     pruned = time.time()
                 except sqlite3.Error as unpruned:
                     print(f"placer: the journal unpruned ({unpruned})", file=sys.stderr, flush=True)

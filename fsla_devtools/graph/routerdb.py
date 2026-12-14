@@ -19,6 +19,9 @@ Its tables (`SCHEMA`):
   index a second open session of one box), and a row a fix the poll made to them with why (`spend.corrections`).
 - `spend_reports`: each read of a pool's own report of its spend ever (`spend.read`), answered or not, with when it was
   read: the spend is counted from it with no router running (`spend.load_reports`).
+- THE ONE WRITER of the history and the journal (`Writer`, a thread of the router's process and one connection): the
+  history's flush (`steps` and the estimates' rebuild), the journal's batches, a box event (`append`) and the prune are its
+  jobs, run in the order queued, so none of them waits on another inside the busy timeout.
 - THE JOURNAL, a row a record the router and its box pools write, each its time `t` (and `seq`, its order among
   records of one time), its `op`, the columns its readers
   select by and the whole record (`record`, JSON): `placements` (`place`, `done`, `refused`, `routing_bug`, `reload`:
@@ -28,10 +31,12 @@ Its tables (`SCHEMA`):
   thread of its own, never on a request; a box event is one statement (`append`).
 - `cold_starts`: a row a box start (`fsla_devtools.graph.boxpool.ColdStarts`), its one writer the start that made it
   and the pool that hears its first step end.
-- `meta`: what was imported once (`import_journal`, `import_sessions`).
+- `meta`: what was imported once (`import_journal`, `import_sessions`); the files imported (`placements.jsonl`,
+  `sessions.jsonl`, `steps.json`) are renamed `<name>.imported` (`retire`), so no reader takes a frozen file for live.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -299,13 +304,30 @@ class _transaction:
         self.db.execute("ROLLBACK" if kind else "COMMIT")
 
 
+#: what a file of before is renamed to once its rows are in the database, so no outside reader takes a frozen file for live
+IMPORTED = ".imported"
+
+
+def retire(*files: Path) -> None:
+    """Each of `files` that is there renamed `<name>.imported` (one the router no longer writes), where the database holds
+    its rows; a file that cannot be renamed is left."""
+    for f in files:
+        with contextlib.suppress(OSError):
+            if Path(f).is_file():
+                os.replace(f, str(f) + IMPORTED)
+
+
 def import_history(db: sqlite3.Connection, legacy: Path) -> int:
     """THE HISTORY BEFORE THE DATABASE: where `steps` is empty and the JSON history (`steps.json`) is there, its runs by
     step (the command's digest; its class lists, which repeat them, skipped) become rows with no mnemonic, target or
-    program, once. The file is left as it is. The rows imported."""
+    program, once; the file is then renamed `.imported` (`retire`), as it is too where the table already holds rows. The rows
+    imported."""
     import json
 
-    if db.execute("SELECT 1 FROM steps LIMIT 1").fetchone() is not None or not legacy.is_file():
+    if not legacy.is_file():
+        return 0
+    if db.execute("SELECT 1 FROM steps LIMIT 1").fetchone() is not None:
+        retire(legacy)
         return 0
     try:
         data = json.loads(legacy.read_text())
@@ -316,6 +338,7 @@ def import_history(db: sqlite3.Connection, legacy: Path) -> int:
             for step, runs in data.items() if isinstance(runs, list) and ":" not in step
             for run in runs if isinstance(run, dict) and "secs" in run]
     insert_steps(db, rows)
+    retire(legacy)
     return len(rows)
 
 
@@ -333,6 +356,62 @@ def shared(folder: Path) -> sqlite3.Connection:
     if db is None:
         db = found[1][key] = connect(folder)
     return db
+
+
+class Writer:
+    """THE ROUTER'S ONE WRITER of the steps' history and the journal (a thread of its own and one connection to the
+    database in `folder`): every write of theirs is a job it runs in the order queued (`run`: the caller waits for its
+    result), so the history's flush -- its rows and the estimates' rebuild -- and the journal's rows never wait on each
+    other inside the database's busy timeout (`BUSY_SECS`): the one waits in memory, its caller not held."""
+
+    def __init__(self, folder: Path):
+        import queue
+
+        self.folder = Path(folder)
+        self.jobs: queue.Queue = queue.Queue()
+        self.thread = threading.Thread(target=self._run, daemon=True, name="router writer")
+        self.thread.start()
+
+    def _run(self) -> None:
+        db = self.db = connect(self.folder)
+        while True:
+            job, done = self.jobs.get()
+            try:
+                done["result"] = job(db)
+            except BaseException as failed:  # noqa: BLE001 -- the caller's to raise
+                done["error"] = failed
+            done["event"].set()
+
+    def run(self, job):
+        """`job(db)` run on the writer's thread, its result returned (its error raised); run in place where this IS the
+        writer's thread (a job that writes from within a job)."""
+        if threading.current_thread() is self.thread:
+            return job(self.db)
+        done = {"event": threading.Event()}
+        self.jobs.put((job, done))
+        done["event"].wait()
+        if "error" in done:
+            raise done["error"]
+        return done.get("result")
+
+
+_writers: dict[tuple[int, str], Writer] = {}
+_writers_lock = threading.Lock()
+
+
+def writer(folder: Path) -> Writer:
+    """The writer of the database in `folder`, made once a process (a forked child makes its own)."""
+    key = (os.getpid(), str(Path(folder).resolve()))
+    with _writers_lock:
+        found = _writers.get(key)
+        if found is None:
+            found = _writers[key] = Writer(folder)
+        return found
+
+
+def writing(folder: Path) -> bool:
+    """Whether this process has a writer for the database in `folder` (the router's: where it has, a write goes through it)."""
+    return (os.getpid(), str(Path(folder).resolve())) in _writers
 
 
 def journal_row(op: str, record: dict, t: float, seq: int | None = None) -> tuple[str, dict]:
@@ -358,9 +437,13 @@ def _insert(db: sqlite3.Connection, table: str, rows: list[dict]) -> None:
 
 
 def append(folder: Path, op: str, record: dict, t: float) -> None:
-    """One record into its journal table, one statement (a box event, from whichever process writes it)."""
+    """One record into its journal table, one statement (a box event, from whichever process writes it): through the
+    process's writer where it has one (the router's), else by the caller's own connection."""
     table, row = journal_row(op, record, t)
-    _insert(shared(folder), table, [row])
+    if writing(folder):
+        writer(folder).run(lambda db: _insert(db, table, [row]))
+    else:
+        _insert(shared(folder), table, [row])
 
 
 class Journal:
@@ -400,13 +483,16 @@ class Journal:
             rows, self.queued = self.queued, []
         if not rows:
             return
-        try:
-            db = shared(self.folder)
+
+        def write(db: sqlite3.Connection) -> None:
             with _transaction(db):
                 for table in JOURNAL:
                     mine = [row for t, row in rows if t == table]
                     if mine:
                         _insert(db, table, mine)
+
+        try:
+            writer(self.folder).run(write)
             self.failed = False
         except sqlite3.Error as unwritten:
             with self.lock:
@@ -464,15 +550,23 @@ def _imported(db: sqlite3.Connection, key: str) -> bool:
 def import_journal(folder: Path, now: float, db: sqlite3.Connection | None = None) -> int:
     """THE JOURNAL BEFORE THE DATABASE: once (`meta`'s `journal_imported`), the placer's log files
     (`placements.jsonl.1`, then `placements.jsonl`) read into their tables, each record within the retention, in one
-    transaction; the files are left as they are. The rows imported."""
+    transaction, and the files then renamed `.imported` (`retire`: they are, too, where the import was done before). The rows
+    imported."""
     db = db or shared(folder)
     folder = Path(folder)
+    files = (folder / "placements.jsonl.1", folder / "placements.jsonl")
+    count = _import_journal(db, folder, now, files)
+    retire(*files)
+    return count
+
+
+def _import_journal(db: sqlite3.Connection, folder: Path, now: float, files: tuple[Path, ...]) -> int:
     with _transaction(db):
         if _imported(db, "journal_imported"):
             return 0
         batch: dict[str, list[dict]] = {}
         count = 0
-        for part in (folder / "placements.jsonl.1", folder / "placements.jsonl"):
+        for part in files:
             try:
                 f = open(part, "rb")  # noqa: SIM115 -- read whole below
             except OSError:
@@ -499,9 +593,15 @@ def import_journal(folder: Path, now: float, db: sqlite3.Connection | None = Non
 
 def import_sessions(folder: Path, now: float, db: sqlite3.Connection | None = None) -> int:
     """THE SESSION LOG BEFORE THE DATABASE: once (`meta`'s `sessions_imported`), `sessions.jsonl` read into `sessions`
-    (each open line a row, its close line its end) and its corrected lines into `session_fixes`; the file is left. The
-    sessions imported."""
+    (each open line a row, its close line its end) and its corrected lines into `session_fixes`; the file is then renamed
+    `.imported` (`retire`, as it is too where the import was done before). The sessions imported."""
     db = db or shared(folder)
+    count = _import_sessions(db, folder, now)
+    retire(Path(folder) / "sessions.jsonl")
+    return count
+
+
+def _import_sessions(db: sqlite3.Connection, folder: Path, now: float) -> int:
     with _transaction(db):
         if _imported(db, "sessions_imported"):
             return 0
@@ -543,8 +643,8 @@ def _start_of(db: sqlite3.Connection, sid: int) -> float:
     return float(db.execute("SELECT start FROM sessions WHERE id = ?", (sid,)).fetchone()[0])
 
 
-__all__ = ["ANY", "BOX_EVENTS", "BUSY_SECS", "COLUMNS", "CUT", "DIGEST", "GROUPS", "JOURNAL", "JOURNAL_KEEP_SECS",
+__all__ = ["ANY", "BOX_EVENTS", "BUSY_SECS", "COLUMNS", "CUT", "DIGEST", "GROUPS", "IMPORTED", "JOURNAL", "JOURNAL_KEEP_SECS",
            "JOURNAL_SECS", "LEVELS", "MIN_SAMPLES", "MNEMONIC", "NAME", "PLACEMENTS", "PLANS", "PROGRAM", "STEP_COLUMNS",
-           "TABLE_OF", "TARGET", "WINDOW_SECS", "Journal", "append", "connect", "import_history", "import_journal",
+           "TABLE_OF", "TARGET", "WINDOW_SECS", "Journal", "Writer", "append", "connect", "import_history", "import_journal",
            "import_sessions", "insert_steps", "journal_row", "last_ids", "load", "path", "prune", "rebuild", "records",
-           "shared"]
+           "retire", "shared", "writer", "writing"]

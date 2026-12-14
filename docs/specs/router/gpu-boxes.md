@@ -240,7 +240,7 @@ among them (Blake, 2026-12-10: "Ok") -- refuses every start.
 
 THE SESSION LOG is append-only and the router's process its one writer: an `open` line `{provider, instance, box, name,
 kind, start, dph, dph_source}` when a box reads RUNNING, where its billing begins (`running`, at the provider's price
-of a running hour as `price` last read it, else its cap prices), or is stopped (`stopped`, at its disk's hour: a Nebius
+of a running hour as `price` last read it for the pool, whichever session or poll opens it (`spend.PRICES`, `spend.rates`), its cap prices only where none was ever read), or is stopped (`stopped`, at its disk's hour: a Nebius
 box), and a `close` line `{box, end, why}` at our stop, our destroy and the box gone. At each poll the log is held to
 the listing (`SessionLog.hold`): a session open for a box the listing lacks, which the provider's status read confirms
 gone, is closed; one whose box lists in the other state is closed and the other opened; a box of this router the
@@ -270,7 +270,7 @@ after the box's last step is the one asked, as above.
 **What the placer prices a start at** (Blake, 2026-12-13: "With proper state management I'm ok to bring back tracking
 cold start times as long as it's done reliably and correctly"): the pool's own starts of the kind it would make, the
 median of the last five complete rows of the router's database's `cold_starts` of that kind under the present worker
-release (`boxpool.COLD_LAST`; the wait from the ask to the first step's own worker start, the billed part from the box
+release (the NativeLink release pinned and the digest of the recipe that prepares the pool's box image, so a new recipe starts a new population: `boxpool.cold_release`; `boxpool.COLD_LAST`; the wait from the ask to the first step's own worker start, the billed part from the box
 RUNNING to it; `boxpool.cold_load`, the refresh thread's, a placement reading memory), and under three such rows
 (`boxpool.COLD_MIN`) its entry's `start_secs` of that kind (`boxes.start_secs`, `boxpool.BoxPool.start_estimate`). A
 row is a start (`gpu.start`: its pool, instance, box, kind, the NativeLink release pinned, asked, billing began, worker
@@ -344,7 +344,7 @@ record in its table -- `placements`, `plans`, `groups` the router's, `box_events
 kind, the columns its readers select by and the whole record: the placer's records written by its journal thread, never
 on a request, and each process that rents a box (the start, its minder, a stop, the poll) writing a box event in one
 statement under the database's short busy timeout; rows past 14 days (`routerdb.JOURNAL_KEEP_SECS`) are pruned, and the
-`placements.jsonl` files of before are read in once and left. It holds each action placed (`place`: step digest, `program` its mnemonic, `needs`, the `box` provider and `chosen` executor, the
+`placements.jsonl` files of before are read in once and renamed `.imported`. It holds each action placed (`place`: step digest, `program` its mnemonic, `needs`, the `box` provider and `chosen` executor, the
 `command` and `pid` that asked, the time, the idle hold it asked; `done` ends it) and each box's lifecycle (`box` lines:
 `start`, `ready`, `idle` since and its hold, `busy`, `hold`, `held` with the commands its planned GPU steps keep it for
 (none once the keep ends),

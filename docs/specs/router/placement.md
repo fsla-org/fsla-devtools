@@ -53,7 +53,7 @@ request: the action's mnemonic, its target's label, its configuration's id; null
    a step asking the card to itself -- and on the desk's worker its memory, CPU and GPU steps alike, counted like slots
    in 256 MiB units of its one part, by the expected ends of the steps placed
    there; 0 where they are free; a step placed and not ended past its expected end still holds its slots, queued
-   again for its run behind the others), the start's wait (0 on a warm worker, else the start it would make -- a Nebius resume, a create, one that rebuilds the image, a Modal sandbox's create -- at the median of the pool's last five complete starts of that kind under the present release, its entry's configured `start_secs` under three: [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
+   again for its run behind the others), the start's wait (0 on a warm worker, else the start it would make -- a Nebius resume, a create, one that rebuilds the image, a Modal sandbox's create -- at the median of the pool's last five complete starts of that kind under the present release (the pinned NativeLink and its image's recipe digest), its entry's configured `start_secs` under three: [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
    **the data movement** (the bytes its reads lack, which the presence rule copies first, at `cache_reach.copy_rate`)
    and **the expected run** ([the steps' history](#the-steps-history): per executor, the median of the first level
    with enough recent runs there -- the exact command's digest, the target and its mnemonic, the mnemonic, the program
@@ -117,7 +117,7 @@ fork before 1.9.0-fsla.12) is looked up by its digest and its program. Every que
 slots and memory, each card's, a box's -- is the expected runs of the steps placed on it, so ten queued compiles count as
 their median minutes, not a program's seconds. Each place line logs each option's `expected` and `expected_from`
 (the level, another executor's scaled, or its timeout), and the step's `mnemonic` and `target`. The JSON history of
-before (`router/steps.json`) is read once into rows (by digest alone) where the table is empty, and left as a file.
+before (`router/steps.json`) is read once into rows (by digest alone) where the table is empty, and renamed `steps.json.imported`.
 
 One command's time value is the front door's `--gpu_urgency_dph=batch` (0: the cheapest money alone) or
 `--gpu_urgency_dph=<dollars an hour>`, carried as a request header (`--remote_exec_header=x-fsla-time-value=...`, dollars an hour), never an
