@@ -54,12 +54,9 @@ THE RULE, for each step the router asks about (`Placer.place`):
    the start its provider would make, its entry's configured seconds of that kind: `boxes.start_secs`, a resume, a
    create, a rebuild of the image), THE DATA MOVEMENT (the inputs none of the executor's reads
    holds, which the presence rule copies before the step goes there: their bytes at `cache_reach.copy_rate`) and the
-   expected run (the step's
-   recorded durations' median, else for CPU work the recent CPU steps' median of its program on that executor (a test's
-   `test-setup.sh`, a compile's `gcc`: `program_class`), else of every program there, else its own runs on any, else
-   every executor's recent CPU steps, and for GPU
-   work the recent GPU steps' median (`GPU_CLASS`, never past its timeout), else its timeout, the default only with no
-   run recorded) -- plus THE MONEY, MARGINAL: the desk 0; BuildBuddy its
+   expected run (`History.expected_all`: per executor the median of the first level with enough recent runs there --
+   the command's digest, the target and its mnemonic, the mnemonic, the program -- the executors of one comparison on
+   one level, else its timeout) -- plus THE MONEY, MARGINAL: the desk 0; BuildBuddy its
    plan's price of the run and of the copy's transfer; a warm box only the time the step extends its life -- its idle
    end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
    ends, or its last activity, plus its idle hold, never before now), each within its cap -- at its price, a cold one
@@ -81,7 +78,8 @@ under `boxes.XML_SECS` by an executor's entrypoint.
 
 FAST ENOUGH FOR EVERY ACTION (the budget, workflows/c7074ef4/placement-all-progress.md): the placer reads no file on
 the dispatch path (`_Cached`: the key files' rows for `KEY_SECS`; the boxes and the spend are the router's memory) and
-keeps the steps' durations in memory (`History`, written at most every `HISTORY_WRITE_SECS`).
+keeps the steps' estimates in memory (`History`: the router's database's `steps` written and its `estimates` rebuilt and
+loaded every `HISTORY_WRITE_SECS`, fsla_devtools.graph.routerdb).
 """
 from __future__ import annotations
 
@@ -128,8 +126,6 @@ IDLE_HOLD_HEADER = "x-fsla-idle-hold"
 HEADERS = (TIME_VALUE_HEADER, COMMAND_HEADER, PID_HEADER, IDLE_HOLD_HEADER)
 #: `--gpu_urgency_dph`'s words: `batch`, the cheapest money alone
 URGENCIES = {"batch": 0.0}
-#: a step's recorded durations kept, the median of which is its expected run
-HISTORY = 5
 #: A RUN KILLED AT ITS BOX'S END (T140) bounds the step's run from below: its expected run is at least this many times
 #: the longest such run kept (never past its timeout), so the next placement asks a box of more life than it had
 CUT_GROWTH = 2.0
@@ -188,8 +184,8 @@ DRAIN_SLACK_SECS = 60
 #: inside a drain of drain.log: 13:07, 13:19, 13:57, 14:10), and while a command's GPU steps wait in its batch (`_batch`, up
 #: to `HOLD_MAX_SECS`); an answer is otherwise from memory in well under a ms
 PLACE_ANSWER_SECS = max(DRAIN_SECS + DRAIN_SLACK_SECS, HOLD_MAX_SECS) + 30
-#: THE SPEED OF THE DISPATCH PATH: a key file's row is read again after this many seconds, and the steps' durations are
-#: written at most this often
+#: THE SPEED OF THE DISPATCH PATH: a key file's row is read again after this many seconds, and the steps' history is
+#: written and its estimates rebuilt and loaded this often (`History.flush`, the upkeep thread's)
 KEY_SECS = 10
 HISTORY_WRITE_SECS = 5
 #: the executors that are no box: the desk (its one worker, its cards in it) and BuildBuddy
@@ -201,12 +197,6 @@ HERE = (DESK, BUILDBUDDY)
 REFUSED_EXIT = _server.REFUSED
 #: a quiet host's property (fsla_devtools.graph.platforms.QUIET): the step asks every slot of its executor
 QUIET = "host_quiet"
-#: the history's key of every CPU step's runs, the expected run of a CPU step with none of its own; `CPU_CLASS` plus an
-#: executor's scheduler its CPU steps', and plus `:` and a program's name its CPU steps of that program (`program_class`)
-CPU_CLASS = "cpu:"
-#: THE GPU STEPS' RUNS, the expected run of a GPU step with none of its own -- so a warm box's queue is what its steps
-#: take, not their timeouts: their median, never past the step's timeout; the timeout only with no GPU run recorded
-GPU_CLASS = "gpu:"
 #: a Unix socket's path is at most this long
 SOCKET_MAX = 107
 #: A DESK WORKER'S MEMORY is counted in these, as its slots are (its part of the machine's memory budget is whole ones:
@@ -247,6 +237,9 @@ class Option:
     #: a warm box: how long the step extends its life past its idle end (the marginal money's seconds)
     extends: float = 0.0
     expected: float = 0.0
+    #: the level the expected run came from (`History.expected_all`): `digest`, `target`, `mnemonic`, `program`, another
+    #: executor's scaled, or its timeout
+    expected_from: str = ""
     price_dph: float = 0.0
     price_source: str = ""
     worst: float = 0.0
@@ -282,8 +275,13 @@ class Reserved:
     cut_at: float = 0.0
     #: its exec properties, its needs: what a routing bug names (`Placer.done`)
     properties: dict = field(default_factory=dict)
-    #: its program, its run's class among its executor's CPU steps (`program_class`)
+    #: its program, and what Bazel names the step (its mnemonic, its target, its configuration) and its memory need, MB:
+    #: its row of the steps' history when it ends (`History.record`)
     program: str = ""
+    mnemonic: str = ""
+    target: str = ""
+    configuration: str = ""
+    memory_mb: int | None = None
     #: its Bazel client's front door process (`PID_HEADER`), 0 where none was named: the hold goes with it; its command
     pid: int = 0
     command: str = ""
@@ -597,90 +595,124 @@ def queue_wait(capacity: int, need: int, held: list[tuple[float, int]], ready: f
 
 
 class History:
-    """THE STEPS' DURATIONS, by the step (its command's digest), in the router's state directory: the last `HISTORY`
-    runs of each, any executor's, and the last of every CPU step's (`CPU_CLASS`) and every GPU step's (`GPU_CLASS`). Kept
-    in memory, read once and written
-    at most every `HISTORY_WRITE_SECS` (`flush`), never once a step."""
+    """THE STEPS' HISTORY AND THEIR ESTIMATES (fsla_devtools.graph.routerdb): each finished attempt a row of the router's
+    database's `steps`, queued in memory by `record` and written with the estimates' rebuild by `flush` -- the upkeep
+    thread's, every `HISTORY_WRITE_SECS`, never a request's -- after which the estimates (`routerdb.load`) are this
+    object's memory, all a placement reads (`expected`, `expected_all`)."""
 
-    #: the CPU steps' runs kept, and the GPU steps': the expected run of a step with none of its own is its class's median
-    CLASS_RUNS = 50
+    def __init__(self, folder: Path, now: Callable[[], float] = time.time):
+        from fsla_devtools.graph import routerdb
 
-    def __init__(self, path: Path, now: Callable[[], float] = time.time):
-        self.path = path
+        self.folder = folder
         self.now = now
-        self.data = self.read()
-        self.written = now()
-        self.dirty = False
+        self.db = routerdb.connect(folder)
+        #: the JSON history of before the database, read once into its rows and left beside it
+        routerdb.import_history(self.db, folder / "steps.json")
+        self.pending: list[dict] = []
+        self.queued = threading.Lock()
         self.flushing = threading.Lock()
+        self.estimates: dict[tuple[str, str], dict[str, tuple[float, int]]] = {}
+        self.written = 0.0
+        self.flush()
 
-    def read(self) -> dict:
-        try:
-            return json.loads(self.path.read_text())
-        except (OSError, ValueError):
-            return {}
-
-    def expected(self, step: str, cpu: bool = False, scheduler: str | None = None,
-                 most: float | None = None, program: str = "") -> float | None:
-        """A step's expected run, a median: a GPU step's own runs, any executor's, else the recent GPU steps' (never past
-        `most`, its timeout); CPU work's own runs on the executor
-        asked about (`scheduler`), else the recent CPU steps OF ITS PROGRAM there (`program_class`; T258: a test's
-        input tree, its runfiles' 6 GB environment, is no compile's -- the desk's tests ran 72 s, its CPU steps' median
-        1.7 s), else every recent CPU step there (an executor's start of an action is its own: the
-        desk's docker start is not BuildBuddy's), else its own runs anywhere, else every executor's recent CPU steps.
-        A run killed at its box's end (`cut`) is no sample, only a bound: the step runs longer than it did, so its
-        expected run is at least `CUT_GROWTH` times its longest such run, at most `most` (its timeout)."""
-        from fsla_devtools.graph import boxes
-
-        own = self.data.get(step or "", [])
-        whole = [r for r in own if not r.get("cut")]
-        if cpu:
-            runs = ([r for r in whole if r.get("scheduler") == scheduler]
-                    or self.data.get(program_class(scheduler or "", program) or "")
-                    or self.data.get(CPU_CLASS + (scheduler or "")) or whole or self.data.get(CPU_CLASS, []))
-        else:
-            runs = whole or self.data.get(GPU_CLASS, [])
-        found = boxes.median([r["secs"] for r in runs]) if runs else None
-        if found is not None and not whole and most is not None:
-            found = min(found, most)
-        cut = [r["secs"] for r in own if r.get("cut")]
-        if not cut:
-            return found
-        bound = CUT_GROWTH * max(cut)
-        return max(found or 0.0, bound if most is None else min(bound, most))
-
-    def record(self, step: str, secs: float, scheduler: str, cpu: bool = False, cut: bool = False,
-               program: str = "") -> None:
-        """A run of a step: its seconds and executor (and, CPU work, among its executor's CPU steps and those of its
-        `program` there); `cut`, a run killed at its box's end (a bound, never a sample, and never among the CPU
-        steps')."""
-        if not step:
+    def record(self, row: dict) -> None:
+        """A finished attempt's row (`routerdb.STEP_COLUMNS`), written at the next `flush`."""
+        if not row.get("command_digest"):
             return
-        entry = {"secs": round(secs, 2), "scheduler": scheduler, "at": round(time.time()), **({"cut": True} if cut else {})}
-        self.data[step] = [*self.data.get(step, []), entry][-HISTORY:]
-        if cpu and not cut:
-            for key in (CPU_CLASS, CPU_CLASS + scheduler, program_class(scheduler, program)):
-                if key:
-                    self.data[key] = [*self.data.get(key, []), entry][-self.CLASS_RUNS:]
-        elif not cut:
-            self.data[GPU_CLASS] = [*self.data.get(GPU_CLASS, []), entry][-self.CLASS_RUNS:]
-        self.dirty = True
+        with self.queued:
+            self.pending.append({"at": self.now(), **row})
 
     def flush(self) -> None:
-        """Written from a snapshot (`record` replaces a step's list and never edits one), so a request is never held for
-        the serializing and the file write (T342: 90 ms of the 2.5 MB state, every `HISTORY_WRITE_SECS`)."""
+        """The rows recorded since written, the estimates rebuilt from the window and loaded: off the dispatch path."""
+        from fsla_devtools.graph import routerdb
+
         with self.flushing:
-            if not self.dirty:
-                return
-            self.dirty = False
-            snapshot = dict(self.data)
-            tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+            with self.queued:
+                rows, self.pending = self.pending, []
             try:
-                tmp.write_text(json.dumps(snapshot, indent=1, sort_keys=True) + "\n")
-                tmp.replace(self.path)
-            except OSError:
-                self.dirty = True
+                routerdb.insert_steps(self.db, rows)
+            except Exception:
+                with self.queued:
+                    self.pending[:0] = rows
                 raise
+            routerdb.rebuild(self.db, self.now())
+            self.estimates = routerdb.load(self.db)
             self.written = self.now()
+
+    @staticmethod
+    def keys(s: Step) -> list[tuple[str, str]]:
+        """A step's keys, most specific first (`routerdb.LEVELS`): its command's digest, its target and mnemonic, its
+        mnemonic, its program's name -- a level the step does not name (an older fork's place request carries no
+        mnemonic or target) left out."""
+        from fsla_devtools.graph import routerdb
+
+        program = os.path.basename(s.program or "")
+        return [(level, key) for level, key in (
+            (routerdb.DIGEST, s.digest),
+            (routerdb.TARGET, f"{s.target} {s.mnemonic}" if s.target and s.mnemonic else ""),
+            (routerdb.MNEMONIC, s.mnemonic),
+            (routerdb.PROGRAM, program)) if key]
+
+    def _at(self, estimates: dict, key: tuple[str, str], executor: str) -> float | None:
+        from fsla_devtools.graph import routerdb
+
+        found = estimates.get(key, {}).get(executor)
+        return found[0] if found and found[1] >= routerdb.MIN_SAMPLES else None
+
+    def expected_all(self, s: Step, executors: list[str]) -> dict[str, tuple[float | None, str]]:
+        """THE LOOKUP over a comparison's executors: each one's expected run and where it came from. Per executor the
+        first level with `routerdb.MIN_SAMPLES` recent runs there; and A COMPARISON NEVER SETS A FINE KEY AGAINST A
+        COARSE ONE: the executors use the most specific level they all have, else the most specific level any has --
+        an executor without it takes another's, scaled by the two executors' ratio at the mnemonic level where both
+        have it (unscaled where they do not). None: no level known anywhere (the caller takes its timeout). A level
+        other than the step's own digest is never past its timeout; a run its box's end cut is a bound from below
+        (`CUT_GROWTH` its longest such run, never past its timeout)."""
+        from fsla_devtools.graph import routerdb
+
+        estimates = self.estimates
+        keys = self.keys(s)
+        have = {e: [i for i, key in enumerate(keys) if self._at(estimates, key, e) is not None] for e in executors}
+        out: dict[str, tuple[float | None, str]] = {}
+        common = next((i for i in range(len(keys)) if executors and all(i in have[e] for e in executors)), None)
+        if common is not None:
+            level = keys[common][0]
+            for e in executors:
+                out[e] = (self._at(estimates, keys[common], e), level)
+        else:
+            finest = min((i for e in executors for i in have[e]), default=None)
+            if finest is None:
+                return {e: self._bounded(None, "", s, estimates) for e in executors}
+            key = keys[finest]
+            holders = [e for e in executors if finest in have[e]]
+            mnemonic = (routerdb.MNEMONIC, s.mnemonic) if s.mnemonic else None
+            for e in executors:
+                if e in holders:
+                    out[e] = (self._at(estimates, key, e), key[0])
+                    continue
+                own = self._at(estimates, mnemonic, e) if mnemonic else None
+                ref = next((r for r in holders if own and self._at(estimates, mnemonic, r)), None)
+                if ref is not None:
+                    ratio = own / self._at(estimates, mnemonic, ref)
+                    out[e] = (self._at(estimates, key, ref) * ratio, f"{key[0]} of {ref}, scaled by the mnemonic's ratio")
+                else:
+                    out[e] = (self._at(estimates, key, holders[0]), f"{key[0]} of {holders[0]}")
+        return {e: self._bounded(secs, why, s, estimates) for e, (secs, why) in out.items()}
+
+    def _bounded(self, secs: float | None, why: str, s: Step, estimates: dict) -> tuple[float | None, str]:
+        from fsla_devtools.graph import routerdb
+
+        if secs is not None and not why.startswith(routerdb.DIGEST) and s.timeout:
+            secs = min(secs, s.timeout)
+        cut = estimates.get((routerdb.CUT, s.digest), {}).get(routerdb.ANY) if s.digest else None
+        if not cut:
+            return secs, why
+        bound = CUT_GROWTH * cut[0]
+        bound = min(bound, s.timeout) if s.timeout else bound
+        return max(secs or 0.0, bound), (why + ", " if why else "") + "a cut run's bound"
+
+    def expected(self, s: Step, scheduler: str) -> float | None:
+        """One executor's expected run of the step (`expected_all` over it alone)."""
+        return self.expected_all(s, [scheduler])[scheduler][0]
 
 
 class _Cached:
@@ -746,13 +778,6 @@ def command_flags(command: str, pid: int | None = None) -> list[str]:
     and the router's log of the actions placed for it."""
     return [f"--remote_exec_header={COMMAND_HEADER}={command}",
             *([f"--remote_exec_header={PID_HEADER}={pid}"] if pid else [])]
-
-
-def program_class(scheduler: str, program: str) -> str | None:
-    """The history's key of an executor's recent CPU steps of one program (its file's name: a test's `test-setup.sh`,
-    `python3`, `gcc`), or None for a step that names none."""
-    name = os.path.basename(program or "")
-    return f"{CPU_CLASS}{scheduler}:{name}" if name else None
 
 
 def needs_of(properties: dict, cpu: bool = False) -> list[str]:
@@ -828,6 +853,13 @@ class Step:
     #: it JOINS its affinity group's box, where earlier members of the group are placed or finished: its worst case adds
     #: no money of its own (the group's first member held it; the box's end, its start's cap, bounds the group's cost)
     joins: bool = False
+    #: WHAT BAZEL NAMES IT (the fork's place request, from Bazel's `RequestMetadata`; "" from a fork that sends none):
+    #: its history's keys (`History.keys`)
+    mnemonic: str = ""
+    target: str = ""
+    configuration: str = ""
+    #: its expected run on each candidate and where that came from (`History.expected_all`, once a place)
+    expected: dict = field(default_factory=dict)
 
 
 class _Held(dict):
@@ -923,7 +955,7 @@ class Placer:
         self.watch = watch
         self.watched = (time.monotonic(), self._stamp())
         self._derived(routing)
-        self.history = History(folder / "steps.json", now)
+        self.history = History(folder, now)
         self.prices = Prices()
         self.reserved = _Held()
         self.starts: dict[str, Any] = {}
@@ -1170,8 +1202,10 @@ class Placer:
             return out
         out.absent_bytes = int(lacking.get("bytes") or 0)
         out.transfer = out.absent_bytes / (self.copy_rate * 1e6)
-        #: THE EXPECTED RUN: its recorded runs' median, else its class's (`History.expected`), its timeout only with none
-        out.expected = self.history.expected(s.digest, s.cpu, scheduler, s.timeout, s.program) or s.timeout
+        #: THE EXPECTED RUN: the lookup's (`History.expected_all`), its timeout only where no level is known
+        secs, out.expected_from = s.expected.get(scheduler) or self.history.expected_all(s, [scheduler])[scheduler]
+        out.expected = secs or s.timeout
+        out.expected_from = out.expected_from if secs else "its timeout"
         if kind in HERE:
             return self._assess_here(entry, s, out)
         return self._assess_box(entry, s, out)
@@ -1741,7 +1775,9 @@ class Placer:
                     clock=props.get("gpu_clock_lock") == router.GRANTED or bool(props.get(router.CLOCK_MHZ)), cpu=cpu,
                     quiet=props.get(QUIET) == router.GRANTED, absent=request.get("absent") or {},
                     properties=dict(props), exclusive=props.get("gpu_exclusive") == router.GRANTED,
-                    memory_mb=None if xml else memory.memory_mb(props.get(memory.MEMORY)))
+                    memory_mb=None if xml else memory.memory_mb(props.get(memory.MEMORY)),
+                    mnemonic=str(request.get("mnemonic") or ""), target=str(request.get("target") or ""),
+                    configuration=str(request.get("configuration") or ""))
 
     # -- affinity ------------------------------------------------------------------------------------------------------
 
@@ -1810,6 +1846,7 @@ class Placer:
                                        f"its candidates"}
         #: a member joining a group already on its box (one placed or finished there) rides it: no money of its own
         s.joins = group is not None and bool(group.scheduler) and bool(group.placed or group.finished)
+        s.expected = self.history.expected_all(s, list(request.get("candidates") or []))
         options = [self._assess(c, s) for c in candidates]
         if group is not None and group.scheduler and not any(o.ok for o in options) \
                 and self.entries[group.scheduler]["kind"] not in HERE:
@@ -1874,12 +1911,15 @@ class Placer:
                                             slots=gpu_slots, begin=begin, end=begin + chosen.expected, cpu=cpu_slots,
                                             timeout=s.timeout, cut_at=chosen.cut_at, properties=s.properties,
                                             program=s.program, pid=_pid(s.pid), command=s.command,
+                                            mnemonic=s.mnemonic, target=s.target, configuration=s.configuration,
+                                            memory_mb=s.memory_mb,
                                             memory=self.memory_units(self.entries[chosen.scheduler], s),
                                             card=chosen.card, quiet=s.quiet, affinity=key,
                                             epoch=group.epoch if group is not None else 0, step=s.digest)
         self._log("place", {"operation": operation, "step": s.digest, "timeout_s": s.timeout, "time_value_dph": s.value,
                             "waited_us": getattr(self, "waited_us", 0),
                             "cpu": s.cpu, "quiet": s.quiet, "program": request.get("program"), "memory_mb": s.memory_mb,
+                            "mnemonic": s.mnemonic or None, "target": s.target or None,
                             "needs": needs_of(s.properties, s.cpu), "command": s.command, "pid": s.pid,
                             "idle_hold_s": s.idle_hold, "box": name, "chosen": chosen.scheduler,
                             **({"affinity": key, "affinity_epoch": group.epoch, "affinity_box": group.box}
@@ -1941,13 +1981,19 @@ class Placer:
             del kept[:-(MAX_RETRIES + 1)]
         elif request.get("outcome") in ("result", "timeout", "cached"):
             self.step_faults.pop(digest, None)
-        if request.get("outcome") in ("result", "timeout") and request.get("duration_s"):
-            self.history.record(digest, float(request["duration_s"]), str(request.get("scheduler")), cpu, cut,
-                                held.program if held else "")
-        elif cut and held:
+        secs = float(request["duration_s"]) if request.get("outcome") in ("result", "timeout") \
+            and request.get("duration_s") else None
+        if secs is None and cut and held:
             #: no result came back (the box ended before it was told): the time it ran is the bound
-            self.history.record(digest, max(0.0, self.now() - held.begin), str(request.get("scheduler")), cpu, cut,
-                                held.program)
+            secs = max(0.0, self.now() - held.begin)
+        if secs is not None:
+            self.history.record({
+                "command_digest": digest, "executor": str(request.get("scheduler")), "cpu": int(cpu), "secs": secs,
+                "cut": int(cut), "outcome": str(request.get("outcome")),
+                "command_s": request.get("run_s"), "staging_s": request.get("staging_s"),
+                **({"mnemonic": held.mnemonic or None, "target": held.target or None,
+                    "configuration": held.configuration or None, "memory_mb": held.memory_mb,
+                    "program": os.path.basename(held.program or "")} if held else {"program": ""})})
         self._log("done", {**{k: request.get(k) for k in ("operation", "scheduler", "attempt", "outcome", "exit_code",
                                                             "duration_s", "retried", "error")},
                            "box": entry["name"] if entry is not None else None,
@@ -2010,10 +2056,8 @@ class Placer:
     # -- the provider's own reads, off the dispatch path -----------------------------------------------------------
 
     def refresh(self) -> list[str]:
-        """Each provider's price read again where a day passed; what was done, one line a provider. The steps'
-        durations written where they changed."""
+        """Each provider's price read again where a day passed; what was done, one line a provider."""
         said = []
-        self.history.flush()
         for entry in self.entries.values():
             if entry["kind"] in HERE or entry["name"] != entry["kind"]:
                 continue
@@ -2173,25 +2217,28 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
         placer.controller.start()
 
     def upkeep() -> None:
-        """What a request never waits on: the history, written every `HISTORY_WRITE_SECS`."""
+        """What a request never waits on: the steps' history written and its estimates rebuilt, every
+        `HISTORY_WRITE_SECS`."""
+        import sqlite3
+
         while True:
             try:
                 placer.history.flush()
-            except OSError as unwritten:
-                print(f"placer: the steps' durations unwritten ({unwritten})", file=sys.stderr, flush=True)
+            except (OSError, sqlite3.Error) as unwritten:
+                print(f"placer: the steps' history unwritten ({unwritten})", file=sys.stderr, flush=True)
             time.sleep(HISTORY_WRITE_SECS)
 
     threading.Thread(target=upkeep, daemon=True, name="placer upkeep").start()
     return server
 
 
-__all__ = ["BUILDBUDDY", "COMMAND_HEADER", "CPU_CLASS", "GPU_CLASS", "DEFAULT_STEP_SECS", "DESK", "HEADERS", "History",
+__all__ = ["BUILDBUDDY", "COMMAND_HEADER", "DEFAULT_STEP_SECS", "DESK", "HEADERS", "History",
            "IDLE_HOLD_HEADER", "MAX_RETRIES", "Option", "PID_HEADER", "PLAN_MAX_SECS", "Placer", "Plan", "Prices", "QUIET",
            "ROUTER_COMMAND",
            "SOCKET", "Step", "DRAIN_SECS", "PLACE_ANSWER_SECS", "ask",
            "TIME_VALUE_HEADER", "command_flags", "idle_hold_flags",
            "needs_of", "offers_of", "TEST_PROGRAM",
-           "overdue_ends", "pid_alive", "program_class", "queue_wait", "serve", "socket_path", "spawn",
+           "overdue_ends", "pid_alive", "queue_wait", "serve", "socket_path", "spawn",
            "step_timeout", "time_value", "urgency_flags"]
 
 

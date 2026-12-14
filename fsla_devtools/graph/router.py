@@ -1596,7 +1596,8 @@ ROUTER_CODE = (
     *(f"fsla_devtools/graph/{name}" for name in (
         "__init__.py", "router.py", "worker.py", "worker_program.py", "placement.py", "platforms.py", "cache_reach.py",
         "boxes.py", "boxctl.py", "boxlog.py", "box_modal.py", "box_modal_sdk.py", "box_nebius.py", "box_sandbox.py",
-        "box_seccomp_default.json", "build_limit.py", "container.py", "devices.py", "gpu.py", "spend.py", "warmup.py")),
+        "box_seccomp_default.json", "build_limit.py", "container.py", "devices.py", "gpu.py", "routerdb.py", "spend.py",
+        "warmup.py")),
     "pins/nativelink_pin.json", "pins/devbox_base_pin.json", "pins/linux_sandbox_pin.json")
 
 
