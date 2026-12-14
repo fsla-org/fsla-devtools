@@ -11,9 +11,9 @@ Its tables (`SCHEMA`):
   The router's placer is its one writer (`placement.History`).
 - `estimates`: REBUILT from `steps` (SQLite has no materialized view) by the placer's upkeep thread (`rebuild`): one row
   a (level, key, executor) with its median and its count over the recent window (`WINDOW_SECS`), and a `cut` row a step
-  with the longest of its cut runs. The levels (`LEVELS`), most specific first: the command's digest, the target and its
-  mnemonic, the mnemonic, the program. The placer loads it into memory after each rebuild (`load`); a placement never
-  queries the database.
+  with the longest of its cut runs. The levels (`LEVELS`), most specific first: the command's digest, the target (under its
+  workspace) and its mnemonic, the mnemonic, the program. The placer loads it into memory after each rebuild (`load`); a
+  placement never queries the database.
 - `sessions` and `session_fixes`: THE MONEY'S SESSIONS (fsla_devtools.graph.spend.SessionLog): a row a session of a box
   billed as running or as stopped, opened with its rate and closed once (a trigger refuses a second close, a unique
   index a second open session of one box), and a row a fix the poll made to them with why (`spend.corrections`).
@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS steps (
     at REAL NOT NULL,
     mnemonic TEXT,
     target TEXT,
+    workspace TEXT,
     configuration TEXT,
     command_digest TEXT NOT NULL,
     program TEXT NOT NULL DEFAULT '',
@@ -214,8 +215,8 @@ WITH recent AS (
 ), keyed AS (
     SELECT '{DIGEST}' AS level, command_digest AS key, executor, secs FROM recent WHERE command_digest != ''
     UNION ALL
-    SELECT '{TARGET}', target || ' ' || mnemonic, executor, secs FROM recent
-        WHERE target IS NOT NULL AND mnemonic IS NOT NULL
+    SELECT '{TARGET}', '@' || workspace || target || ' ' || mnemonic, executor, secs FROM recent
+        WHERE target IS NOT NULL AND mnemonic IS NOT NULL AND workspace IS NOT NULL AND workspace != ''
     UNION ALL
     SELECT '{MNEMONIC}', mnemonic, executor, secs FROM recent WHERE mnemonic IS NOT NULL
     UNION ALL
@@ -249,12 +250,24 @@ def connect(folder: Path) -> sqlite3.Connection:
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute(f"PRAGMA busy_timeout={int(BUSY_SECS * 1000)}")
     db.executescript(SCHEMA)
+    #: a `steps` table made before its `workspace` column keeps its rows, which name no workspace (the target level never
+    #: reads them)
+    if "workspace" not in {row["name"] for row in db.execute("PRAGMA table_info(steps)")}:
+        with contextlib.suppress(sqlite3.OperationalError):
+            db.execute("ALTER TABLE steps ADD COLUMN workspace TEXT")
     return db
 
 
+def target_key(workspace: str, target: str, mnemonic: str) -> str:
+    """The target level's key (`TARGET`): the step's label under its workspace's module (`@<workspace>//<label>`) and its
+    mnemonic, "" where the workspace, the label or the mnemonic is not named (the rows of before the workspace was
+    recorded, and a step whose front door sent none, have no target level)."""
+    return f"@{workspace}{target} {mnemonic}" if workspace and target and mnemonic else ""
+
+
 #: the columns of a step's row, in `insert_steps`'s order
-STEP_COLUMNS = ("at", "mnemonic", "target", "configuration", "command_digest", "program", "executor", "cpu", "secs",
-                "command_s", "staging_s", "memory_mb", "outcome", "cut")
+STEP_COLUMNS = ("at", "mnemonic", "target", "workspace", "configuration", "command_digest", "program", "executor", "cpu",
+                "secs", "command_s", "staging_s", "memory_mb", "outcome", "cut")
 
 
 #: a step's columns that are never NULL, and their value where a row names none

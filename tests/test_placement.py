@@ -2114,6 +2114,65 @@ class CpuWork(_Placement):
         row = last_row(self.placer, "cpu-r2")
         self.assertEqual((row["mnemonic"], row["executor"], row["secs"], row["cpu"]), ("CppCompile", "DESK", 30.0, 1))
 
+    def test_two_workspaces_same_label_are_kept_apart_at_the_target_level(self):
+        """`//:checks.ruff` is every repository's: the target level is keyed `@<workspace>//<label> <mnemonic>`, so a
+        light check of one workspace never prices a heavy one of another; the mnemonic level stays workspace-free."""
+        self.configure_cpu()
+        header = placement.WORKSPACE_HEADER
+        for workspace, secs in (("fsla", 8.0), ("warpline", 0.5)):
+            for n in range(3):
+                operation = f"{workspace}-{n}"
+                self.cpu(operation, mnemonic="TestRunner", target="//:checks.ruff", headers={header: workspace})
+                self.placer.handle({"op": "done", "operation": operation, "scheduler": "DESK", "outcome": "result",
+                                    "command_digest": f"cpu-{operation}", "duration_s": secs})
+        self.placer.history.flush()
+        self.assertEqual(last_row(self.placer, "cpu-fsla-2")["workspace"], "fsla")
+        for workspace, secs in (("fsla", 8.0), ("warpline", 0.5)):
+            self.cpu(f"new-{workspace}", mnemonic="TestRunner", target="//:checks.ruff", headers={header: workspace})
+            desk = next(o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK")
+            self.assertEqual((desk["expected"], desk["expected_from"].split()[0]), (secs, "target"))
+            self.assertEqual(self.log()[-1]["workspace"], workspace)
+        #: a third workspace has no runs of its label: the mnemonic's median (all six runs), never another's
+        self.cpu("new-devtools", mnemonic="TestRunner", target="//:checks.ruff", headers={header: "devtools"})
+        desk = next(o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK")
+        self.assertTrue(desk["expected_from"].startswith("mnemonic"))
+        #: a step whose front door named no workspace has no target level
+        self.cpu("new-none", mnemonic="TestRunner", target="//:checks.ruff")
+        desk = next(o for o in self.log()[-1]["options"] if o["scheduler"] == "DESK")
+        self.assertTrue(desk["expected_from"].startswith("mnemonic"))
+        self.assertEqual(placement.History.keys(placement.Step(0, "d", 0, mnemonic="M", target="//:t")),
+                         [("digest", "d"), ("mnemonic", "M")])
+        self.assertEqual(routerdb.target_key("w", "//p:t", "M"), "@w//p:t M")
+
+    def test_rows_before_the_workspace_column_never_key_a_target(self):
+        self.configure_cpu()
+        ran(self.placer, "DESK", "old", 99.0, mnemonic="TestRunner", target="//:checks.ruff")
+        keys = [k for level, k in self.placer.history.estimates if level == routerdb.TARGET]
+        self.assertEqual(keys, [])
+        db = routerdb.connect(self.root / "legacy")
+        db.execute("DROP TABLE steps")
+        db.execute("CREATE TABLE steps (id INTEGER PRIMARY KEY, at REAL NOT NULL, mnemonic TEXT, target TEXT, "
+                   "configuration TEXT, command_digest TEXT NOT NULL, program TEXT NOT NULL DEFAULT '', "
+                   "executor TEXT NOT NULL, cpu INTEGER NOT NULL DEFAULT 0, secs REAL NOT NULL, command_s REAL, "
+                   "staging_s REAL, memory_mb INTEGER, outcome TEXT NOT NULL, cut INTEGER NOT NULL DEFAULT 0)")
+        db.close()
+        db = routerdb.connect(self.root / "legacy")
+        self.assertIn("workspace", [r["name"] for r in db.execute("PRAGMA table_info(steps)")])
+
+    def test_the_front_door_names_its_workspace_s_module_to_the_router(self):
+        self.assertEqual(placement.command_flags("c", 7, "fsla"),
+                         ["--remote_exec_header=x-fsla-command=c", "--remote_exec_header=x-fsla-pid=7",
+                          "--remote_exec_header=x-fsla-workspace=fsla"])
+        self.assertEqual(placement.command_flags("c", 7), ["--remote_exec_header=x-fsla-command=c",
+                                                           "--remote_exec_header=x-fsla-pid=7"])
+        from fsla_devtools.graph import front_door
+
+        folder = self.root / "ws"
+        folder.mkdir()
+        (folder / "MODULE.bazel").write_text('module(name = "warpline", version = "0")\n')
+        self.assertEqual(front_door.module_name(folder), "warpline")
+        self.assertEqual(front_door.module_name(self.root), "")
+
     def test_a_cpu_step_with_no_runs_of_its_own_expects_its_program_s_runs_on_that_executor(self):
         """T258: the desk's tests (`test-setup.sh`, staging a 6 GB environment) ran 72 s where its CPU steps' median was
         1.7 s, so a gate's new tests were each costed at 1.7 s there and went to its 8 slots, BuildBuddy idle."""

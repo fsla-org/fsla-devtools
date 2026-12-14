@@ -141,8 +141,11 @@ PID_HEADER = "x-fsla-pid"
 #: as its steps finish): how long a box its steps ran on stays after its last step. The router holds a box for the
 #: longest any recent command asked (`boxlog.asked_hold`), else the default (`boxes.hold`)
 IDLE_HOLD_HEADER = "x-fsla-idle-hold"
-#: the headers the router hands the placer (the fork's `placer.headers`)
-HEADERS = (TIME_VALUE_HEADER, COMMAND_HEADER, PID_HEADER, IDLE_HOLD_HEADER)
+#: the client header naming the command's workspace (its module's name): the target level of the steps' history is keyed by
+#: it, since a label (`//:checks.ruff`) is every repository's
+WORKSPACE_HEADER = "x-fsla-workspace"
+#: the headers the router hands the placer (the fork's `placer.headers`, which forwards the list the router's config names)
+HEADERS = (TIME_VALUE_HEADER, COMMAND_HEADER, PID_HEADER, IDLE_HOLD_HEADER, WORKSPACE_HEADER)
 #: `--gpu_urgency_dph`'s words: `batch`, the cheapest money alone
 URGENCIES = {"batch": 0.0}
 #: A RUN KILLED AT ITS BOX'S END (T140) bounds the step's run from below: its expected run is at least this many times
@@ -502,7 +505,7 @@ class History:
         program = os.path.basename(s.program or "")
         return [(level, key) for level, key in (
             (routerdb.DIGEST, s.digest),
-            (routerdb.TARGET, f"{s.target} {s.mnemonic}" if s.target and s.mnemonic else ""),
+            (routerdb.TARGET, routerdb.target_key(s.workspace, s.target, s.mnemonic)),
             (routerdb.MNEMONIC, s.mnemonic),
             (routerdb.PROGRAM, program)) if key]
 
@@ -597,11 +600,12 @@ class _Cached:
         return value
 
 
-def command_flags(command: str, pid: int | None = None) -> list[str]:
-    """The front door's Bazel flags naming the command (its id, and its process) to the router: the start it announces,
-    and the router's log of the actions placed for it."""
+def command_flags(command: str, pid: int | None = None, workspace: str = "") -> list[str]:
+    """The front door's Bazel flags naming the command (its id, its process and its workspace's module) to the router: the
+    start it announces, the router's log of the actions placed for it, and its steps' history's target level."""
     return [f"--remote_exec_header={COMMAND_HEADER}={command}",
-            *([f"--remote_exec_header={PID_HEADER}={pid}"] if pid else [])]
+            *([f"--remote_exec_header={PID_HEADER}={pid}"] if pid else []),
+            *([f"--remote_exec_header={WORKSPACE_HEADER}={workspace}"] if workspace else [])]
 
 
 def needs_of(properties: dict, cpu: bool = False) -> list[str]:
@@ -1152,6 +1156,7 @@ class Placer:
                     need=int(props.get(router.SLOTS) or 1),
                     command=(request.get("headers") or {}).get(COMMAND_HEADER) or "",
                     pid=(request.get("headers") or {}).get(PID_HEADER) or "",
+                    workspace=str((request.get("headers") or {}).get(WORKSPACE_HEADER) or ""),
                     idle_hold=_secs((request.get("headers") or {}).get(IDLE_HOLD_HEADER)),
                     program=str(request.get("program") or ""),
                     clock=props.get("gpu_clock_lock") == router.GRANTED or bool(props.get(router.CLOCK_MHZ)), cpu=cpu,
@@ -1311,8 +1316,8 @@ class Placer:
                                             slots=gpu_slots, begin=begin, end=begin + chosen.expected, cpu=cpu_slots,
                                             timeout=s.timeout, cut_at=chosen.cut_at, properties=s.properties,
                                             program=s.program, pid=_pid(s.pid), command=s.command,
-                                            mnemonic=s.mnemonic, target=s.target, configuration=s.configuration,
-                                            memory_mb=s.memory_mb,
+                                            mnemonic=s.mnemonic, target=s.target, workspace=s.workspace,
+                                            configuration=s.configuration, memory_mb=s.memory_mb,
                                             memory=queue.memory_units(self.entries[chosen.scheduler], s),
                                             card=chosen.card, quiet=s.quiet, affinity=key,
                                             epoch=group.epoch if group is not None else 0, step=s.digest)
@@ -1328,6 +1333,7 @@ class Placer:
                             "waited_us": getattr(self, "waited_us", 0),
                             "cpu": s.cpu, "quiet": s.quiet, "program": request.get("program"), "memory_mb": s.memory_mb,
                             "mnemonic": s.mnemonic or None, "target": s.target or None,
+                            "workspace": s.workspace or None,
                             "needs": needs_of(s.properties, s.cpu), "command": s.command, "pid": s.pid,
                             "idle_hold_s": s.idle_hold, "box": name, "chosen": chosen.scheduler,
                             **({"affinity": key, "affinity_epoch": group.epoch, "affinity_box": group.box}
@@ -1403,6 +1409,7 @@ class Placer:
                 "cut": int(cut), "outcome": str(request.get("outcome")),
                 "command_s": request.get("run_s"), "staging_s": request.get("staging_s"),
                 **({"mnemonic": held.mnemonic or None, "target": held.target or None,
+                    "workspace": held.workspace or None,
                     "configuration": held.configuration or None, "memory_mb": held.memory_mb,
                     "program": os.path.basename(held.program or "")} if held else {"program": ""})})
         self._log("done", {**{k: request.get(k) for k in ("operation", "scheduler", "attempt", "outcome", "exit_code",
@@ -1631,7 +1638,7 @@ def serve(routing: dict, folder: Path, refresh_secs: float = 3600.0) -> _Server:
 __all__ = ["BUILDBUDDY", "COMMAND_HEADER", "DEFAULT_STEP_SECS", "DESK", "HEADERS", "History",
            "IDLE_HOLD_HEADER", "MAX_RETRIES", "Option", "PID_HEADER", "PLAN_MAX_SECS", "Placer", "Plan", "QUIET",
            "SOCKET", "Step", "DRAIN_SECS", "PLACE_ANSWER_SECS", "ask",
-           "TIME_VALUE_HEADER", "command_flags", "idle_hold_flags",
+           "TIME_VALUE_HEADER", "WORKSPACE_HEADER", "command_flags", "idle_hold_flags",
            "needs_of", "offers_of", "TEST_PROGRAM",
            "overdue_ends", "pid_alive", "queue_wait", "serve", "socket_path", "spawn",
            "step_timeout", "time_value", "urgency_flags"]

@@ -335,8 +335,8 @@ epoch seconds: its creation plus its start's `minutes`), `fsla-recipe` (the reci
 `prepare`, an image saved from it or a start that rebuilt its image) and `fsla-last-used` (epoch seconds, written at
 each stop of ours, `gpu.stop`; Blake, 2026-12-10: "Ok"). A label the provider refuses fails nothing and is said
 (`gpu.label`). The
-front door sends each build, test and run command's id and process to the router (`x-fsla-command`, `x-fsla-pid`
-headers); it prints on the command's own output each box started on demand for its steps (provider, the step, what sent
+front door sends each build, test and run command's id, process and workspace to the router (`x-fsla-command`, `x-fsla-pid`,
+`x-fsla-workspace` headers); it prints on the command's own output each box started on demand for its steps (provider, the step, what sent
 it there: `gpu_counters`, `gpu_clock_lock`, ... else a GPU, and the box's name), reading the placer's `start` records by
 the command's id. THE BOX LOG is the journal of the router's database (`router/router.db` in the router's state
 directory, WAL mode; graph/boxlog.py, graph/routerdb.py; Blake, 2026-12-13: "Let's just move them all now"), a row a

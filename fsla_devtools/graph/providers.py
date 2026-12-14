@@ -74,6 +74,8 @@ class Step:
     #: its history's keys (`placement.History.keys`)
     mnemonic: str = ""
     target: str = ""
+    #: its workspace's module name (`WORKSPACE_HEADER`): the target level of its history's keys is under it
+    workspace: str = ""
     configuration: str = ""
     #: its expected run on each candidate and where that came from (`placement.History.expected_all`, once a place)
     expected: dict = field(default_factory=dict)
@@ -155,6 +157,7 @@ class Reserved:
     program: str = ""
     mnemonic: str = ""
     target: str = ""
+    workspace: str = ""
     configuration: str = ""
     memory_mb: int | None = None
     #: its Bazel client's front door process (`PID_HEADER`), 0 where none was named: the hold goes with it; its command

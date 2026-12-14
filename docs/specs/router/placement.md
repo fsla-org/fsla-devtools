@@ -56,7 +56,7 @@ request: the action's mnemonic, its target's label, its configuration's id; null
    again for its run behind the others), the start's wait (0 on a warm worker, else the start it would make -- a Nebius resume, a create, one that rebuilds the image, a Modal sandbox's create -- at the median of the pool's last five complete starts of that kind under the present release (the pinned NativeLink and its image's recipe digest), its entry's configured `start_secs` under three: [gpu-boxes](gpu-boxes.md#a-commands-idle-hold)),
    **the data movement** (the bytes its reads lack, which the presence rule copies first, at `cache_reach.copy_rate`)
    and **the expected run** ([the steps' history](#the-steps-history): per executor, the median of the first level
-   with enough recent runs there -- the exact command's digest, the target and its mnemonic, the mnemonic, the program
+   with enough recent runs there -- the exact command's digest, the target under its workspace and its mnemonic, the mnemonic, the program
    -- a comparison's executors on one level, else its timeout) -- plus **the money, marginal**: the desk 0; BuildBuddy its plan's price of
    the run and of the copy's transfer; a box already up only the time the step extends its life -- its
    idle end after the step (the step's expected end plus its idle hold) less its idle end before it (its steps' expected
@@ -98,7 +98,7 @@ fork logs each placement's `survey_us` and `placer_us`.
 on taking, per executor, the most specific key with enough samples: "This sounds good"). It is the `steps` table of the
 router's database (`fsla_devtools.graph.routerdb`, `router/router.db` in the router's state directory, WAL mode),
 append-only, a row a finished attempt the placer heard end with a result, a timeout or its box's end (`Placer.done`):
-its mnemonic, target and configuration (from the place request), its command's digest, its program's name, its
+its mnemonic, target and configuration (from the place request), its workspace (the module's name the front door sends with each command, `x-fsla-workspace`), its command's digest, its program's name, its
 executor, its seconds on its worker (the fork's `duration_s`, the sample), its command's own and its staging's seconds
 (`run_s`, `staging_s` of the fork's `done`), its memory need, its outcome, whether its box's end cut it and when. The
 placer's process is its one writer: a `done` queues the row in memory and the upkeep thread writes the rows and REBUILDS
@@ -106,8 +106,10 @@ THE ESTIMATES every `HISTORY_WRITE_SECS` (5 s; `History.flush`) -- the `estimate
 materialized view: one row a (level, key, executor) with its median (window functions: the middle row of each group)
 and its count over the recent window (`routerdb.WINDOW_SECS`, three days), and a `cut` row a step with its longest run
 its box's end killed -- then loads it into the placer's memory. THE LOOKUP (`History.expected_all`), per executor: the
-first level with `routerdb.MIN_SAMPLES` (three) recent runs there -- the exact command's digest; the target and its
-mnemonic; the mnemonic; the program's name (`test-setup.sh`, `python3`, `gcc`) -- else the step's timeout. A
+first level with `routerdb.MIN_SAMPLES` (three) recent runs there -- the exact command's digest; the target under its workspace and
+its mnemonic (`@<workspace>//<label> <mnemonic>`: a label such as `//:checks.ruff` is every repository's, so two
+workspaces' runs of it are never one key; a row with no workspace, from before it was recorded or from a front door that
+sent none, keys no target); the mnemonic (workspace-free: a compile is a compile); the program's name (`test-setup.sh`, `python3`, `gcc`) -- else the step's timeout. A
 comparison never sets a fine key against a coarse one: its executors use the most specific level all of them have,
 else the most specific level any has, an executor without it taking another's estimate scaled by the two executors'
 ratio at the mnemonic level where both have it (unscaled where they do not). An estimate of a level other than the
@@ -116,7 +118,7 @@ expected run at least `CUT_GROWTH` times that run, at most its timeout). A place
 fork before 1.9.0-fsla.12) is looked up by its digest and its program. Every queue the placer models -- the desk's
 slots and memory, each card's, a box's -- is the expected runs of the steps placed on it, so ten queued compiles count as
 their median minutes, not a program's seconds. Each place line logs each option's `expected` and `expected_from`
-(the level, another executor's scaled, or its timeout), and the step's `mnemonic` and `target`. The JSON history of
+(the level, another executor's scaled, or its timeout), and the step's `mnemonic`, `target` and `workspace`. The JSON history of
 before (`router/steps.json`) is read once into rows (by digest alone) where the table is empty, and renamed `steps.json.imported`.
 
 One command's time value is the front door's `--gpu_urgency_dph=batch` (0: the cheapest money alone) or

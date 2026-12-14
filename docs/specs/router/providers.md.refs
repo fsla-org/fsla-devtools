@@ -1,6 +1,6 @@
 {"python": "3.11"}
-{"pinned_at": "9f2ccc2e8162", "reviewed": true, "sha256": "92e76b3253d3946d", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
-{"pinned_at": "9f2ccc2e8162", "reviewed": true, "sha256": "41c95db21d246555", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "4e8340b96b95", "reviewed": true, "sha256": "d1379ba198cbe6b8", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "4e8340b96b95", "reviewed": true, "sha256": "18e84eeb568799d2", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "3d0840bddd08", "reviewed": true, "sha256": "72a02f892048ea11", "target": "docs/specs/router/router.md#affinity"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "1abfc170b347a007", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "8e62cdbbad2eae6b", "target": "fsla_devtools/graph/boxpool.py::BoxPool"}

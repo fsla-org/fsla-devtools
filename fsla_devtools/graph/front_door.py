@@ -279,6 +279,12 @@ def _module_text(workspace: Path) -> str:
     return (workspace / "MODULE.bazel").read_text() if (workspace / "MODULE.bazel").is_file() else ""
 
 
+def module_name(workspace: Path) -> str:
+    """The workspace's module name (`module(name = "...")` of its module file), "" where it has none."""
+    found = re.search(r'(^|\n)module\(\s*name\s*=\s*"([^"]+)"', _module_text(workspace))
+    return found.group(2) if found else ""
+
+
 def depends_on_module(workspace: Path) -> bool:
     """Whether the workspace's module file depends on this module (`bazel_dep(name = "fsla_devtools", ...)`)."""
     return re.search(rf'bazel_dep\(\s*name\s*=\s*"{MODULE}"', _module_text(workspace)) is not None
@@ -729,12 +735,12 @@ def main(argv: list[str], workspace: Path) -> int:
     #: WHAT IT UNDERSTOOD of either, on the command's own output, before the build's
     for line in placement.understood(urgency, hold):
         print(line, file=sys.stderr, flush=True)
-    #: THE COMMAND'S ID and process, with which the router's log names a box it starts for this command's step and the
-    #: actions it places for it (`Announcer`, `boxlog`)
+    #: THE COMMAND'S ID, process and workspace, with which the router's log names a box it starts for this command's step
+    #: and the actions it places for it (`Announcer`, `boxlog`), and its steps' history keys a target by its workspace
     announce = uuid.uuid4().hex[:12] if command in BUILDS or command in TESTS else None
     #: a `run`'s actions carry its id as well, though its output announces nothing (the program's is its own)
     named = announce or (uuid.uuid4().hex[:12] if command in RUNS else None)
-    rest = [*urgency, *hold, *(placement.command_flags(named, os.getpid()) if named else []), *rest]
+    rest = [*urgency, *hold, *(placement.command_flags(named, os.getpid(), module_name(workspace)) if named else []), *rest]
     if command == "coverage":
         raise SystemExit("bazel coverage is refused: its instrumented build differs from the graph's, and the graph has "
                          "no coverage target")
