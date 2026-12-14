@@ -370,7 +370,7 @@ def build(placed: list[dict], copy_rate: float, now: Callable[[], float] = time.
     pool a provider entry (its instances its units; `pool`: its state folder, its starter and its log), in the entries'
     order. A box pool draws on its provider account's `boxpool.Account`, one an account in `accounts` (made where
     missing, and kept there by the caller), today one a provider kind."""
-    from fsla_devtools.graph import boxpool, buildbuddy, desk
+    from fsla_devtools.graph import boxes, boxpool, buildbuddy, desk
 
     kinds: dict[str, list[dict]] = {}
     for e in placed:
@@ -382,7 +382,8 @@ def build(placed: list[dict], copy_rate: float, now: Callable[[], float] = time.
         elif kind == BUILDBUDDY:
             out.append(buildbuddy.BuildBuddyProvider(mine, copy_rate, now))
         else:
-            account = (accounts if accounts is not None else {}).setdefault(kind, boxpool.Account(kind))
+            name = boxes.account(kind, mine[0]["settings"])
+            account = (accounts if accounts is not None else {}).setdefault(name, boxpool.Account(name))
             out.append(boxpool.BoxPool(mine, copy_rate, now, account=account, **pool))
     return out
 

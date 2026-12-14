@@ -59,11 +59,17 @@ class Report:
     source: str
     why: str = ""
     read_at: float = 0.0
+    #: what the report covers (its provider's `report_scope`: a Nebius project), else its pool's kind
+    scope: str = ""
 
 
-#: EACH PROVIDER KIND'S LAST REPORT THAT ANSWERED (`read`), in this process's memory; `FAILED` the last read's failure
+#: EACH POOL'S LAST REPORT THAT ANSWERED (`read`, by the pool's kind), in this process's memory; `FAILED` the last
+#: read's failure
 REPORTS: dict[str, Report] = {}
 FAILED: dict[str, Report] = {}
+#: EACH ACCOUNT'S POOLS (their kinds), as the router made them (`boxpool.BoxPool`): an account's spend is its pools'
+#: reports, each scope once, and their sessions
+MEMBERS: dict[str, set[str]] = {}
 
 
 def rates(provider: Any) -> tuple[float, float, str]:
@@ -257,9 +263,9 @@ def read(kind: str, provider: Any, now: float | None = None) -> Report:
     now = time.time() if now is None else now
     try:
         got = provider.reported()
-        found = Report(got.dollars, got.as_of, got.source, got.why, now)
+        found = Report(got.dollars, got.as_of, got.source, got.why, now, getattr(provider, "report_scope", "") or kind)
     except (OSError, SystemExit, ValueError) as unread:
-        found = Report(None, None, f"{kind}'s report", str(unread), now)
+        found = Report(None, None, f"{kind}'s report", str(unread), now, kind)
     if found.dollars is None:
         FAILED[kind] = found
     else:
@@ -268,20 +274,37 @@ def read(kind: str, provider: Any, now: float | None = None) -> Report:
     return found
 
 
+def members(kind: str, settings: dict) -> list[str]:
+    """The pools (kinds) of the account the pool `kind` draws on (its `account` setting, else its kind; `MEMBERS`),
+    `kind` among them."""
+    return sorted(MEMBERS.get(settings.get("account") or kind, set()) | {kind})
+
+
 def spent(kind: str, settings: dict, now: float | None = None) -> tuple[float | None, str]:
-    """The provider's spend ever as the router counts it now -- its report and the session log's unreported dollars
-    (the module's docstring) -- and how; None with why where its report was never read or never answered."""
+    """The account's spend ever as the router counts it now -- the reports of its pools, each scope (a Nebius project)
+    once, and the session log's unreported dollars of each pool (the module's docstring) -- and how; None with why where
+    a pool's report was never read or never answered."""
     now = time.time() if now is None else now
-    got = REPORTS.get(kind)
-    if got is None:
-        failed = FAILED.get(kind)
-        return None, (f"its provider's spend did not answer ({failed.source}: {failed.why})" if failed else
-                      "its provider's spend has not been read yet (the router reads it at its start)")
-    since = min(got.read_at - float(settings["report_lag_secs"]), got.as_of or got.read_at)
-    unreported = LOG.unreported(kind, since, now)
-    as_of = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(got.as_of)) if got.as_of else "its read"
-    return round(got.dollars + unreported, 4), (f"${got.dollars:.2f} reported as of {as_of} ({got.source}) and "
-                                                f"${unreported:.2f} of sessions since")
+    reports: dict[str, Report] = {}
+    for k in members(kind, settings):
+        got = REPORTS.get(k)
+        if got is None:
+            failed = FAILED.get(k)
+            whose = "its provider's" if k == kind else f"the account's pool {k}'s"
+            return None, (f"{whose} spend did not answer ({failed.source}: {failed.why})" if failed else
+                          f"{whose} spend has not been read yet (the router reads it at its start)")
+        reports[k] = got
+    scopes: dict[str, Report] = {}
+    for k, got in reports.items():
+        scopes.setdefault(got.scope or k, got)
+    lag = float(settings["report_lag_secs"])
+    unreported = sum(LOG.unreported(k, min(got.read_at - lag, got.as_of or got.read_at), now)
+                     for k, got in reports.items())
+    told = " + ".join(f"${got.dollars:.2f} reported as of "
+                      f"{time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(got.as_of)) if got.as_of else 'its read'} "
+                      f"({got.source}{f', {scope}' if len(scopes) > 1 else ''})" for scope, got in scopes.items())
+    reported = sum(got.dollars for got in scopes.values())
+    return round(reported + unreported, 4), f"{told} and ${unreported:.2f} of sessions since"
 
 
 def left(kind: str, settings: dict, now: float | None = None) -> tuple[float | None, str]:
@@ -313,5 +336,5 @@ def summary(kind: str, settings: dict, now: float | None = None) -> str:
     return f"{kind}: " + (f"${room:.2f} left: {how}" if room is not None else f"nothing can be spent: {how}")
 
 
-__all__ = ["FAILED", "KEEP_SECS", "LOG", "LOG_NAME", "REPORTS", "Report", "SessionLog", "corrections", "left", "rates",
-           "read", "refuse", "spent", "summary"]
+__all__ = ["FAILED", "KEEP_SECS", "LOG", "LOG_NAME", "MEMBERS", "REPORTS", "Report", "SessionLog", "corrections", "left",
+           "members", "rates", "read", "refuse", "spent", "summary"]

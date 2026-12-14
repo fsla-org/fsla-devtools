@@ -733,7 +733,8 @@ class StepTimeout(unittest.TestCase):
 
         provider = {"kind": "nebius", "settings": {"minutes": 150}, "worker_port": 50161,
                     "platforms": [{"name": "h100", "properties": {"gpu_arch": "sm_90a", "gpu_slots": "1"}}],
-                    "reach": {"reads": ["disk", "tier"], "writes": ["disk", "tier"], "kinds": {"tier": "local"}}}
+                    "reach": {"reads": ["disk", "tier"], "writes": ["disk", "tier"], "own": ["disk"],
+                              "kinds": {"tier": "local"}}}
         worker = gpu.worker_config(provider)["workers"][0]["local"]
         self.assertEqual(worker["max_action_timeout_s"], 150 * 60)
         self.assertEqual(worker["additional_environment"]["FSLA_STEP_TIMEOUT_S"], {"property": routes.TIMEOUT})

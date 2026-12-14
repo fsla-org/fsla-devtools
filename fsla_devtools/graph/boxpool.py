@@ -55,6 +55,7 @@ class BoxPool(Provider):
         #: THE ACCOUNT it draws on (`Account`, shared by every pool of that account): its money and its price list
         self.account = account if account is not None else Account(self.kind)
         self.account.pools.append(self)
+        spend.MEMBERS.setdefault(self.account.ident, set()).add(self.kind)
         self.starts: dict[str, Any] = {}
         self.ready: dict[str, float] = {}
         self.faults: dict[str, tuple[float, str]] = {}

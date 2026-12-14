@@ -669,7 +669,7 @@ class Placer:
                 capacity = {"gpu": 0, "cpu": int(config.machine("router.remote_jobs") or 80)}
                 entries[entry["scheduler"]] = {**entry, "capacity": capacity}
                 continue
-            settings = boxes.filled(boxes.schemas()[kind], entry["settings"])
+            settings = boxes.filled(boxes.schema(kind, entry["settings"]), entry["settings"])
             slots = [int(v) for p in entry["platforms"] for k, v in p["properties"].items() if k in router.CONSUMABLE]
             capacity = {"gpu": max(slots, default=1), "cpu": int(settings["cpu_slots"]) if entry.get("cpu") else 0}
             entries[entry["scheduler"]] = {**entry, "settings": settings, "capacity": capacity["gpu"],

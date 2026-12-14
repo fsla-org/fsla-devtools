@@ -335,7 +335,7 @@ def _provider_invalid(kind: str, value: Any) -> str | None:
         return f"{kind}: {why}"
     from fsla_devtools.graph import boxes as box_kinds
 
-    held = box_kinds.sandbox_holds(kind)
+    held = box_kinds.sandbox_holds(box_kinds.vendor(kind, value))
     false = [f for f in value.get("sandbox", []) if f not in held]
     if false:
         return (f"{kind}: sandbox names {false}, which its actions cannot hold (it holds {list(held) or 'none'}): a "
@@ -347,8 +347,28 @@ def _provider_invalid(kind: str, value: Any) -> str | None:
         return f"{kind}'s settings are strings or numbers: {loose} are not"
     from fsla_devtools.graph import boxes
 
-    why = boxes.invalid_settings(boxes.schemas()[kind], value)
+    if boxes.vendor(kind, value) not in PROVIDERS:
+        return f"{kind}'s provider is one of {list(PROVIDERS)}, got {boxes.vendor(kind, value)!r}"
+    why = boxes.invalid_settings(boxes.schema(kind, value), value)
     return f"{kind} {why}" if why else None
+
+
+def _accounts_invalid(executors: list[dict]) -> str | None:
+    """Why the pools' accounts are refused, or None: the pools naming one account (`boxes.account`) are of one provider
+    and name one spend cap, the account's."""
+    from fsla_devtools.graph import boxes
+
+    seen: dict[str, tuple[str, Any, str]] = {}
+    for e in executors:
+        if not is_provider(e):
+            continue
+        kind = kind_of(e)
+        account, vendor, cap = boxes.account(kind, e[kind]), vendor_of(e), e[kind].get("spend_cap_usd")
+        if account in seen and seen[account][:2] != (vendor, cap):
+            return f"the pools {seen[account][2]!r} and {kind!r} name the account {account!r}: an account's pools are " \
+                   f"of one provider with one spend_cap_usd, got {seen[account][:2]} and {(vendor, cap)}"
+        seen.setdefault(account, (vendor, cap, kind))
+    return None
 
 
 def invalid(value: Any) -> str | None:
@@ -410,11 +430,16 @@ def invalid(value: Any) -> str | None:
         return "executors is a list of entries"
     served: dict[str, list[tuple[int, str]]] = {}
     for i, entry in enumerate(executors):
-        kinds = [k for k in KINDS if isinstance(entry, dict) and k in entry]
-        if len(kinds) != 1 or sorted(entry) != sorted([kinds[0], "platforms", "reads", "writes"]):
-            return f"executor {i} is one of {list(KINDS)} with its \"platforms\" and the tiers it \"reads\" and " \
-                   f"\"writes\" (docs/specs/router/router.md#the-reach-table), got {entry!r}"
-        why = (_provider_invalid if kinds[0] in PROVIDERS else _kind_invalid)(kinds[0], entry[kinds[0]])
+        kinds = [k for k in entry if k not in ENTRY_KEYS] if isinstance(entry, dict) else []
+        if len(kinds) != 1 or sorted(entry) != sorted([kinds[0], *ENTRY_KEYS]):
+            return f"executor {i} is one of {list(KINDS)}, or a pool of a provider its \"provider\" setting names, " \
+                   "with its \"platforms\" and the tiers it \"reads\" and \"writes\" " \
+                   f"(docs/specs/router/router.md#the-reach-table), got {entry!r}"
+        pool = is_provider(entry)
+        if kinds[0] not in KINDS and not (pool and _POOL.fullmatch(kinds[0])):
+            return f"executor {i}: {kinds[0]!r} is one of {list(KINDS)}, or a pool's kind (lowercase words joined by " \
+                   f"-, each starting with a letter) whose \"provider\" setting is one of {list(PROVIDERS)}"
+        why = (_provider_invalid if pool else _kind_invalid)(kinds[0], entry[kinds[0]])
         if why:
             return f"executor {i}: {why}"
         names = entry["platforms"]
@@ -427,19 +452,21 @@ def invalid(value: Any) -> str | None:
         for p in names:
             #: a need set any providers may serve (the router places each step), and Bazel's host platform every
             #: executor (THE CPU ROUTE); BuildBuddy's pool serves its own alone
-            if p in served and p != HOST_PLATFORM and (kinds[0] not in PROVIDERS
-                                                       or any(k not in PROVIDERS for _, k in served[p])):
+            if p in served and p != HOST_PLATFORM and (not pool or any(not pooled for _, pooled in served[p])):
                 return f"platform {p!r} is served by executors {[j for j, _ in served[p]]} and {i}: a platform the " \
                        "BuildBuddy entry serves is its pool's alone"
-            served.setdefault(p, []).append((i, kinds[0]))
-    kinds = [next(k for k in KINDS if k in e) for e in executors]
-    twice = sorted({k for k in kinds if k in PROVIDERS and kinds.count(k) > 1})
+            served.setdefault(p, []).append((i, pool))
+    kinds = [kind_of(e) for e in executors]
+    twice = sorted({k for k in kinds if kinds.count(k) > 1 and k != "buildbuddy"})
     if twice:
-        return f"executors name {twice} twice: a provider kind is one entry (its box's state is the kind's)"
+        return f"executors name {twice} twice: a pool's kind is one entry (its boxes' state is the kind's)"
+    why = _accounts_invalid(executors)
+    if why:
+        return why
     if kinds.count("buildbuddy") > 1:
         return f"executors name {kinds.count('buildbuddy')} BuildBuddy entries: one, the routes' default, serves its " \
                "platforms"
-    why = _desk_invalid(value["desk"]) or cache_reach.invalid(value, kinds)
+    why = _desk_invalid(value["desk"]) or cache_reach.invalid(value, [vendor_of(e) for e in executors])
     if why:
         return why
     rates = value.get("copy_mb_s", {})
@@ -690,9 +717,30 @@ def tier_name(router: dict) -> str | None:
     return router["cache"][-1]["name"] if tier(router) else None
 
 
+#: AN EXECUTOR ENTRY'S KEYS beside its kind (`kind_of`)
+ENTRY_KEYS = ("platforms", "reads", "writes")
+
+#: A POOL'S KIND (`kind_of`), where it is no provider's own name: words of lowercase letters and digits, each starting
+#: with a letter, joined by `-` (`nebius-b200`), so no kind ends as an instance's number (`instance_name`)
+_POOL = re.compile(r"[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*")
+
+
 def kind_of(entry: dict) -> str:
-    """An executor entry's kind."""
-    return next(k for k in KINDS if k in entry)
+    """An executor entry's kind: its one key beside `ENTRY_KEYS` -- `buildbuddy`, a provider (`nebius`), or a pool of
+    a provider its `provider` setting names (`nebius-b200`)."""
+    return next(k for k in entry if k not in ENTRY_KEYS)
+
+
+def vendor_of(entry: dict) -> str:
+    """The provider an executor entry rents from (`boxes.vendor`): its `provider` setting, else its kind."""
+    kind = kind_of(entry)
+    value = entry[kind]
+    return (value.get("provider") if isinstance(value, dict) else None) or kind
+
+
+def is_provider(entry: dict) -> bool:
+    """Whether an executor entry is a box pool of one of `PROVIDERS`."""
+    return vendor_of(entry) in PROVIDERS
 
 
 def buildbuddy(router: dict) -> dict | None:
@@ -717,7 +765,7 @@ def provider_platforms(router: dict | None = None) -> dict[str, list[str]]:
         router = settings()
     out: dict[str, list[str]] = {}
     for e in router["executors"]:
-        if kind_of(e) in PROVIDERS:
+        if is_provider(e):
             for p in e["platforms"]:
                 if p != HOST_PLATFORM:
                     out.setdefault(p, []).append(kind_of(e))
@@ -794,7 +842,7 @@ def providers(router: dict, gpu_platforms: list[dict] | None = None) -> list[dic
     out = []
     for e in router["executors"]:
         kind = kind_of(e)
-        if kind not in PROVIDERS:
+        if not is_provider(e):
             continue
         served = []
         cpu = HOST_PLATFORM in e["platforms"]
@@ -809,7 +857,7 @@ def providers(router: dict, gpu_platforms: list[dict] | None = None) -> list[dic
             platform = declared[name]
             from fsla_devtools.graph import boxes
 
-            withheld = sorted(set(platform.get("grants", [])) & set(boxes.withheld(kind)))
+            withheld = sorted(set(platform.get("grants", [])) & set(boxes.withheld(vendor_of(e))))
             if withheld:
                 raise SystemExit(f"the {kind} executor serves platform {name!r}, which grants {withheld}: a {kind} box "
                                  "cannot offer it (docs/specs/router/gpu-boxes.md#gpu-boxes)")
@@ -830,7 +878,7 @@ def providers(router: dict, gpu_platforms: list[dict] | None = None) -> list[dic
             index = len(out)
             out.append({"kind": kind, "name": instance_name(kind, box_index),
                         "settings": {k: v for k, v in e[kind].items() if k != "sandbox"},
-                        "sandbox": list(e[kind].get("sandbox", PROVIDER_SANDBOX[kind])), "platforms": served,
+                        "sandbox": list(e[kind].get("sandbox", PROVIDER_SANDBOX[vendor_of(e)])), "platforms": served,
                         "scheduler": f"{kind.upper()}_{index}",
                         "worker_port": router["port"] + WORKER_PORT_OFFSET + index, "buildbuddy": direct(router, kind),
                         "reach": cache_reach.entry_reach(router, kind), "cpu": cpu,
@@ -1324,7 +1372,7 @@ def key_files(router: dict, boxes: bool = True) -> list[tuple[str, str]]:
             for i, t in enumerate(router["cache"]) if boxes and "providers_key_file" in t.get("buildbuddy", {})]
     for i, e in enumerate(router["executors"]):
         kind = kind_of(e)
-        if boxes or kind not in PROVIDERS:
+        if boxes or not is_provider(e):
             out.append((f"executor {i} ({kind})", e[kind]["key_file"]))
     return out
 

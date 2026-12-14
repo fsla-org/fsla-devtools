@@ -68,7 +68,7 @@ A box pool draws on its provider ACCOUNT (`boxpool.Account`, made once an accoun
 money -- what the provider reports of the account's spend, the session log's unreported dollars and the one spend cap,
 against the steps placed on every pool of the account and every live quote of each -- and the price list. A pool keeps
 what is its own: its boxes, their minders and its box controller (`boxctl.Controller`, one a pool: its listing, its poll
-and its spend report). Today an account is a provider kind's, one pool each.
+and its spend report). A pool's entry names its account (`account`, `boxes.account`; none: its kind), so two pools of one provider -- `nebius` and `nebius-b200`, the second naming `provider: nebius` -- draw on one account where they name the same.
 
 ## Why
 

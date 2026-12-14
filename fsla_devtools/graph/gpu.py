@@ -173,7 +173,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
             "connections_per_endpoint": max(1, TUNNEL_CONNECTIONS // TUNNELS)}
     names = [p["name"] for p in provider["platforms"]]
     #: a step's longest run on the box: the box's lifetime (its start's cap), each step's own timeout enforced within it
-    lifetime = boxes.filled(boxes.schemas()[provider["kind"]], provider["settings"])["minutes"] * 60
+    lifetime = boxes.filled(boxes.schema(provider["kind"], provider["settings"]), provider["settings"])["minutes"] * 60
     direct = provider.get("buildbuddy")
     disk = {"filesystem": {"content_path": f"{BOX_ROOT}/cas", "temp_path": f"{BOX_ROOT}/tmp-cas",
                            "eviction_policy": {"max_bytes": BOX_CAS_GB * GIB}}}
@@ -186,7 +186,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
         volume_store = {"name": "VOLUME", "filesystem": {"content_path": f"{volume}/cas", "temp_path": f"{volume}/tmp-cas",
                                                          "eviction_policy": {"max_bytes": 0}}}
         own["volume"] = {"ref_store": {"name": "VOLUME"}}
-    missing = [n for n in provider["reach"]["reads"] if n in cache_reach.OWN[provider["kind"]] and n not in own]
+    missing = [n for n in provider["reach"]["reads"] if n in provider["reach"]["own"] and n not in own]
     if missing:
         raise SystemExit(f"the {provider['kind']} entry reads {missing}, which its boxes do not have")
     bb_cas = {"grpc": {"instance_name": "", "endpoints": [router._endpoint(direct["endpoint"])], "store_type": "cas",
@@ -194,7 +194,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
                        "headers": {router.HEADER: router._key(direct["key_file"])}}} if direct else None
     box_cas = cache_reach.worker_chain(provider["kind"], provider["reach"], own, {"ref_store": {"name": "ROUTER_CAS"}},
                                        bb_cas)
-    settings = boxes.filled(boxes.schemas()[provider["kind"]], provider["settings"])
+    settings = boxes.filled(boxes.schema(provider["kind"], provider["settings"]), provider["settings"])
     gpu_slots = max((int(v["values"][0]) for k, v in router.worker_properties(provider).items()
                      if k in router.CONSUMABLE), default=1)
     return {
@@ -569,7 +569,7 @@ def _kinds() -> list[str]:
     from fsla_devtools.graph import router
 
     routing = router.settings()
-    return [router.kind_of(e) for e in routing["executors"] if router.kind_of(e) in router.PROVIDERS] if routing else []
+    return [router.kind_of(e) for e in routing["executors"] if router.is_provider(e)] if routing else []
 
 
 def _kind(kind: str | None) -> str:
@@ -795,7 +795,8 @@ def _served(kind: str | None = None) -> tuple[str, dict, list[str], dict]:
                          "(docs/specs/router/gpu-boxes.md#gpu-boxes)")
     entry = found[0]
     kind = entry["kind"]
-    return kind, boxes.filled(boxes.schemas()[kind], entry["settings"]), [p["name"] for p in entry["platforms"]], entry
+    settings = boxes.filled(boxes.schema(kind, entry["settings"]), entry["settings"])
+    return kind, settings, [p["name"] for p in entry["platforms"]], entry
 
 
 def _commands(provider: object) -> dict:

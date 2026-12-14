@@ -1242,6 +1242,26 @@ class Spend(unittest.TestCase):
             spend.refuse("modal", self.settings, 9.0, t0 + 7200)
         spend.refuse("modal", self.settings, 8.0, t0 + 7200)
 
+    def test_an_accounts_spend_is_each_projects_report_once_and_every_pools_sessions(self):
+        #: two Nebius pools of one account in two projects, and a third pool of the account in the first project
+        self.addCleanup(spend.MEMBERS.clear)
+        spend.MEMBERS["nebius"] = {"nebius", "nebius-b200", "nebius-h100b"}
+        t0 = self.now[0]
+        spend.REPORTS["nebius"] = spend.Report(30.0, t0, "a report", read_at=t0, scope="project 1")
+        spend.REPORTS["nebius-h100b"] = spend.Report(30.0, t0, "a report", read_at=t0, scope="project 1")
+        b200 = {**self.settings, "account": "nebius"}
+        with self.subTest("a pool's report not yet read counts nothing"):
+            self.assertIsNone(spend.spent("nebius-b200", b200, t0)[0])
+            self.assertIn("the account's pool nebius-b200", spend.spent("nebius", b200, t0)[1])
+        spend.REPORTS["nebius-b200"] = spend.Report(12.0, t0, "a report", read_at=t0, scope="project 2")
+        self.log.begin("nebius-b200", "nebius-b200", "vm-1", "a", "running", 3.6, "a rate")
+        self.now[0] = t0 + 1000
+        total, how = spend.spent("nebius-b200", b200, t0 + 1000)
+        #: project 1 once ($30), project 2 ($12), and the B200 pool's session since its report: 1000 s at $3.60
+        self.assertEqual(total, 43.0)
+        self.assertIn("project 2", how)
+        self.assertEqual(spend.left("nebius", b200, t0 + 1000)[0], 7.0)
+
     def test_a_report_that_fails_keeps_the_last_that_answered_and_none_refuses(self):
         class Provider:
             def __init__(self, dollars):

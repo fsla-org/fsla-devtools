@@ -11,12 +11,24 @@
                   "profile": "<CLI profile>", "project": "<project id>", "subnet": "<subnet id>",
                   "spend_cap_usd": 100.0, "billing_contract": "<billing contract id>", "log": "~/.cache/fsla/nebius_api.log",
                   "ssh_key": "~/.ssh/fsla_box", "minutes": 150, "max_boxes": 2},
-       "platforms": ["h100", "h100_exclusive"], "reads": ["disk", "ssd"], "writes": ["disk", "ssd"]}
+       "platforms": ["h100", "h100_exclusive"], "reads": ["disk", "ssd"], "writes": ["disk", "ssd"]},
+      {"nebius-b200": {"provider": "nebius", "account": "nebius", "key_file": "~/.config/nebius/credentials.json",
+                       "image": "fsla-box-b200", "policy": "<its own pricing policy id>", "profile": "<CLI profile>",
+                       "project": "<the B200 project's id>", "subnet": "<the B200 project's subnet id>",
+                       "platform": "gpu-b200-sxm", "preset": "1gpu-20vcpu-224gb", "max_dph": 4.00, "card": "b200",
+                       "spend_cap_usd": 100.0, "billing_contract": "<billing contract id>",
+                       "log": "~/.cache/fsla/nebius_b200_api.log", "ssh_key": "~/.ssh/fsla_box", "minutes": 150,
+                       "max_boxes": 1},
+       "platforms": ["b200", "b200_exclusive"], "reads": ["disk", "ssd"], "writes": ["disk", "ssd"]}
     ]
   },
   "gpu_platforms": [
     {"name": "h100", "arch": "sm_90a", "backend": "executor", "grants": [], "exec_properties": {"gpu_slots": "1"}},
     {"name": "h100_exclusive", "arch": "sm_90a", "backend": "executor",
+     "grants": ["gpu_counters", "gpu_clock_lock", "gpu_exclusive"], "exec_properties": {"gpu_slots": "4"}},
+    {"name": "b200", "arch": "sm_100a", "backend": "executor", "grants": [], "card": "b200",
+     "exec_properties": {"gpu_slots": "1"}},
+    {"name": "b200_exclusive", "arch": "sm_100a", "backend": "executor", "card": "b200",
      "grants": ["gpu_counters", "gpu_clock_lock", "gpu_exclusive"], "exec_properties": {"gpu_slots": "4"}}
   ]
 }

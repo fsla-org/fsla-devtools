@@ -539,6 +539,10 @@ class Modal:
         self.price_read = Price(round(dph, 4), source, time.time())
         return self.price_read
 
+    #: what its report of its spend covers (`spend.Report.scope`): the workspace's every object, so an account's pools
+    #: count it once
+    report_scope = "the workspace"
+
     def reported(self) -> Reported:
         """ITS SPEND EVER, BEFORE ITS CREDITS (the module's docstring): the history before this month read once and
         kept (`SpendBook`), then only this month's days and today's hours each read; no call at all while a refusal's
