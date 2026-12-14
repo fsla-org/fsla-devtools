@@ -1,12 +1,12 @@
 {"python": "3.11"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
-{"pinned_at": "6486179690db", "reviewed": true, "sha256": "2dbf43edf65c3436", "target": "docs/specs/router/gpu-boxes.md#budget"}
+{"pinned_at": "9f2ccc2e8162", "reviewed": true, "sha256": "2dbf43edf65c3436", "target": "docs/specs/router/gpu-boxes.md#budget"}
 {"pinned_at": "41cfef3dde48", "reviewed": true, "sha256": "78c9d321e1fac7ae", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "c151105610306554", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "c3d09edf08d8f632", "target": "docs/specs/router/placement.md#holds"}
-{"pinned_at": "6486179690db", "reviewed": true, "sha256": "41c95db21d246555", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "6486179690db", "reviewed": true, "sha256": "061e5c0c7ee65c42", "target": "docs/specs/router/router.md#the-reach-table"}
-{"pinned_at": "6486179690db", "reviewed": true, "sha256": "b464007a4dab8718", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "9f2ccc2e8162", "reviewed": true, "sha256": "41c95db21d246555", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "9f2ccc2e8162", "reviewed": true, "sha256": "ff4644ad911b5097", "target": "docs/specs/router/router.md#the-reach-table"}
+{"pinned_at": "9f2ccc2e8162", "reviewed": true, "sha256": "275080c2969d5bc4", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "1abfc170b347a007", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
 {"pinned_at": "9b4f0384404d", "reviewed": true, "sha256": "e2fc4bb6656b86bb", "target": "docs/specs/router/worker.md#the-input-staging"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
