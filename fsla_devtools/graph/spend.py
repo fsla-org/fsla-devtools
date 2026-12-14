@@ -32,8 +32,8 @@ closed; one whose box lists in the other state is closed and the other opened; a
 no open session gets one opened now. Each fix is a row of its own in `session_fixes` (why) and a line in the router's
 log, and `bazel --gpu boxes` shows the day's (`corrections`): never silent, wrong by one poll at most. Its one reader is
 `unreported`, from the sessions this process loaded once. At the boot the sessions ended past `KEEP_SECS` are deleted.
-The JSON log of before (`router/sessions.jsonl`) is read once into the table (`routerdb.import_sessions`) and left as a
-file.
+The JSON log of before (`router/sessions.jsonl`) is read once into the table (`routerdb.import_sessions`) and renamed
+`sessions.jsonl.imported`.
 """
 from __future__ import annotations
 
@@ -75,12 +75,31 @@ FAILED: dict[str, Report] = {}
 MEMBERS: dict[str, set[str]] = {}
 
 
-def rates(provider: Any) -> tuple[float, float, str]:
-    """A provider's dollars an hour of a running box and of a stopped one (its disk alone; 0 where it bills none), at its
-    price as last read (`cost`), and where the price came from."""
+#: EACH POOL'S LAST PRICE READ (its kind's `Price`: the provider's own read of a running hour, never an estimate), kept by
+#: whoever reads one (`rates`, the account's price list: fsla_devtools.graph.boxpool), so a session opened by an action that
+#: has read none of its own (a resume, the poll's fix) takes the one the pool last read
+PRICES: dict[str, Any] = {}
+
+
+def note_price(kind: str, found: Any) -> None:
+    """A price read of the pool `kind`'s provider (`found`, a `boxes.Price`) is the pool's last read, unless it is an
+    estimate (a read that did not answer)."""
+    if found is not None and not found.source.startswith("estimate"):
+        PRICES[kind] = found
+
+
+def rates(provider: Any, kind: str = "") -> tuple[float, float, str]:
+    """A provider's dollars an hour of a running box and of a stopped one (its disk alone; 0 where it bills none), at the
+    price its provider read, else the last one read of the pool `kind` (`PRICES`), the settings' cap rates only where none
+    was ever read; and where the price came from."""
     found = getattr(provider, "price_read", None)
-    return (float(provider.cost(60, 60)), float(provider.cost(0, 60)),
-            found.source if found else "its settings' rates (no price read)")
+    if found:
+        note_price(kind, found)
+        return float(provider.cost(60, 60)), float(provider.cost(0, 60)), found.source
+    last = PRICES.get(kind)
+    if last:
+        return float(last.dph), float(provider.cost(0, 60)), f"{last.source}, as last read"
+    return float(provider.cost(60, 60)), float(provider.cost(0, 60)), "its settings' rates (no price read)"
 
 
 class SessionLog:

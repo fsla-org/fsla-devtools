@@ -1592,13 +1592,15 @@ class Burst(_Placement):
     def test_a_history_write_holds_no_place(self):
         """The property, not a runner's milliseconds: a place is answered while the write is held mid-serialize."""
         self.warm("nebius")
+        #: the served placer's journal has its thread (a record never waits on the writer a flush holds)
+        self.placer.journal.start()
         self.placer.history.record({"command_digest": "old", "executor": "NEBIUS_1", "secs": 3.0, "outcome": "result"})
         inside, gate = threading.Event(), threading.Event()
         self.addCleanup(gate.set)
         real = routerdb.rebuild
 
         def held(db, now):
-            if threading.current_thread() is write:
+            if threading.current_thread().name == "router writer":
                 inside.set()
                 gate.wait(30)
             return real(db, now)

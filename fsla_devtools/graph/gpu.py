@@ -934,6 +934,9 @@ def router_blobs(routing: dict) -> set[str]:
 #: THE BUILDBUDDY COUNT'S BOUND AT A STOP (`stop`): the count scans the box's CAS over ssh (six minutes once, while the
 #: box's own guard was powering it off), so a stop counts beside its provider's stop, never before it, for at most this
 EGRESS_STOP_SECS = 60
+#: THE COUNT'S BOUND AT A STATUS (`status`): a status that prints a line and waits for the box's CAS scan hung past 150 s
+#: once, so it counts for at most this, and says so where the box did not answer in time
+EGRESS_STATUS_SECS = 30
 
 
 def buildbuddy_egress(settings: dict, address: str, provider: object | None = None, secs: int = 300) -> dict | None:
@@ -1671,7 +1674,7 @@ def _session(kind: str, name: str, provider: object, box: boxes.Box, what: str) 
     (`spend.LOG`), at the provider's price of a running hour, or of a stopped one."""
     from fsla_devtools.graph import boxpool
 
-    running, stopped, source = spend.rates(provider)
+    running, stopped, source = spend.rates(provider, kind)
     spend.LOG.begin(kind, name, box.id, box.name, what, running if what == "running" else stopped, source)
     if what == "stopped":
         boxpool.cold_ended(box.id)
@@ -1823,7 +1826,7 @@ def status(kind: str | None = None) -> int:
         worker = ssh(settings, seen.address, f"{_commands(provider)['active']}; "
                      f"curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{BOX_HEALTH}/status", 60)
         print(f"gpu: worker {' '.join(worker.stdout.split())}")
-        _log_egress(name, kind, settings, state, provider)
+        _log_egress(name, kind, settings, state, provider, EGRESS_STATUS_SECS)
     if state.get("state") == "running":
         #: the session so far, at the real price (the session log counts it toward the spend)
         running = box.running_secs + (time.time() - box.running_since if box.running_since else 0.0)

@@ -451,12 +451,12 @@ class Prices:
         self.data: dict[str, dict] = {}
 
     def get(self, kind: str, settings: dict, provider: Any, now: float) -> tuple[float, str]:
-        """Its price in dollars a running hour and its source: the config's, else the one read while fresh, else the
-        provider's own rate (`cost` of an hour: its settings') until the refresh reads the provider's."""
+        """Its price in dollars a running hour and its source: the config's, else the last one read (its refresh reads it
+        again when it is old), else the provider's own rate (`cost` of an hour: its settings') where none was ever read."""
         if settings.get("price_dph") is not None:
             return float(settings["price_dph"]), "the machine config (price_dph)"
         held = self.data.get(kind)
-        if held and now - held.get("at", 0) < PRICE_SECS:
+        if held:
             when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(held["at"]))
             return float(held["dph"]), f"{held['source']}, as of {when}"
         return float(provider.cost(60, 60)), "its settings' rate (no price read yet)"
@@ -468,6 +468,10 @@ class Prices:
         if held and now - held.get("at", 0) < PRICE_SECS:
             return held
         found = provider.price()
+        spend.note_price(kind, found)
+        if found.source.startswith("estimate") and held:
+            #: a read that did not answer leaves the one that did (its age says when it is read again)
+            return held
         self.data[kind] = {"dph": found.dph, "source": found.source, "at": now}
         return self.data[kind]
 
@@ -498,12 +502,12 @@ def start_command(kind: str, timeout: float, replace: str | None, command: str =
 #: (`cold_load`, the refresh thread's, into `COLD`), its configured seconds under `COLD_MIN` (`BoxPool.start_estimate`)
 COLD_LAST, COLD_MIN = 5, 3
 COLD: dict[tuple[str, str], tuple[float, float, int]] = {}
-#: the medians of each pool's kinds of start: the last `COLD_LAST` complete rows of each under the release
+#: the medians of each pool's kinds of start: the last `COLD_LAST` complete rows of each under its pool's release
 COLD_MEDIANS = f"""
 WITH complete AS (
     SELECT provider, kind, first_step - asked AS wait, first_step - COALESCE(billing_began, asked) AS billed,
            ROW_NUMBER() OVER (PARTITION BY provider, kind ORDER BY id DESC) AS recent
-    FROM cold_starts WHERE release = :release AND outcome = 'up' AND first_step IS NOT NULL
+    FROM cold_starts WHERE provider = :provider AND release = :release AND outcome = 'up' AND first_step IS NOT NULL
 ), last AS (
     SELECT * FROM complete WHERE recent <= {COLD_LAST}
 ), ranked AS (
@@ -527,13 +531,33 @@ def _cold_db() -> sqlite3.Connection:
     return routerdb.shared(router.state_dir())
 
 
-def cold_release() -> str:
-    """THE WORKER'S RELEASE a box runs: the NativeLink release pinned (`pins/nativelink_pin.json`'s version)."""
+def cold_release(pool: str = "") -> str:
+    """THE RELEASE A START IS A POPULATION OF: the NativeLink release pinned (`pins/nativelink_pin.json`'s version) and the
+    digest of the recipe that prepares the pool `pool`'s box image (`gpu.recipe_digest_of` its platforms' grants: a new
+    recipe is a new start kind's population, its start the first of it), joined by `+`; the version alone where the
+    recipe cannot be read."""
     from fsla_devtools import pinned
 
     try:
-        return str(pinned.read_pin("nativelink")["version"])
+        version = str(pinned.read_pin("nativelink")["version"])
     except (OSError, ValueError, KeyError):
+        version = ""
+    recipe = _recipe(pool)
+    return f"{version}+{recipe}" if recipe else version
+
+
+def _recipe(pool: str) -> str:
+    """The digest of the recipe the pool `pool`'s platforms' grants prepare a box image by, or "" where there is none."""
+    from fsla_devtools.graph import gpu, router
+
+    try:
+        routing = router.settings()
+        entry = next((e for e in (router.providers(routing) if routing else []) if e["kind"] == pool), None)
+        if entry is None:
+            return ""
+        names = [p["name"] for p in entry.get("platforms") or [] if isinstance(p, dict) and "name" in p]
+        return gpu.recipe_digest_of(gpu.grants_of(names))
+    except (OSError, ValueError, KeyError, IndexError, SystemExit):
         return ""
 
 
@@ -542,7 +566,7 @@ def cold_begin(pool: str, instance: str, kind: str, asked: float) -> int | None:
     try:
         return int(_cold_db().execute(
             "INSERT INTO cold_starts (provider, instance, kind, release, asked) VALUES (?, ?, ?, ?, ?)",
-            (pool, instance, kind, cold_release(), asked)).lastrowid)
+            (pool, instance, kind, cold_release(pool), asked)).lastrowid)
     except sqlite3.Error as unwritten:
         print(f"gpu: the start's row not written ({unwritten})", file=sys.stderr)
         return None
@@ -592,7 +616,9 @@ def cold_ended(box: str) -> None:
 
 def cold_load(db: sqlite3.Connection | None = None) -> dict[tuple[str, str], tuple[float, float, int]]:
     """Each pool's kinds of start's medians under the present release into `COLD` (`COLD_MEDIANS`)."""
-    rows = (db or _cold_db()).execute(COLD_MEDIANS, {"release": cold_release()}).fetchall()
+    db = db or _cold_db()
+    rows = [r for (pool,) in db.execute("SELECT DISTINCT provider FROM cold_starts").fetchall()
+            for r in db.execute(COLD_MEDIANS, {"provider": pool, "release": cold_release(pool)}).fetchall()]
     found = {(r["provider"], r["kind"]): (float(r["wait"]), float(r["billed"]), int(r["n"])) for r in rows}
     COLD.clear()
     COLD.update(found)

@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -1167,7 +1168,38 @@ class Poll(unittest.TestCase):
             self.assertEqual([r["op"] for r in routerdb.records(folder)], ["box", "plan_end", "place"])
             self.assertEqual([r["operation"] for r in routerdb.records(folder, (routerdb.PLACEMENTS,), command="c")],
                              ["kept"])
-            self.assertTrue((folder / "placements.jsonl").exists() and (folder / "placements.jsonl.1").exists())
+            self.assertTrue((folder / "placements.jsonl.imported").exists()
+                            and (folder / "placements.jsonl.1.imported").exists()
+                            and not (folder / "placements.jsonl").exists())
+
+    def test_a_file_the_router_no_longer_writes_is_renamed_imported_even_where_its_rows_were_read_before(self):
+        from fsla_devtools.graph import routerdb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "steps.json").write_text(json.dumps({"d1": [{"at": 1.0, "secs": 2.0, "scheduler": "desk"}]}))
+            db = routerdb.connect(folder)
+            self.assertEqual(routerdb.import_history(db, folder / "steps.json"), 1)
+            self.assertTrue((folder / "steps.json.imported").is_file())
+            self.assertFalse((folder / "steps.json").exists())
+            (folder / "steps.json").write_text("{}")
+            self.assertEqual(routerdb.import_history(db, folder / "steps.json"), 0)
+            self.assertFalse((folder / "steps.json").exists())
+
+    def test_the_history_and_the_journal_write_through_one_thread_and_a_job_inside_a_job_runs_in_place(self):
+        from fsla_devtools.graph import routerdb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            names = []
+            writer = routerdb.writer(folder)
+            self.assertIs(routerdb.writer(folder), writer)
+            writer.run(lambda db: names.append(threading.current_thread().name))
+            routerdb.Journal(folder).put("box", {"event": "start", "provider": "m", "box": "b"})
+            routerdb.append(folder, "box", {"event": "ready", "provider": "m", "box": "b"}, 1.0)
+            self.assertEqual(writer.run(lambda db: writer.run(lambda inner: inner is db)), True)
+            self.assertEqual(names, ["router writer"])
+            self.assertEqual(len(routerdb.records(folder)), 2)
 
     def test_the_box_events_and_the_plans_ends_are_read_from_the_journal_in_time_order(self):
         from fsla_devtools.graph import routerdb

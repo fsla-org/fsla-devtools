@@ -1260,7 +1260,7 @@ class Spend(unittest.TestCase):
         #: an hour closed and an hour open, $3.60 each
         self.assertAlmostEqual(log.unreported("modal", t0), 7.2, places=3)
         self.assertEqual((list(log.open), [s["box"] for s in log.closed]), (["sb-2"], ["sb-1"]))
-        self.assertTrue((folder / "sessions.jsonl").exists())
+        self.assertTrue((folder / "sessions.jsonl.imported").exists() and not (folder / "sessions.jsonl").exists())
         self.assertEqual([f["corrected"] for f in spend.corrections(0.0, folder)], ["its box is no longer listed"])
         again = spend.SessionLog(folder, now=lambda: t0 + 7200)
         self.assertAlmostEqual(again.unreported("modal", t0), 7.2, places=3)
@@ -1279,6 +1279,26 @@ class Spend(unittest.TestCase):
         self.assertIsNone(spend.spent("modal", self.settings, self.now[0])[0])
         self.assertEqual(spend.load_reports(Path(self.tmp.name)), ["modal"])
         self.assertEqual(spend.spent("modal", self.settings, self.now[0])[0], 12.0)
+
+    def test_a_session_opened_with_no_price_read_of_its_own_takes_the_price_the_pool_last_read(self):
+        class Provider:
+            price_read = None
+
+            def cost(self, running_minutes, minutes):
+                return 4.0 * running_minutes / 60 if running_minutes else 0.02 * minutes / 60
+
+        read = boxes.Price(3.335, "Nebius's spot price", 1.0)
+        with mock.patch.dict(spend.PRICES, clear=True):
+            self.assertEqual(spend.rates(Provider(), "nebius")[0::2], (4.0, "its settings' rates (no price read)"))
+            spend.note_price("nebius", boxes.Price(4.02, "estimate: the cap", 2.0))
+            self.assertEqual(spend.rates(Provider(), "nebius")[0], 4.0)
+            seen = Provider()
+            seen.price_read = read
+            spend.rates(seen, "nebius")
+            running, stopped, source = spend.rates(Provider(), "nebius")
+            self.assertEqual((running, stopped), (3.335, 0.02))
+            self.assertIn("Nebius's spot price", source)
+            self.assertEqual(spend.rates(Provider(), "modal")[0], 4.0)
 
     def test_the_spend_is_the_report_and_the_sessions_since_its_read_less_its_lag(self):
         t0 = self.now[0]
@@ -1391,6 +1411,10 @@ class Spend(unittest.TestCase):
         self.assertEqual((Provider.reads, spend.REPORTS["modal"].dollars), (2, 3.0))
 
 
+#: the release function as the module defines it (the class's setup replaces it for the others)
+REAL_COLD_RELEASE = boxpool.cold_release
+
+
 class ColdStarts(unittest.TestCase):
     """THE COLD STARTS (fsla_devtools.graph.boxpool): a row a start, its first step filled from the step's own worker
     start, a start priced by the median of its kind's last five complete rows under the present release, its configured
@@ -1438,6 +1462,19 @@ class ColdStarts(unittest.TestCase):
         for i, wait in enumerate((5000, 5000, 100, 110, 120, 130, 140)):
             self.start(10_000 + i * 1000, wait)
         self.assertEqual(self.estimate()[0], 120.0)
+
+    def test_a_new_image_recipe_is_a_new_population_of_starts(self):
+        with mock.patch.object(boxpool, "cold_release", return_value="1.9.0-fsla.12+aaaa"):
+            for i in range(3):
+                self.start(i * 1000, 900)
+        boxpool.cold_load()
+        self.assertEqual(self.estimate()[0], 300.0)
+        with mock.patch.object(boxpool, "_recipe", return_value="bbbb"), \
+                mock.patch("fsla_devtools.pinned.read_pin", return_value={"version": "1.9.0-fsla.12"}):
+            self.assertEqual(REAL_COLD_RELEASE("nebius"), "1.9.0-fsla.12+bbbb")
+        with mock.patch.object(boxpool, "_recipe", return_value=""), \
+                mock.patch("fsla_devtools.pinned.read_pin", return_value={"version": "1.9.0-fsla.12"}):
+            self.assertEqual(REAL_COLD_RELEASE("nebius"), "1.9.0-fsla.12")
 
     def test_a_start_that_failed_or_whose_box_ended_before_a_step_is_never_priced(self):
         failed = boxpool.cold_begin("nebius", "nebius", "create", 0)
