@@ -1,10 +1,11 @@
 {"python": "3.11"}
-{"pinned_at": "1ad23cce90eb", "reviewed": true, "sha256": "a3da7c1b0a75e62b", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
-{"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "2bbb471b11f35d5f", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "1ad23cce90eb", "reviewed": true, "sha256": "6b5e9f74342e5778", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
-{"pinned_at": "2db37d432417", "reviewed": true, "sha256": "244fed6ed07241b7", "target": "fsla_devtools/graph/boxpool.py::BoxPool"}
+{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "c02465ffebc34f98", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "53664d013cff01f7", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "9c9c2290cc3b454f", "target": "docs/specs/router/router.md#affinity"}
+{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "1abfc170b347a007", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
+{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "8e62cdbbad2eae6b", "target": "fsla_devtools/graph/boxpool.py::BoxPool"}
 {"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "14c61795e3f2516e", "target": "fsla_devtools/graph/buildbuddy.py::BuildBuddyProvider"}
 {"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "68d89c26701276cc", "target": "fsla_devtools/graph/desk.py::DeskProvider"}
 {"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/placement.py"}
-{"pinned_at": "b3d6eb38ef63", "reviewed": true, "sha256": "e3d574b21382814d", "target": "fsla_devtools/graph/providers.py::Provider"}
+{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "61a3e6199385fceb", "target": "fsla_devtools/graph/providers.py::Provider"}
 {"pinned_at": "9afecddb950a", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/queue.py"}
