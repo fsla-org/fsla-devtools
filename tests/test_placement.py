@@ -742,7 +742,7 @@ class Filter(_Placement):
             self.assertEqual(self.place(timeout=600, operation=f"op-{n}", headers={placement.TIME_VALUE_HEADER: "0"}),
                              {"scheduler": "NEBIUS_1"})
         option = self.placer.assess("NEBIUS_1", 600, "s", 0.0)
-        self.assertIn("placed steps hold $0.84", option.why)
+        self.assertIn("$0.84 held by placed steps", option.why)
         self.placer.handle({"op": "done", "operation": "op-0", "scheduler": "NEBIUS_1", "outcome": "result"})
         self.assertTrue(self.placer.assess("NEBIUS_1", 600, "s", 0.0).ok)
 
@@ -1016,9 +1016,11 @@ class UnitEvents(_Placement):
         nebius = self.pool("nebius")
         other = boxpool.BoxPool(list(nebius.entries.values()), 1.0, account=nebius.account)
         self.assertIs(other.account, nebius.account)
-        other.quotes["q"] = (self.now, 7.5)
-        nebius.quotes["r"] = (self.now, 2.5)
+        other.quotes["q"] = (self.now, 7.5, "op-q", "c-1")
+        nebius.quotes["r"] = (self.now, 2.5, "op-r", "c-2")
         self.assertEqual(nebius.account.holding(), 10.0)
+        #: never the asking step's own quote
+        self.assertEqual(nebius.account.holding("op-q"), 2.5)
         self.assertIs(self.placer.accounts["nebius"], nebius.account)
 
 
@@ -1308,7 +1310,7 @@ class Holds(_Placement):
         self.assertEqual(self.hold("b", pid=111), {"scheduler": "NEBIUS_1"})
         refused = self.hold("c", pid=222)
         self.assertIn("refused", refused)
-        self.assertIn("placed steps hold $80.00", refused["refused"])
+        self.assertIn("$80.00 held by placed steps", refused["refused"])
         self.gone.add(111)
         self.now += placement.CLIENT_LOOK_SECS + 1
         self.assertEqual(self.hold("c", pid=222), {"scheduler": "NEBIUS_1"})
@@ -1346,6 +1348,78 @@ class Holds(_Placement):
         self.assertEqual((answer["released"], answer["in_flight"], answer["operations"]), (1, 1, ["dead"]))
         self.assertEqual(list(answer["holding"]), ["NEBIUS_1"])
         self.assertEqual(self.placer.handle({"op": "reap"})["released"], 0)
+
+    def command_step(self, operation: str, command: str = "c-1", pid: int = 111, attempt: int = 0) -> dict:
+        """A step of `command` (its front door `pid`), attempt `attempt`, its worst case $40 on the warm Nebius box."""
+        return self.place(timeout=780.0, operation=operation, attempt=attempt,
+                          headers={placement.PID_HEADER: str(pid), placement.COMMAND_HEADER: command})
+
+    def account_holding(self) -> float:
+        return self.pool("nebius").account.holding()
+
+    def test_a_commands_own_placed_steps_hold_what_refuses_its_next_and_their_end_lets_it_go(self):
+        """2026-12-15: a command's batch of 21 B200 steps was placed one by one on the box it started; the 17th was
+        refused with $0.20 left, its 16 siblings placed 0.2 s before holding $9.58 -- read as other commands' stale
+        holds. The refusal names what of the held money the step's own command holds; Bazel's cancel of the placed
+        steps, or their client gone, ends every hold, in the router's and the account's count alike."""
+        self.fakes["nebius"].cost = lambda running, minutes: 40.0
+        self.assertEqual(self.command_step("a"), {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.command_step("b"), {"scheduler": "NEBIUS_1"})
+        refused = self.command_step("c")["refused"]
+        self.assertIn("nebius: its provider has $20.00 left under its spend cap, this step's worst case $40.00", refused)
+        self.assertIn("$80.00 held by placed steps, $80.00 of it by 2 step(s) of this step's own command", refused)
+        self.assertEqual(self.account_holding(), self.holding())
+        #: another command's step is told none of it is its own
+        other = self.command_step("d", command="c-2", pid=222)["refused"]
+        self.assertIn("$80.00 held by placed steps: ", other)
+        #: Bazel cancels the placed steps (the build failed): every hold ends, in both counts
+        for operation in ("a", "b"):
+            self.placer.handle({"op": "done", "operation": operation, "scheduler": "NEBIUS_1", "outcome": "cancelled",
+                                "error": "the operation's last watcher went before the attempt ended"})
+        self.assertEqual((self.holding(), self.account_holding()), (0, 0))
+        #: and a client gone with its steps placed: its holds end at the next look, in both counts
+        self.assertEqual(self.command_step("e"), {"scheduler": "NEBIUS_1"})
+        self.gone.add(111)
+        self.now += placement.CLIENT_LOOK_SECS + 1
+        self.placer._expire()
+        self.assertEqual((self.holding(), self.account_holding()), (0, 0))
+
+    def test_an_operation_placed_again_is_never_refused_for_its_own_earlier_hold(self):
+        """A placed action is never refused for money its own placement holds: its next attempt, placed while its
+        last attempt's hold stands (the fork's report of that attempt's end retried in the background), replaces that
+        hold and is not held to it."""
+        self.fakes["nebius"].cost = lambda running, minutes: 60.0
+        self.assertEqual(self.command_step("a"), {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.command_step("a", attempt=1), {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.account_holding(), 60.0)
+        self.assertIn("refused", self.command_step("b"))
+
+    def test_a_step_is_never_held_to_its_own_quote_at_another_pool_of_its_account(self):
+        """The placer quotes a step at every pool owning a candidate, under its lock: a live quote of another pool of the
+        account is the same step's, which is placed on one pool alone, so it holds nothing against its own price."""
+        self.fakes["nebius"].cost = lambda running, minutes: 60.0
+        nebius = self.pool("nebius")
+        other = boxpool.BoxPool(list(nebius.entries.values()), 1.0, account=nebius.account)
+        self.addCleanup(nebius.account.pools.remove, other)
+        other.quotes["q"] = (self.now, 60.0, "a", "c-1")
+        self.assertEqual(self.command_step("a"), {"scheduler": "NEBIUS_1"})
+        other.quotes["q"] = (self.now, 60.0, "x", "c-1")
+        self.assertIn("$120.00 held by placed steps", self.command_step("b")["refused"])
+
+    def test_status_and_the_placer_say_the_same_money(self):
+        """`bazel --gpu status` (run in the router's process) says the money the placer refuses a step by: one
+        computation (`spend.room`), the placed steps' holds counted -- it said $9.68 left where the placer refused
+        with $0.20 left and $9.58 held."""
+        from fsla_devtools.graph import gpu
+
+        self.fakes["nebius"].cost = lambda running, minutes: 40.0
+        self.command_step("a")
+        self.command_step("b")
+        refused = self.command_step("c", command="c-2", pid=222)["refused"]
+        said = gpu._money("nebius", self.placer.entries["NEBIUS_1"]["settings"])
+        self.assertTrue(said.startswith("nebius: $20.00 left under its spend cap ($0.00 spent of its $100.00 cap, "
+                                        "$80.00 held by placed steps: "), said)
+        self.assertIn(said.split("(", 1)[1].rstrip(")"), refused)
 
     def test_the_drain_counts_only_steps_whose_client_lives(self):
         self.hold("dead", pid=111)

@@ -45,7 +45,7 @@ wait until the slots a step asks are free, `wait`) and its own health:
 |---|---|---|
 | the desk (`fsla_devtools.graph.desk.DeskProvider`) | `DESK`, the scheduler of its one worker | its worker's queue model: its CPU slots, each card's slots (a GPU step queued on the serving card that frees first), its part of the machine's memory; CPU work and a GPU step a card serves at 0 |
 | BuildBuddy (`fsla_devtools.graph.buildbuddy.BuildBuddyProvider`) | `BUILDBUDDY`, the CPU route's grpc scheduler to BuildBuddy | its queue on `remote_jobs` slots, its plan's prices, its key file's health; CPU work alone, never a quiet step |
-| a box pool (`fsla_devtools.graph.boxpool.BoxPool`), one a provider entry: Nebius, Modal | each instance's simple scheduler (`<KIND>_<i>`, up to `max_boxes`) | its boxes' queue model, its price (`Prices`), its health (its key file, its failed starts), its spend cap's room less every step placed on its boxes and every live quote, its starts on demand ([GPU boxes](gpu-boxes.md#gpu-boxes)) |
+| a box pool (`fsla_devtools.graph.boxpool.BoxPool`), one a provider entry: Nebius, Modal | each instance's simple scheduler (`<KIND>_<i>`, up to `max_boxes`) | its boxes' queue model, its price (`Prices`), its health (its key file, its failed starts), its spend cap's room less every step placed on its boxes and every live quote but the step's own, its starts on demand ([GPU boxes](gpu-boxes.md#gpu-boxes)) |
 
 A box pool's quote is the rule of [placement](placement.md#placement) for a box (the life a step fits, no second box
 for a short queue behind a starting one, the marginal money of a warm box); placed where its unit's box is neither up

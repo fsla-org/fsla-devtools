@@ -232,9 +232,14 @@ budget should be actual dollars"):
   since the report's read less the entry's `report_lag_secs` (or since the report's own end, where earlier). The overlap
   may count a span the report already holds, at most `report_lag_secs` at a box's rate (about $4 for a Nebius box):
   the safe side (Blake, 2026-12-10: "Ok").
-- **held** is the placer's worst cases of the steps placed and not ended ([the money's holds](placement.md#holds)), and
+- **held** is the placer's worst cases of the steps placed and not ended ([the money's holds](placement.md#holds)), never
+  the asking step's own, and
   **worst** this start's (a start by hand's: its whole lifetime at the price; a start on demand's: its start, the step
   and the idle hold after it, `gpu.worst_minutes`) or this step's.
+What is left under the cap less what is held is ONE COMPUTATION (`spend.room`): the placer's refusal of a step and
+`bazel --gpu status`, run in the router's process (`boxpool.summary`), name the same dollars in the same words -- "$X
+left under its spend cap ($S spent of its $C cap, $H held by placed steps: ...)" (2026-12-15: status said $9.68 left
+where the placer refused with $0.20 left, $9.58 held, which status did not count).
 An entry with no cap, or whose report was never read or never answered -- a Nebius entry naming no `billing_contract`
 among them (Blake, 2026-12-10: "Ok") -- refuses every start.
 

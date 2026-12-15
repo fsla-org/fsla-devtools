@@ -79,6 +79,9 @@ class Step:
     configuration: str = ""
     #: its expected run on each candidate and where that came from (`placement.History.expected_all`, once a place)
     expected: dict = field(default_factory=dict)
+    #: its operation (the fork's): a hold of its earlier attempt and a quote of its own are never held against it
+    #: (`boxpool.Account.held`)
+    operation: str = ""
 
 
 @dataclass
@@ -292,8 +295,9 @@ class Provider:
         self.entries: dict[str, dict] = {}
         self.copy_rate = copy_rate
         self.holds = Held()
-        #: each quote's reservation: when it was quoted and its money held (0 for a provider that holds none)
-        self.quotes: dict[str, tuple[float, float]] = {}
+        #: each quote's reservation: when it was quoted, its money held (0 for a provider that holds none), and the
+        #: operation and the command of the step it quoted
+        self.quotes: dict[str, tuple[float, float, str, str]] = {}
         self.keys: dict[str, tuple[float, str | None]] = {}
         #: where the provider's `UnitEvent`s go: the router's `Placer.unit_event`, set by the router
         self.tell: Callable[[UnitEvent], None] = lambda event: None
@@ -315,11 +319,12 @@ class Provider:
     def quote(self, ask: Ask) -> Quote:
         """An offer a candidate unit; the quote's reservation held until `place` or `release`."""
         now = self.now()
-        for stale in [q for q, (at, _) in self.quotes.items() if now - at > QUOTE_TTL_SECS]:
+        for stale in [q for q, (at, *_) in self.quotes.items() if now - at > QUOTE_TTL_SECS]:
             del self.quotes[stale]
         offers = tuple(self.assess(unit, ask) for unit in ask.units)
         ident = uuid.uuid4().hex
-        self.quotes[ident] = (now, max((o.worst for o in offers if o.ok), default=0.0))
+        self.quotes[ident] = (now, max((o.worst for o in offers if o.ok), default=0.0), ask.step.operation,
+                              ask.step.command)
         return Quote(ident, self.kind, offers)
 
     def assess(self, unit: str, ask: Ask) -> Option:

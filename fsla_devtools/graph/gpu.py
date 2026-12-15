@@ -1665,7 +1665,7 @@ def destroy(kind: str | None = None, *, expired: str | None = None, found: dict 
         if mine:
             write_state(None, name)
         print(f"gpu: {kind} box {box.id} gone (two reads), {minutes:.1f} min ({running:.1f} running), about "
-              f"${dollars:.2f}; {spend.summary(kind, settings)}")
+              f"${dollars:.2f}; {_money(kind, settings)}")
     return 0
 
 
@@ -1833,8 +1833,16 @@ def status(kind: str | None = None) -> int:
         found = getattr(provider, "price_read", None)
         print(f"gpu: this session so far ${provider.cost(running / 60, (time.time() - box.created) / 60):.2f}, "
               f"counted at " + (f"${found.dph:.2f} a running hour ({found.source})" if found else "the cap prices"))
-    print(f"gpu: {spend.summary(kind, settings)}")
+    print(f"gpu: {_money(kind, settings)}")
     return 0
+
+
+def _money(kind: str, settings: dict) -> str:
+    """The provider's money as one line: the one computation the placer refuses a step by, its placed steps' holds
+    counted (`boxpool.summary`)."""
+    from fsla_devtools.graph import boxpool
+
+    return boxpool.summary(kind, settings)
 
 
 def _parser() -> argparse.ArgumentParser:

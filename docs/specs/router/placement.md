@@ -148,7 +148,11 @@ holds live only in the placer's memory, so a restarted router's placer holds exa
 old one's. Each release the placer itself makes is logged as a `done` with `outcome: released` and `released:
 client_gone|expired` in the journal's `placements` table, so a `place` without a `done` there is a step still in flight. The
 placer's `reap` op lets go what is stale now and says what the steps still in flight hold of each executor; the drain
-counts only steps whose client lives.
+counts only steps whose client lives. **A step is never held to money its own placement holds**: its earlier attempt's
+hold (its next attempt replaces it) and its quote at another pool of its account (it is placed on one pool alone) are
+left out of what is held against it (`boxpool.Account.held`), and a step refused for money names what of the held
+dollars its own command's other steps hold (2026-12-15: a command's 17th B200 step was refused with $0.20 left, the
+$9.58 held being its own 16 siblings' placed 0.2 s before, read as stale holds).
 
 **<a id="deadline"></a>The place path answers from memory, in milliseconds** (2026-12-02: "router placer did not answer
 within 10 s" rejected four gates and 2,190 `BrokenPipeError` tracebacks filled `placer.log`: the fork's scheduler gave up

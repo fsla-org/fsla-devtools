@@ -4,10 +4,10 @@ scheduler `<KIND>_<i>`, its worker API port, its memory and minder) up to the en
 each of its units by the rules of [placement](placement.md#placement): its platforms must offer every need the step
 declares, its health (its key file, no failed start in `FAULT_SECS` unless warm since), the life a step fits (a warm
 box's end, a fresh one's `minutes`, `boxes.END_MARGIN_SECS`), no second box for a short queue behind a starting one, its
-spend cap's room less every step placed on any of its boxes and every live quote, and the money: a warm box's marginal
-idle end, a cold one's start and run, at its price (`Prices`, refreshed off the dispatch path). Placed where its unit
-must start, it starts the box on demand (`bazel --gpu --provider <instance> start --for-secs`, a thread of the router's
-process: `boxctl.run_op`) and logs the start for its command.
+spend cap's room less every step placed on any of its boxes and every live quote but the step's own, and the money: a
+warm box's marginal idle end, a cold one's start and run, at its price (`Prices`, refreshed off the dispatch path).
+Placed where its unit must start, it starts the box on demand (`bazel --gpu --provider <instance> start --for-secs`, a
+thread of the router's process: `boxctl.run_op`) and logs the start for its command.
 
 THE POOL TELLS THE ROUTER WHAT BECOMES OF ITS UNITS (`providers.UnitEvent`, `Provider.tell`): `starting` when it starts
 a box on demand; `start_failed` when that start fails (a fault, or none for a preemption past its retries), and at its end the
@@ -343,8 +343,6 @@ class BoxPool(Provider):
         # the worst case, at the provider's price: the step's timeout and, where it begins a start, that start's billed part
         minutes = (timeout + out.start_billed) / 60.0
         out.worst = float(provider.cost(minutes, minutes))
-        #: the steps placed on every box of the pool, and every quote of it neither placed nor released yet
-        holding = self.account.holding()
         if s.joins:
             #: A GROUP NEVER SPLITS FOR MONEY (T402): the rounds of a timing session are placed in one burst and run
             #: one at a time, each with a timeout of 30 minutes (worst case $2.64 on Modal) that the real run (a minute)
@@ -354,14 +352,15 @@ class BoxPool(Provider):
             out.worst = 0.0
         else:
             #: THE SPEND CAP (fsla_devtools.graph.spend; Blake, 2026-12-10: "Total spend ever on that provider"): what is
-            #: left under it, less the worst cases of every step placed on its provider's boxes
-            room, how = self.account.left(settings, now)
+            #: left under it, less the worst cases of every step placed on its provider's boxes and every live quote --
+            #: never the step's own (`Account.room`)
+            room, how = self.account.room(settings, now, s)
             if room is None:
                 out.why = how
                 return out
-            if holding + out.worst > room:
-                out.why = (f"its provider has ${room - holding:.2f} left under its spend cap (placed steps hold "
-                           f"${holding:.2f}), this step's worst case ${out.worst:.2f} ({how})")
+            if out.worst > room:
+                out.why = (f"its provider has ${room:.2f} left under its spend cap, this step's worst case "
+                           f"${out.worst:.2f} ({how})")
                 return out
         out.price_dph, out.price_source = self.account.prices.get(kind, settings, provider, now)
         if out.warm:
@@ -433,14 +432,40 @@ class Account:
         self.pools: list[BoxPool] = []
         self.prices = Prices()
 
-    def holding(self) -> float:
-        """The dollars held against the account: every pool's placed steps' worst cases and its live quotes'."""
-        return sum(sum(r.worst for r in pool.holds.by_kind.get(pool.kind, {}).values())
-                   + sum(worst for _, worst in pool.quotes.values()) for pool in self.pools)
+    def held(self, operation: str = "") -> list[tuple[str, float]]:
+        """The dollars held against the account, each with the command that holds them: every pool's placed steps'
+        worst cases and its live quotes' -- NEVER THE ASKING STEP'S OWN (`operation`): its earlier attempt's hold, which
+        its placement replaces, and its quote at another pool of the account, which it is never placed on as well (the
+        placer quotes under its lock, so a live quote is only ever the step it is pricing). A step is never refused for
+        money its own placement holds."""
+        #: each read whole at once (`list`, under the interpreter's lock): `bazel --gpu status` reads it from a thread of
+        #: its own while the placer places
+        return ([(r.command, r.worst) for pool in list(self.pools)
+                 for op, r in list(pool.holds.by_kind.get(pool.kind, {}).items()) if not operation or op != operation]
+                + [(command, worst) for pool in list(self.pools) for _, worst, op, command in list(pool.quotes.values())
+                   if not operation or op != operation])
 
-    def left(self, settings: dict, now: float) -> tuple[float | None, str]:
-        """What is left under the account's spend cap (`spend.left`) and how it was counted."""
-        return spend.left(self.ident, settings, now)
+    def holding(self, operation: str = "") -> float:
+        """The dollars held against the account (`held`), but the asking step's own (`operation`)."""
+        return sum(worst for _, worst in self.held(operation))
+
+    def room(self, settings: dict, now: float, s: Step | None = None) -> tuple[float | None, str]:
+        """What is left under the account's spend cap less what is held against it (`spend.room`, the one computation
+        `bazel --gpu status` says too), but the asking step's own (`s`), and how it was counted: the part of the held
+        dollars its own command's other steps hold named."""
+        held = self.held(s.operation if s is not None else "")
+        total = sum(worst for _, worst in held)
+        own = [worst for command, worst in held if s is not None and s.command and command == s.command]
+        whose = (f", ${sum(own):.2f} of it by {len(own)} step(s) of this step's own command" if own and total else "")
+        return spend.room(self.ident, settings, total, now, whose)
+
+
+def summary(kind: str, settings: dict, now: float | None = None) -> str:
+    """The provider's money as one line, `bazel --gpu status`'s (`spend.summary`): what is left under its account's cap
+    less what the steps placed on the account's pools hold in this process (`Account.holding`; the router's placer
+    and `bazel --gpu status` run in one process), by the computation the placer refuses a step by (`Account.room`)."""
+    pool = POOLS.get(kind)
+    return spend.summary(kind, settings, pool.account.holding() if pool is not None else 0.0, now)
 
 
 class Prices:

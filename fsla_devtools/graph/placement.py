@@ -1153,6 +1153,7 @@ class Placer:
         timeout = float(boxes.XML_SECS) if xml and not 0 < float(request.get("timeout_s") or 0) <= MAX_GIVEN_SECS \
             else step_timeout(request)
         return Step(timeout=timeout, digest=request.get("command_digest") or "", value=time_value(request),
+                    operation=str(request.get("operation") or ""),
                     need=int(props.get(router.SLOTS) or 1),
                     command=(request.get("headers") or {}).get(COMMAND_HEADER) or "",
                     pid=(request.get("headers") or {}).get(PID_HEADER) or "",

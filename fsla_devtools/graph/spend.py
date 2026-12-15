@@ -15,8 +15,11 @@ more. A start (`refuse`), and a step the placer would place on a box (fsla_devto
 - `unreported`: the session log's dollars the report does not hold yet: each session's dollars an hour over its overlap
   with (the read less the entry's `report_lag_secs`, or the report's own end where that is earlier, now] -- a span the
   report may already hold is counted again, at most `report_lag_secs` at a box's rate: the safe side;
-- `held`: the placer's worst cases of the steps placed and not ended (the placer's own memory);
+- `held`: the placer's worst cases of the steps placed and not ended (the placer's own memory), never the asking step's
+  own (its earlier attempt's hold, its quote at another pool of the account: fsla_devtools.graph.boxpool.Account);
 - `worst`: this start's or this step's own worst case.
+What is left under the cap less what is held (`room`) is ONE COMPUTATION: the placer's refusal of a step and `bazel --gpu
+status` (`summary`) name the same dollars in the same words.
 An entry with no cap refuses, as does one whose report was never read or never answered (a Nebius entry naming no
 `billing_contract` among them): a box is rented against a known spend. A report that fails after one that answered
 leaves the one that answered (its window grows with the time since it was read, so nothing goes uncounted).
@@ -363,13 +366,23 @@ def spent(kind: str, settings: dict, now: float | None = None) -> tuple[float | 
 def left(kind: str, settings: dict, now: float | None = None) -> tuple[float | None, str]:
     """The dollars a provider entry may still spend under its cap (`spend_cap_usd`), and how they were counted; None with
     why where it may spend none it can count."""
+    return room(kind, settings, None, now)
+
+
+def room(kind: str, settings: dict, held: float | None = 0.0, now: float | None = None,
+         whose: str = "") -> tuple[float | None, str]:
+    """THE ROOM: what a provider entry may still spend under its cap less what the steps placed on its account's pools
+    hold (`held`, dollars; `whose`, what of it the asking step's own command holds; None: the cap less the spend alone,
+    `left`), and how it was counted; None with why where it may spend none it can count. The one computation the placer
+    refuses a step by and `bazel --gpu status` says (`summary`)."""
     cap = settings.get("spend_cap_usd")
     if cap is None:
         return None, "its entry names no spend_cap_usd (a box is rented against a cap)"
     total, how = spent(kind, settings, now)
     if total is None:
         return None, how
-    return round(float(cap) - total, 4), f"${total:.2f} spent of its ${float(cap):.2f} cap: {how}"
+    holds = "" if held is None else f", ${held:.2f} held by placed steps{whose}"
+    return round(float(cap) - total - (held or 0.0), 4), f"${total:.2f} spent of its ${float(cap):.2f} cap{holds}: {how}"
 
 
 def refuse(kind: str, settings: dict, worst: float, now: float | None = None) -> None:
@@ -383,11 +396,13 @@ def refuse(kind: str, settings: dict, worst: float, now: float | None = None) ->
                          "its entry's spend_cap_usd is raised by hand to spend more")
 
 
-def summary(kind: str, settings: dict, now: float | None = None) -> str:
-    """The provider's spend as one line (`bazel --gpu status`)."""
-    room, how = left(kind, settings, now)
-    return f"{kind}: " + (f"${room:.2f} left: {how}" if room is not None else f"nothing can be spent: {how}")
+def summary(kind: str, settings: dict, held: float = 0.0, now: float | None = None) -> str:
+    """The provider's money as one line (`bazel --gpu status`): its `room`, `held` the dollars the placer's steps hold
+    (0 where no placer runs in this process: holds live only in its memory)."""
+    left_now, how = room(kind, settings, held, now)
+    return f"{kind}: " + (f"${left_now:.2f} left under its spend cap ({how})" if left_now is not None
+                          else f"nothing can be spent: {how}")
 
 
 __all__ = ["FAILED", "KEEP_SECS", "LOG", "MEMBERS", "REPORTS", "Report", "SessionLog", "corrections", "left",
-           "load_reports", "members", "rates", "read", "refuse", "spent", "summary"]
+           "load_reports", "members", "rates", "read", "refuse", "room", "spent", "summary"]
