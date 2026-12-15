@@ -22,10 +22,10 @@ locked the clock.
 In order, it: reads the machine's devices; sets every entry up on every cell it takes, in each process of its bundle,
 BEHIND A BARRIER, each worker reporting the digest of the code it draws cells with and the file each bound module was
 loaded from -- an entry drawing with other code than its cell's description names, or loading a bound module from
-outside its bundle, in any process, is that member's failure; refuses two stopwatches; FAILS when no member timed (a member that set up and
-then failed a timed call timed nothing),
-naming the first refusal; reads the clock (and proves it on the lock where one is held); warms each member in each of its
-processes past `WARMUP_FLOOR` calls; then times rounds x reps, every rep in a fresh random order SEEDED FROM THE RUN'S
+outside its bundle, in any process, is that member's failure; refuses two stopwatches; FAILS when no member timed (a
+member that set up and then failed a timed call timed nothing), naming the first refusal; reads the clock (and
+proves it on the lock where one is held); warms each member in each
+of its processes past `WARMUP_FLOOR` calls; then times rounds x reps, every rep in a fresh random order SEEDED FROM THE RUN'S
 ID (the seed is stored), each call after its first preceded by the entry's untimed reset (`fsla_devtools.timing.Timed`);
 reads the clock again. It writes `session.json` and its sample directory into DIR, the action's output
 (`fsla_devtools.results.store_step`'s `sample.json`: the label, semantics, provenance and run, a timing); the target's
