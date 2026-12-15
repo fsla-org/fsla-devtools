@@ -147,10 +147,20 @@ class Session(SessionCase):
 
     def test_a_session_in_which_nothing_set_up_fails_naming_the_first_refusal_and_keeps_its_file(self):
         unbuilt = self.entry("unbuilt", "unbuilt", cells=("t8", "t16"))
-        with self.assertRaisesRegex(session.Refused, r"no member .* set up(.|\n)*//measure:unbuilt on t8(.|\n)*no kernel"):
+        with self.assertRaisesRegex(session.Refused, r"no member .* timed(.|\n)*//measure:unbuilt on t8(.|\n)*no kernel"):
             self.measure(self.manifest([unbuilt]))
         kept = json.loads((self.tmp / "scratch" / "run-1" / "session.json").read_text())
         self.assertEqual([m["status"] for m in kept["members"]], ["failed", "failed"])
+
+    def test_a_session_in_which_every_member_set_up_and_failed_a_timed_call_fails_and_one_with_a_survivor_stores_ok(self):
+        breaks = self.entry("breaks", "breaks")
+        with self.assertRaisesRegex(session.Refused, r"no member .* timed(.|\n)*//measure:breaks on t8(.|\n)*cannot run here"):
+            self.measure(self.manifest([breaks]))
+        kept = json.loads((self.tmp / "scratch" / "run-1" / "session.json").read_text())
+        self.assertEqual([m["status"] for m in kept["members"]], ["failed"])
+        fast = self.entry("fast", "fixed", params={"ms": 0.5})
+        doc, _semantics, _provenance = self.measure(self.manifest([fast, breaks]), run="run-2")
+        self.assertEqual(sorted(m["status"] for m in doc["members"]), ["failed", "ok"])
 
     def test_a_bound_module_from_outside_the_bundle_and_a_foreign_draw_are_the_members_failures(self):
         fast = self.entry("fast", "fixed", params={"ms": 0.5})

@@ -22,7 +22,8 @@ locked the clock.
 In order, it: reads the machine's devices; sets every entry up on every cell it takes, in each process of its bundle,
 BEHIND A BARRIER, each worker reporting the digest of the code it draws cells with and the file each bound module was
 loaded from -- an entry drawing with other code than its cell's description names, or loading a bound module from
-outside its bundle, in any process, is that member's failure; refuses two stopwatches; FAILS when no member set up,
+outside its bundle, in any process, is that member's failure; refuses two stopwatches; FAILS when no member timed (a member that set up and
+then failed a timed call timed nothing),
 naming the first refusal; reads the clock (and proves it on the lock where one is held); warms each member in each of its
 processes past `WARMUP_FLOOR` calls; then times rounds x reps, every rep in a fresh random order SEEDED FROM THE RUN'S
 ID (the seed is stored), each call after its first preceded by the entry's untimed reset (`fsla_devtools.timing.Timed`);
@@ -445,7 +446,7 @@ def _described(entry: dict, bundles: dict, cells: dict) -> dict:
 
 def _nothing_set_up(name: str, records: list[dict]) -> Refused:
     first = next((r for r in records if r.get("error")), None)
-    return Refused(f"no member of {name} set up, so nothing was measured; the first refusal, "
+    return Refused(f"no member of {name} timed, so nothing was measured; the first refusal, "
                    f"{first['owner']} on {first['cell']}:\n{first['error']}" if first else
                    f"{name} has no member: its entries take no cell")
 
@@ -516,7 +517,7 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
                "machine": facts, "box": box, "bundles": bundles, "members": records, "samples": samples}
     scratch.mkdir(parents=True, exist_ok=True)
     (scratch / "session.json").write_text(json.dumps(session, sort_keys=True))
-    if not any("built" in r for r in records):
+    if not any(r.get("status") == "ok" for r in records):
         raise _nothing_set_up(p["session"], records)
     if not clock.within(after, cfg):
         raise Refused(f"CLOCK: the device reads {after} GHz after the session, off the lock at {cfg['ghz']} GHz")

@@ -61,8 +61,8 @@ settled -- 10 calls and 0.5 s of measured time, and its noise (the relative stan
 0.5% or its noise estimate stable over its last 8 rounds -- or until 15 s of timed calls a member have passed; a split
 session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran. The headline stays
 the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of both times and the median SM clock beside it in each
-member's pooled record. A session in which no member set up
-fails, naming the first refusal. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
+member's pooled record. A session in which no member timed (every member failed, at set up or in a timed call)
+fails, naming the first refusal: its sample is a failure with that refusal as its error. A session in which some members failed stores ok, each failed member with its failure. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
 output: the semantics are what ran (each entry's executor, parameters, cells, bundle digest and environment, the timing
 parameters, the clock it ran at, the machine's devices), the provenance each bundle's stamp and the host it ran on; the
 target's store step stores that sample, and a second build stores nothing (the store holds its run). The target is
@@ -97,8 +97,8 @@ timed call from `stopwatch(launch)` for every entry, so no entry can time itself
 refused by its constructor. Every timed call runs against a FLUSHED L2 (Blake,
 2026-12-06: "shouldnt a real launch of the kernel be against a flushed l2"): a buffer twice the card's L2 is written before
 the call, outside its window and its tracing, as standard benchmarking does; a warm L2 between kernels is the op's `:time`
-to show, never a kernel's. Each timed call runs under CUDA activity tracing (torch's profiler,
-`ProfilerActivity.CUDA`: the device's own start and end of each kernel, its name with it; the host's work is never traced)
+to show, never a kernel's. Each timed call runs, as the session's `trace` says (`device_session(trace = ...)`), under CUDA activity tracing (torch's profiler,
+`ProfilerActivity.CUDA`: the device's own start and end of each kernel, its name with it; the host's operations are traced only where `trace` holds `cpu`, and a comparison's session traces nothing, `trace = []`, its host time alone with no GPU time and no breakdown)
 between two CUDA events, and gives three things: its HOST time, the events' span (the call as a caller pays it, the device's
 waits on the host's issuing included, plus the few microseconds the tracing adds to each launch's issue); its GPU time, the
 union of its kernels' device spans (overlapping kernels counted once, the device's idle time not at all); and its
