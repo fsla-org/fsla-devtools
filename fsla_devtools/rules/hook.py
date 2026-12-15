@@ -4,7 +4,8 @@ string fields (`fsla_devtools.hooks.dispatcher.referenced`) -- the full text of 
 matches a referenced path (a referenced directory or glob: whose globs reach under it) is put in the agent's context, once a
 session and agent (to a SUBAGENT, a call carrying an `agent_id`, each doc is ONE LINE,
 `<kind> <id>: <statement> (<its path>)`, with a header saying the full text is at each path, read where the line is
-relevant to the change; a subagent's context is small);
+relevant to the change; a subagent's context is small -- except a doc whose front matter says `subagent: full`, which a
+subagent gets whole, in the same slices);
 on a compaction (SessionStart, source `compact`) that agent's shown set is cleared, so the next call
 that references an in-scope path shows them again. A call that references many paths shows each DISTINCT doc once, naming
 the paths it covers (at most NAMED of them), never a block a path.
@@ -313,7 +314,8 @@ def blocks(call: dict, root: Path, parts: int, part_room: int = SLICE) -> list[s
         multi = len(covered) > 1
         title = f"RULES AND SPECS FOR {f'{len(covered)} PATHS ({named(covered)})' if multi else covered[0]}"
         brief = bool(call.get("agent_id"))
-        texts = {d.id: one_line(d) if brief else text_of(d, by_doc[d.id] if multi else None) for d in new}
+        texts = {d.id: one_line(d) if brief and d.subagent != "full" else text_of(d, by_doc[d.id] if multi else None)
+                 for d in new}
         units = [(d, chunks(d, texts[d.id], SLICE - HEADER - GUIDANCE_ROOM), chunks(d, texts[d.id], FINE)) for d in new]
         capacities = [SLICE - HEADER - GUIDANCE_ROOM] + [SLICE - HEADER] * (parts - 1)
         placed, left = pack(units, capacities[:parts], 0)
@@ -327,7 +329,7 @@ def blocks(call: dict, root: Path, parts: int, part_room: int = SLICE) -> list[s
         for n, pieces in enumerate(placed):
             head = (f"{title} (each shown once this session; the change keeps every one; "
                     + ("one line a doc: the full text is at the path in parentheses, read it where the line is relevant to "
-                       "your change; " if brief else "")
+                       "your change; " if any(d.subagent != "full" for d in new) and brief else "")
                     + f"part {n + 1} of {count}, parts may arrive in any order):" if n == 0 else
                     f"RULES AND SPECS, part {n + 1} of {count} (parts may arrive in any order):")
             out.append(head + "\n" + "\n".join(pieces))

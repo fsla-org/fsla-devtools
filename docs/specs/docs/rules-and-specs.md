@@ -36,7 +36,9 @@ guide: docs/guides/switches.md
 `?` one character), as a list or one glob inline. A rule's `enforced-by` names the gate, lint or hook target that
 enforces it, or `review:` and why it cannot be mechanical. `guide` (optional) names the guide holding the how. `order`
 (optional, a rule's or a spec's) is an integer, the page's place in the reading order of a set of pages, which the rules
-hook cuts its slices in (below); anything but an integer is refused. A rule's
+hook cuts its slices in (below); anything but an integer is refused. `subagent` (optional, a rule's or a spec's) is `full`
+or absent: a doc that says `subagent: full` is delivered to a subagent whole, where every other doc is one line to it
+(below); any other value is refused. A rule's
 body holds a `## Good` and a `## Bad` example, a spec's a `## What` and a `## Why`; every why a spec states is its
 owner's.
 
@@ -61,7 +63,11 @@ repository, every rule and spec whose globs match it is put in the agent's conte
 enforcement, the guide, the body -- once a session and agent. To a SUBAGENT (a call that carries an `agent_id`; its context is
 small) each doc is ONE LINE instead, `<kind> <id>: <statement> (<path of the doc>)` (the line `for` prints, plus the path), under a
 one-line header saying the full text is at each path and is read where the line is relevant to the change; a doc whose line was
-shown is marked shown for that agent. The main thread (no `agent_id`) gets the full text. A call references a path only where the call USES IT AS A PARAMETER
+shown is marked shown for that agent. The main thread (no `agent_id`) gets the full text. A doc whose front matter says
+`subagent: full` is the exception: a subagent gets its full text, in the same slices, order, marks, once a session and agent,
+re-delivery after a compaction and on a changed content as the main thread (its text, never its line, is what is marked shown);
+the other docs of the same call stay one line. The field is for a doc whose text an agent must imitate or hold exactly, not
+describe (writing samples), and a rule or a spec may carry it; a guide (a plain page, no front matter) is never delivered by the hook. A call references a path only where the call USES IT AS A PARAMETER
 (`fsla_devtools.hooks.dispatcher.referenced`): a tool field whose job is to name a path (a Read's, an Edit's or a NotebookEdit's
 `file_path` or `notebook_path`, a Grep's `path` and `glob`, a Glob's `pattern`); in a Bash command an argument of a command, a
 redirection's target, a `cd` / `pushd` / `git -C` directory (`cd dir && tool file` takes both against the call's directory). The
@@ -166,3 +172,6 @@ built up": "can we split it into atomic sections and inject each" and "can our h
 
 Blake (2026-12-13), after five agents ran out of context on injected rule text (an agent could receive some 390 KB, 100k tokens,
 because wide globs make nearly every doc apply to a layout change): "ok to inject the one line for sub agents".
+
+Blake (2026-12-15), on the paper's writing samples, which every drafting agent must receive in full because models imitate text, not
+descriptions: "Ok go add the sub agent full thing".

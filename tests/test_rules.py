@@ -150,6 +150,16 @@ class Check(unittest.TestCase):
         unordered = SPEC.replace("applies-to:", "order: one\napplies-to:")
         self.assertIn("is not an integer", "\n".join(self.refusals({"docs/specs/carry/launch.md": unordered})))
 
+    def test_a_subagent_value_is_full_or_absent(self):
+        self.assertEqual(parse(SPEC.replace("applies-to:", "subagent: full\napplies-to:"), "x.md").subagent, "full")
+        self.assertEqual(parse(RULE.replace("applies-to:", "subagent: full\napplies-to:"), "x.md").subagent, "full")
+        self.assertEqual(parse(SPEC, "x.md").subagent, "")
+        for bad in ("whole", "yes", ""):
+            with self.assertRaisesRegex(FormError, "subagent"):
+                parse(SPEC.replace("applies-to:", f"subagent: {bad}\napplies-to:"), "x.md")
+        flagged = SPEC.replace("applies-to:", "subagent: one-line\napplies-to:")
+        self.assertIn("is not `full`", "\n".join(self.refusals({"docs/specs/carry/launch.md": flagged})))
+
     def test_a_bad_id(self):
         self.assert_refused({"docs/rules/a.md": RULE.replace("id: kernels/uniform-switch", "id: Uniform Switch")},
                             "lowercase words")
@@ -242,6 +252,25 @@ class Hook(unittest.TestCase):
         self.assertNotIn("(enforced by", agent)
         #: a doc's line is shown once to an agent
         self.assertEqual(self.call("src/carry/carry.cuh", agent="a1"), "")
+
+    def test_a_subagent_gets_a_doc_that_says_subagent_full_whole_and_the_rest_one_line(self):
+        full = self.root / "docs/specs/carry/launch.md"
+        full.write_text(full.read_text().replace("applies-to:", "subagent: full\napplies-to:"))
+        agent = self.call("src/carry/carry.cuh", agent="a1")
+        #: the flagged spec in full (its body), the plain rule one line
+        self.assertIn("latency hiding is the kernel's job", agent)
+        self.assertIn("rule kernels/uniform-switch: Every CTA-uniform", agent)
+        self.assertIn("(docs/rules/kernels/uniform-switch.md)", agent)
+        self.assertNotIn("uniform_switch(arm, ...)", agent)
+        #: marked shown once, as the main thread's is
+        self.assertEqual(self.call("src/carry/carry.cuh", agent="a1"), "")
+        #: the main thread gets both in full
+        main = self.call("src/carry/carry.cuh")
+        self.assertIn("latency hiding is the kernel's job", main)
+        self.assertIn("uniform_switch(arm, ...)", main)
+        #: an edit shows it again; a compaction of the subagent is its own
+        full.write_text(full.read_text().replace("one CTA an SM", "one CTA an SM, persistent"))
+        self.assertIn("persistent", self.call("src/carry/carry.cuh", agent="a1"))
 
     def test_a_compaction_shows_them_again(self):
         self.assertTrue(self.call("src/carry/carry.cuh"))
