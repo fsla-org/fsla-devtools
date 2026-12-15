@@ -10,8 +10,10 @@ wrote back to what the first call saw, never a fresh draw, build or allocation o
 call that follows a call (never before the first: the set-up is what the first call sees), its time the record's
 `reset` share; `outside_allocator()` returns device bytes its framework's allocator does not see. Every call does the
 same work on the same data. An entry that cannot set up (a kernel this binary lacks) or that fails a call is a DOMAIN
-failure: recorded in the session with its error and dropped from it, the rest timed. A clock read off the lock, two
-stopwatches in one session, a worker that dies, or a crash of the timing itself fails the run.
+failure: recorded in the session with its error and dropped from it, the rest timed; one that leaves its process's device
+context unusable is that too, and the process is restarted with the others set up again in it (`isolation.py`, the
+members kept apart). A clock read off the lock, two stopwatches in one session, a worker that dies, or a crash of the timing
+itself fails the run.
 """
 from __future__ import annotations
 

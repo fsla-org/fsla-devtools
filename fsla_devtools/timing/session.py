@@ -48,10 +48,23 @@ N = 1). A difference between two bundles' entries smaller than that spread is a 
 verdict refuses it (`fsla_devtools.results.verdict`); each sample names its `process`.
 
 THE TIME SPLIT: the record's `split` holds where the run's wall seconds went, on the host's monotonic clock -- `start`
-(the workers' starts, each to its first answer), `cell` (every member's set-up: its cell drawn and its entry built),
-`warmup` (the warm-up calls, resets out), `timed` (the timed calls, resets out), `reset` (every reset, warm-up and timed)
-and `other` (the devices, the clock reads and the drops), summing to `wall`; each member's record holds its own `cell_s`
-and `reset_s`.
+(the workers' starts, each to its first answer, restarts too), `cell` (every member's set-up: its cell drawn and its entry
+built), `warmup` (the warm-up calls, resets and checks out), `timed` (the timed calls, resets and checks out), `reset`
+(every reset, warm-up and timed), `checks` (the checks of the members kept apart, below) and `other` (the devices, the
+clock reads and the drops), summing to `wall`; each member's record holds its own `cell_s` and `reset_s`.
+
+THE MEMBERS KEPT APART (Blake, 2026-12-15; `isolation.py`, docs/specs/measurement/timing.md#isolation): the members of a
+bundle share its processes, so the session contains what one does to the others. FAULT CONTAINMENT: a member whose
+set-up, reset or call leaves its process's device context unusable (a trivial device operation fails after its error) is
+that member's failure, and the process is RESTARTED -- every other member it held set up and warmed again in a fresh one,
+the session going on without the failed member, the rounds already timed kept; the record's `restarts` names each (when,
+`at_s`; the member; the process, phase and round; the new generation), each sample its process's `generation`, and a
+member's pooled record which rounds each generation timed. A fresh process that is unusable before any member is set up
+in it, or a restart past `MAX_RESTARTS`, fails the session. A member FAILS whose call changed a PROCESS-WIDE SETTING (named;
+the worker writes it back, and restarts the process where it cannot), or whose calls left WORK RUNNING AFTER they
+returned; one whose ALLOCATOR FOOTPRINT grew steadily is flagged (`leak`) and fails past a bound (each member's growth by
+round is its `footprint`); and one whose INPUTS changed by a round's end though neither its reset nor its call writes them
+fails, naming the round. Every check runs outside the stopwatch's window.
 
 THE MEMORY PASS (`device_session(memory = True)`, `mode` `memory`, stored at its own label) takes each entry on each cell
 alone: the caching allocator's peak over its calls and what it holds outside it, `memory.json`.
@@ -101,6 +114,15 @@ STABLE_NOISE = 0.05
 #: sleep grows by half, up to `RECOVERY_MAX_S`
 RECOVERY_S = 0.05
 RECOVERY_MAX_S = 0.5
+#: THE MEMBERS KEPT APART (docs/specs/measurement/timing.md#isolation; Blake, 2026-12-15): a session restarts a process a
+#: member left unusable at most `MAX_RESTARTS` times; a member fails whose calls left the device running more than `LATE_S`
+#: past their end on `LATE_CALLS` calls in a row, and one whose allocator footprint grew in each of its last `LEAK_ROUNDS`
+#: rounds is flagged a leak, and fails past `LEAK_BOUND_BYTES` of growth
+MAX_RESTARTS = 8
+LATE_S = 0.0002
+LATE_CALLS = 3
+LEAK_ROUNDS = 3
+LEAK_BOUND_BYTES = 1 << 30
 #: the clock a session ran at where its worker locked none: the card's own
 UNLOCKED = "unlocked"
 #: the claim of a session that runs only on a locked clock (its needs name `gpu_clock_lock`)
@@ -131,53 +153,205 @@ class Member:
 
 
 #: THE TIME SPLIT'S SHARES (the module's docstring), each in seconds
-SPLIT = ("start", "cell", "warmup", "timed", "reset", "other")
+SPLIT = ("start", "cell", "warmup", "timed", "reset", "checks", "other")
 
 
 def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, seed: int, env: dict | None = None,
                portable: Callable[[str], str] = str, split: dict | None = None,
                first_round: int = 0, stopping: str = "fixed",
-               sleep: Callable[[float], None] = time.sleep) -> tuple[list[dict], list[str]]:
+               sleep: Callable[[float], None] = time.sleep, pool: Pool | None = None,
+               restarts: list[dict] | None = None) -> tuple[list[dict], list[str]]:
     """Set every member up in each of its processes behind the barrier, warm each process of it, and time `rounds` x
     `reps` (`stopping = "stdrel"`: at least that, then rounds until every member is settled, `settled`), a call whose SM
     clock ran throttled discarded and the session sleeping its recovery, each rep in a fresh order drawn from `seed`, a
     member's call in rep k of round r on its process
     (r x reps + k) mod N, r counting from `first_round` (an action of a split session: its first round's index, so the
     processes' shares balance across the session's rounds as they do in one action); returns the samples in the order
-    taken and the stopwatches the live members time with, and adds the set-up's, warm-up's, timed calls' and
-    resets' seconds to `split`. A member that cannot set up in a process or fails a call is recorded and dropped; two
-    stopwatches, or a worker that dies, raise."""
+    taken and the stopwatches the live members time with, and adds the set-up's, warm-up's, timed calls', resets' and
+    checks' seconds to `split`. A member that cannot set up in a process, fails a call or fails a check of the members
+    kept apart (`MAX_RESTARTS` and below) is recorded and dropped; a member that leaves its process's device context
+    unusable is dropped and that process RESTARTED (`pool`): the members it held set up and warmed again, each restart
+    appended to `restarts`. Two stopwatches, a worker that dies, a restarted process that is unusable before any member
+    is set up in it, or a restart past `MAX_RESTARTS`, raise."""
     env = env if env is not None else {}
     split = split if split is not None else {}
-    for share in ("cell", "warmup", "timed", "reset"):
+    restarts = restarts if restarts is not None else []
+    for share in ("cell", "warmup", "timed", "reset", "checks"):
         split.setdefault(share, 0.0)
     set_up: list[tuple[Member, int]] = []
+    live: list[Member] = []
+    #: where the session is, which a restart records: the set-up, the warm-up or a timed round
+    stage: dict = {"phase": "setup", "round": None}
+    began_all = time.perf_counter()
+    #: each member's calls in a row that left the device running past their end, and its footprint's growth this round
+    late: dict[str, int] = {}
+    grown: dict[str, list[int]] = {}
+
+    def fail(member: Member, error: str) -> None:
+        member.record.update(status="failed", error=error)
+        if member in live:
+            live.remove(member)
+
+    def establish(member: Member, process: int) -> dict | None:
+        """`member` set up in its `process`: the worker's ready reply, or None where it failed there (recorded)."""
+        worker = member.workers[process]
+        began = time.perf_counter()
+        reply = worker.ask({"op": "setup", "id": member.at(process), "env": env, **member.setup}, member.record["id"])
+        took = time.perf_counter() - began
+        member.record["cell_s"] += took
+        split["cell"] += took
+        where = f"in process {process} of {len(member.workers)}: " if len(member.workers) > 1 else ""
+        if worker.generation:
+            where = f"in process {process} after its restart {worker.generation}: "
+        if "failed" in reply:
+            fail(member, where + portable(reply["failed"]))
+            if reply.get("poisoned"):
+                restart(member, process, reply["poisoned"])
+            return None
+        set_up.append((member, process))
+        ready = reply["ready"]
+        outside = {name: path for name, path in ready.get("loaded", {}).items()
+                   if member.bundle is not None and not path.startswith(member.bundle.rstrip("/") + "/")}
+        if ready["draw"] != member.draw:
+            fail(member, where + "the entry's worker draws cells with other code than its cell's description names")
+            return None
+        if outside:
+            fail(member, where + "loaded from outside the entry's bundle: " +
+                 ", ".join(f"{name} from {portable(path)}" for name, path in sorted(outside.items())))
+            return None
+        return ready
+
+    def restart(culprit: Member, process: int, why: str) -> None:
+        """FAULT CONTAINMENT: `culprit` left `process`'s device context unusable (`why`): the process restarted, every
+        other member it held set up again in the fresh one and, past the set-up, warmed again."""
+        old = culprit.workers[process]
+        who = f"{culprit.record['owner']} on {culprit.record['cell']}"
+        if pool is None:
+            raise RuntimeError(f"{who} left its process's device context unusable and the session has no pool to restart "
+                               f"it from: {portable(why)}")
+        if len(restarts) >= MAX_RESTARTS:
+            raise Refused(f"{who} left its process's device context unusable past the session's {MAX_RESTARTS} "
+                          f"restarts:\n{portable(why)}")
+        held = list({id(m): m for m, q in set_up if q == process and m.workers[q] is old
+                     and m is not culprit and m.record.get("status") != "failed"}.values())
+        new = pool.restart(old)
+        restarts.append({"at_s": time.perf_counter() - began_all, "member": culprit.record["id"],
+                         "owner": culprit.record["owner"], "cell": culprit.record["cell"], "process": process,
+                         "phase": stage["phase"], "round": stage["round"], "generation": new.generation,
+                         "why": portable(why)})
+        health = new.ask({"op": "health", "env": env}, "the restarted entry worker")
+        if "unusable" in health:
+            raise Refused(f"process {process}, restarted after {who} left its device context unusable, is unusable "
+                          f"with no member set up in it:\n{portable(health['unusable'])}")
+        for m in members:
+            m.workers = [new if w is old else w for w in m.workers]
+        set_up[:] = [(m, q) for m, q in set_up if m.workers[q] is not new]
+        held = [m for m in held if establish(m, process) is not None]
+        if stage["phase"] == "setup":
+            return
+        #: warmed on whichever process holds them now (a fault in this warm-up restarts the process again, and sets up and
+        #: warms its members there itself)
+        for m in held:
+            for _ in range(warmup):
+                if m not in live:
+                    break
+                call(m, process, "warmup", "warmup")
+
+    def call(member: Member, process: int, what: str, share: str) -> tuple | None:
+        """One call on one process, or None where the ENTRY failed it: that entry's domain failure, recorded and
+        dropped from the session while the rest are timed (a worker that DIES is the session's; one whose context the
+        call left unusable is restarted), where a check of the members kept apart failed it, or where a timed call
+        ran THROTTLED: discarded, counted, and the session sleeping its recovery."""
+        ident = member.record["id"]
+        began = time.perf_counter()
+        reply = member.workers[process].ask({"op": "call", "id": member.at(process), "env": env,
+                                             "learn": share == "warmup"}, what)
+        took = time.perf_counter() - began
+        checks_s = reply.get("checks_s", 0.0)
+        split["checks"] += checks_s
+        if "failed" in reply:
+            split[share] += took
+            fail(member, portable(reply["failed"]))
+            if reply.get("poisoned"):
+                restart(member, process, reply["poisoned"])
+            return None
+        reset_s = reply.get("reset_s", 0.0)
+        member.record["reset_s"] += reset_s
+        split["reset"] += reset_s
+        split[share] += took - reset_s - checks_s
+        if reply.get("state"):
+            fail(member, "its call changed process-wide state: " + "; ".join(
+                f"{c['setting']} {c['before']} -> {c['after']}" for c in reply["state"]))
+            if reply.get("unrestored"):
+                restart(member, process, "settings its call changed could not be written back: " +
+                        ", ".join(reply["unrestored"]))
+            return None
+        after_s = reply.get("after_s")
+        if after_s is not None and after_s > LATE_S:
+            late[ident] = late.get(ident, 0) + 1
+            if late[ident] >= LATE_CALLS:
+                fail(member, f"work running after its call returned: the device ran {after_s * 1e3:.3f} ms past the "
+                             f"call's end (the bound {LATE_S * 1e3:g} ms) on {LATE_CALLS} calls in a row")
+                return None
+        else:
+            late[ident] = 0
+        if share == "timed" and reply.get("memory") is not None:
+            growth = grown.setdefault(ident, [0, 0])
+            growth[0] += reply["memory"][0]
+            growth[1] += reply["memory"][1]
+        ghz = reply.get("sm_ghz")
+        if share == "timed":
+            delay = recovery[ident]
+            if sm_clock.throttled(ghz, reply.get("sm_default_ghz")):
+                member.record["throttled"] = member.record.get("throttled", 0) + 1
+                delay[1] += 1
+                if delay[1] > 2:
+                    delay[0] = min(delay[0] * 1.5, RECOVERY_MAX_S)
+                sleep(delay[0])
+                return None
+            delay[1] = 0
+        return reply["ms"], reply["gpu_ms"], reply["kernels"], reply.get("ops", []), ghz
+
+    def round_end(rnd: int) -> None:
+        """INPUT CORRUPTION and MEMORY DRIFT, at a round's end: every live member's inputs digested in each of its
+        processes, and its allocator footprint's growth over the round judged."""
+        held: dict[int, tuple[EntryWorker, int, list[Member]]] = {}
+        for m in live:
+            for q, w in enumerate(m.workers):
+                held.setdefault(id(w), (w, q, []))[2].append(m)
+        for worker, q, ms in held.values():
+            began = time.perf_counter()
+            reply = worker.ask({"op": "inputs", "ids": [m.at(q) for m in ms], "env": env}, "the members' inputs")
+            split["checks"] += time.perf_counter() - began
+            for m in ms:
+                moved = reply.get("changed", {}).get(m.at(q))
+                if moved and m in live:
+                    fail(m, f"its inputs changed in round {rnd} (process {q}) though neither its reset nor its call "
+                            f"writes them, a sign another member wrote out of bounds: " + "; ".join(moved))
+        for m in list(live):
+            growth = grown.pop(m.record["id"], None)
+            if growth is None and "footprint" not in m.record:
+                continue
+            fp = m.record.setdefault("footprint", {"allocated": [], "reserved": []})
+            for key, delta in zip(("allocated", "reserved"), growth or (0, 0), strict=True):
+                fp[key].append((fp[key][-1] if fp[key] else 0) + delta)
+            totals = [0, *fp["allocated"]]
+            steps = [b - a for a, b in zip(totals, totals[1:], strict=False)][-LEAK_ROUNDS:]
+            if len(steps) == LEAK_ROUNDS and all(step > 0 for step in steps):
+                per = (totals[-1] - totals[-1 - LEAK_ROUNDS]) / LEAK_ROUNDS
+                m.record["leak"] = {"bytes_per_round": per, "bytes": totals[-1], "rounds": len(fp["allocated"])}
+                if totals[-1] > LEAK_BOUND_BYTES:
+                    fail(m, f"its allocator footprint grows {per:.0f} bytes a round: {totals[-1]} bytes over its "
+                            f"{len(fp['allocated'])} rounds, past the bound of {LEAK_BOUND_BYTES} bytes")
+
+    recovery: dict[str, list] = {}
     try:
         for member in members:
             member.record.update(cell_s=0.0, reset_s=0.0)
             first = None
-            for process, worker in enumerate(member.workers):
-                began = time.perf_counter()
-                reply = worker.ask({"op": "setup", "id": member.at(process), "env": env, **member.setup},
-                                   member.record["id"])
-                took = time.perf_counter() - began
-                member.record["cell_s"] += took
-                split["cell"] += took
-                where = f"in process {process} of {len(member.workers)}: " if len(member.workers) > 1 else ""
-                if "failed" in reply:
-                    member.record.update(status="failed", error=where + portable(reply["failed"]))
-                    break
-                set_up.append((member, process))
-                ready = reply["ready"]
-                outside = {name: path for name, path in ready.get("loaded", {}).items()
-                           if member.bundle is not None and not path.startswith(member.bundle.rstrip("/") + "/")}
-                if ready["draw"] != member.draw:
-                    member.record.update(status="failed", error=where + "the entry's worker draws cells with other code "
-                                                                        "than its cell's description names")
-                    break
-                if outside:
-                    member.record.update(status="failed", error=where + "loaded from outside the entry's bundle: " +
-                                         ", ".join(f"{name} from {portable(path)}" for name, path in sorted(outside.items())))
+            for process in range(len(member.workers)):
+                ready = establish(member, process)
+                if ready is None:
                     break
                 first = first or ready
             else:
@@ -187,42 +361,13 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
                     member.record["loaded"] = {name: os.path.relpath(path, member.bundle)
                                                for name, path in sorted(first.get("loaded", {}).items())}
         #: THE BARRIER: every entry has set up in every process before any timed call
-        live = [m for m in members if m.record.get("status") == "ok"]
+        live[:] = [m for m in members if m.record.get("status") == "ok"]
         instruments = sorted({m.record["instrument"] for m in live})
         if len(instruments) > 1:
             raise Refused(f"one session, one stopwatch: its entries time with {instruments}")
+        recovery.update({m.record["id"]: [RECOVERY_S, 0] for m in live})
 
-        recovery = {m.record["id"]: [RECOVERY_S, 0] for m in live}
-
-        def call(member: Member, process: int, what: str, share: str) -> float | None:
-            """One call on one process, or None where the ENTRY failed it: that entry's domain failure, recorded and
-            dropped from the session while the rest are timed (a worker that DIES is the session's), or where a timed call
-            ran THROTTLED: discarded, counted, and the session sleeping its recovery."""
-            began = time.perf_counter()
-            reply = member.workers[process].ask({"op": "call", "id": member.at(process), "env": env}, what)
-            took = time.perf_counter() - began
-            if "failed" in reply:
-                split[share] += took
-                member.record.update(status="failed", error=portable(reply["failed"]))
-                live.remove(member)
-                return None
-            reset_s = reply.get("reset_s", 0.0)
-            member.record["reset_s"] += reset_s
-            split["reset"] += reset_s
-            split[share] += took - reset_s
-            ghz = reply.get("sm_ghz")
-            if share == "timed":
-                delay = recovery[member.record["id"]]
-                if sm_clock.throttled(ghz, reply.get("sm_default_ghz")):
-                    member.record["throttled"] = member.record.get("throttled", 0) + 1
-                    delay[1] += 1
-                    if delay[1] > 2:
-                        delay[0] = min(delay[0] * 1.5, RECOVERY_MAX_S)
-                    sleep(delay[0])
-                    return None
-                delay[1] = 0
-            return reply["ms"], reply["gpu_ms"], reply["kernels"], reply.get("ops", []), ghz
-
+        stage["phase"] = "warmup"
         for _ in range(warmup):
             for member in list(live):
                 for process in range(len(member.workers)):
@@ -230,18 +375,24 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
                         call(member, process, "warmup", "warmup")
         if stopping not in STOPPING:
             raise ValueError(f"a session stops by one of {STOPPING}, not {stopping!r}")
+        stage["phase"] = "timed"
         rng, samples = random.Random(seed), []
         noise: dict[str, list[float]] = {m.record["id"]: [] for m in live}
         began, rnd = time.perf_counter(), first_round
         while live:
+            stage["round"] = rnd
             for rep in range(reps):
                 for position, member in enumerate(rng.sample(live, len(live))):
+                    if member not in live:
+                        continue
                     process = (rnd * reps + rep) % len(member.workers)
                     took = call(member, process, member.record["id"], "timed")
                     if took is not None:
                         samples.append({"member": member.record["id"], "round": rnd, "rep": rep, "position": position,
-                                        "process": process, "ms": took[0], "gpu_ms": took[1], "kernels": took[2],
+                                        "process": process, "generation": member.workers[process].generation,
+                                        "ms": took[0], "gpu_ms": took[1], "kernels": took[2],
                                         "ops": took[3], "sm_ghz": took[4]})
+            round_end(rnd)
             rnd += 1
             if rnd - first_round < rounds:
                 continue
@@ -307,7 +458,9 @@ def _spread(values: list[float]) -> dict:
 def pooled(samples: list[dict], processes: int) -> dict:
     """A MEMBER'S POOLED TIME: the median over its timed calls in every process of its host time (`ms`) and its GPU time
     (`gpu_ms`, the stopwatch's two), each process's median host time (`processes`, in process order) and their spread, the
-    largest less the smallest (`spread_ms`), None where fewer than two processes timed it."""
+    largest less the smallest (`spread_ms`), None where fewer than two processes timed it; and which of its rounds each
+    process's generation timed (`generations`: process, generation, rounds -- a generation counts the restarts of its
+    process)."""
     by = [[s["ms"] for s in samples if s["process"] == process] for process in range(processes)]
     medians = [statistics.median(ms) for ms in by if ms]
     gpu = [s["gpu_ms"] for s in samples if s.get("gpu_ms") is not None]
@@ -316,11 +469,20 @@ def pooled(samples: list[dict], processes: int) -> dict:
     #: beside the median (the headline, Blake 2026-12-06): the mean, the noise and the IQR, host and GPU, and the SM clock
     out = {"breakdown": breakdown(samples), "mean_ms": host["mean"], "noise": host["noise"], "iqr_ms": host["iqr"],
            "gpu_mean_ms": device["mean"], "gpu_noise": device["noise"], "gpu_iqr_ms": device["iqr"],
-           "sm_ghz": statistics.median(clocks) if clocks else None}
+           "sm_ghz": statistics.median(clocks) if clocks else None, "generations": generations(samples)}
     return {"ms": statistics.median([s["ms"] for s in samples]) if samples else None,
             "gpu_ms": statistics.median(gpu) if (gpu := [s["gpu_ms"] for s in samples if s.get("gpu_ms") is not None])
             else None, "processes": medians,
             "calls": [len(ms) for ms in by], "spread_ms": max(medians) - min(medians) if len(medians) > 1 else None, **out}
+
+
+def generations(samples: list[dict]) -> list[dict]:
+    """Which rounds each process's generation timed: (process, generation, its rounds), in process and generation order."""
+    rounds: dict[tuple[int, int], set] = {}
+    for s in samples:
+        rounds.setdefault((s["process"], s.get("generation", 0)), set()).add(s.get("round"))
+    return [{"process": process, "generation": generation, "rounds": sorted(r for r in done if r is not None)}
+            for (process, generation), done in sorted(rounds.items())]
 
 
 def breakdown(samples: list[dict]) -> dict | None:
@@ -479,7 +641,7 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
                       "`gpu_clock_lock`, which its worker's entrypoint takes")
     if cfg is not None and reader is None:
         raise Refused(f"the clock is locked at {cfg['mhz']} MHz and {p['session']} names no clock reader to prove it")
-    seed, pool, split = seed_of(run), Pool(), {}
+    seed, pool, split, restarts = seed_of(run), Pool(), {}, []
     began = time.perf_counter()
     try:
         facts = {"devices": read_devices()}
@@ -498,7 +660,8 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
             raise Refused(f"CLOCK: the device reads {before} GHz before the session, off the lock at {cfg['ghz']} GHz")
         samples, instruments = interleave(members, rounds=p["rounds"], reps=p["reps"], warmup=p["warmup"], seed=seed,
                                           portable=portable, split=split, first_round=first_round,
-                                          env={stopwatch.TRACE: ",".join(trace)}, stopping=p.get("stopping", "fixed"))
+                                          env={stopwatch.TRACE: ",".join(trace)}, stopping=p.get("stopping", "fixed"),
+                                          pool=pool, restarts=restarts)
         after = read_clock()
     finally:
         split["start"] = pool.start_s()
@@ -515,7 +678,8 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
                "seed": seed, "clock": {"declared": cfg["ghz"] if cfg else None, "locked": cfg is not None,
                                        "mhz": cfg["mhz"] if cfg else None, "before": before, "after": after},
                "split": {f"{share}_s": split.get(share, 0.0) for share in (*SPLIT, "wall")},
-               "machine": facts, "box": box, "bundles": bundles, "members": records, "samples": samples}
+               "machine": facts, "box": box, "bundles": bundles, "members": records, "samples": samples,
+               "restarts": restarts}
     scratch.mkdir(parents=True, exist_ok=True)
     (scratch / "session.json").write_text(json.dumps(session, sort_keys=True))
     if not any(r.get("status") == "ok" for r in records):
@@ -611,7 +775,12 @@ def main(argv: list[str]) -> int:
         for m in statuses:
             print(f"{m['id']} {m['owner']} on {m['cell']}: {m['status']}" + (f" -- {m['error'].splitlines()[-1]}"
                                                                              if m.get("error") else ""))
+        for r in out.get("restarts", []):
+            print(f"process {r['process']} restarted (generation {r['generation']}) after {r['owner']} on {r['cell']} left it "
+                  f"unusable, in its {r['phase']}" + (f" in round {r['round']}" if r["round"] is not None else ""))
         for m in out["members"]:
+            if m.get("leak"):
+                print(f"{m['id']} leaks: its allocator footprint grew {m['leak']['bytes_per_round']:.0f} bytes a round")
             if m.get("pooled", {}).get("spread_ms") is not None:
                 print(f"{m['id']} pooled {m['pooled']['ms']:.6g} ms over {out['processes_per_bundle']} processes, "
                       f"spread {m['pooled']['spread_ms']:.6g} ms")

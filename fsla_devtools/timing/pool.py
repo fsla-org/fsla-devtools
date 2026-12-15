@@ -5,6 +5,10 @@ A bundle's worker is an interpreter, a directory, an import path and its PROCESS
 per bundle and process, whatever it times. A worker is started when it answers its first `ping`, the seconds that took
 its `start_s` (the session's `start` share). A worker of an older bundle's fsla-devtools knows no `ping` and answers it
 with an error, which is an answer all the same: a bundle runs the worker of its own pin.
+
+A worker whose device context a member left unusable is RESTARTED (`restart`): its process stopped without being asked
+(a poisoned process is not trusted to exit), a fresh one started on the same interpreter, directory and import path, its
+`generation` one more than the one it replaces (`0` for a bundle's first), its start's seconds added to the share.
 """
 from __future__ import annotations
 
@@ -19,8 +23,9 @@ from ..process import stop_tree
 
 
 class EntryWorker:
-    def __init__(self, env: dict) -> None:
+    def __init__(self, env: dict, generation: int = 0) -> None:
         self.env = env
+        self.generation = generation
         self.start_s = 0.0
         vars_ = {k: v for k, v in (("PYTHONPATH", env.get("pythonpath")),) if v}
         self.process = subprocess.Popen([env["python"], "-m", "fsla_devtools.timing.entry_worker"], cwd=env["cwd"],
@@ -49,13 +54,17 @@ class EntryWorker:
             raise RuntimeError(f"{what}: {request['op']} failed:\n{reply['error']}")
         return reply
 
-    def close(self) -> None:
-        with contextlib.suppress(BrokenPipeError, ValueError, OSError):
-            self.process.stdin.write(json.dumps({"op": "exit"}) + "\n")
-            self.process.stdin.flush()
-        try:
-            self.process.wait(timeout=120)
-        except subprocess.TimeoutExpired:
+    def close(self, ask: bool = True) -> None:
+        """The process stopped: asked to exit and waited for, or, not `ask`ed (a poisoned process), stopped at once."""
+        if ask:
+            with contextlib.suppress(BrokenPipeError, ValueError, OSError):
+                self.process.stdin.write(json.dumps({"op": "exit"}) + "\n")
+                self.process.stdin.flush()
+            try:
+                self.process.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                stop_tree(self.process)
+        else:
             stop_tree(self.process)
         self.selector.close()
         for pipe in (self.process.stdin, self.process.stdout):
@@ -66,20 +75,35 @@ class EntryWorker:
 class Pool:
     def __init__(self) -> None:
         self.workers: dict[tuple, EntryWorker] = {}
+        #: the seconds the workers a restart replaced took to start
+        self.replaced_s = 0.0
+
+    @staticmethod
+    def _started(env: dict, generation: int = 0) -> EntryWorker:
+        began = time.perf_counter()
+        worker = EntryWorker(env, generation)
+        worker.ask({"op": "ping"}, "the entry worker's start", answered=True)
+        worker.start_s = time.perf_counter() - began
+        return worker
 
     def worker(self, env: dict) -> EntryWorker:
         key = (env["python"], env["cwd"], env.get("pythonpath") or "", env.get("instance", 0))
         worker = self.workers.get(key)
         if worker is None or not worker.alive:
-            began = time.perf_counter()
-            worker = self.workers[key] = EntryWorker(env)
-            worker.ask({"op": "ping"}, "the entry worker's start", answered=True)
-            worker.start_s = time.perf_counter() - began
+            worker = self.workers[key] = self._started(env)
         return worker
 
+    def restart(self, old: EntryWorker) -> EntryWorker:
+        """`old`'s process stopped at once and a fresh one of its next generation started in its place."""
+        key = next(key for key, worker in self.workers.items() if worker is old)
+        old.close(ask=False)
+        self.replaced_s += old.start_s
+        new = self.workers[key] = self._started(old.env, old.generation + 1)
+        return new
+
     def start_s(self) -> float:
-        """The seconds every worker of the session took to start."""
-        return sum(worker.start_s for worker in self.workers.values())
+        """The seconds every worker of the session took to start, the ones a restart replaced among them."""
+        return self.replaced_s + sum(worker.start_s for worker in self.workers.values())
 
     def close(self) -> None:
         for worker in self.workers.values():

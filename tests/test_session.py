@@ -67,7 +67,7 @@ class SessionCase(unittest.TestCase):
         bundle = self.runfiles / "_main"
         (bundle / "measure").mkdir(parents=True)
         #: the bundle: the stub entries, their provider and the package a worker imports, by link as runfiles are
-        for name in ("fake_entries.py", "fake_provider.py"):
+        for name in ("fake_entries.py", "fake_device_entries.py", "fake_provider.py"):
             (bundle / name).symlink_to(HERE / name)
         (bundle / "fsla_devtools").symlink_to(ROOT / "fsla_devtools")
         #: the bundle's environment, this one, as an environment repository links it: its mark resolves to the venv
@@ -101,10 +101,11 @@ class SessionCase(unittest.TestCase):
             (self.tmp / "config" / "clock.json").write_text(json.dumps(clock))
         config.reload()
 
-    def entry(self, name: str, executor: str, cells=("t8",), params=None, binds=("fake_entries",), kind="timed") -> str:
+    def entry(self, name: str, executor: str, cells=("t8",), params=None, binds=("fake_entries",), kind="timed",
+              module: str = "fake_entries") -> str:
         path = f"_main/measure/{name}.entry.json"
         (self.runfiles / path).write_text(json.dumps({
-            "owner": f"//measure:{name}", "kind": kind, "executor": f"fake_entries:{executor}", "params": params or {},
+            "owner": f"//measure:{name}", "kind": kind, "executor": f"{module}:{executor}", "params": params or {},
             "binds": list(binds), "cells": [f"cells/{c}.json" for c in cells],
             "bundle": {"root": "_main", "manifest": "_main/measure/tip.bundle.json", "venv": "env/venv/.complete"}}))
         return path
@@ -232,7 +233,9 @@ class Session(SessionCase):
                          {"ms": 1.0, "gpu_ms": 0.5, "processes": [1.0, 1.0], "calls": [3, 3], "spread_ms": 0.0,
                           "breakdown": {"host_us": 1000.0, "kernels": [{"name": "k", "start_us": 500.0, "end_us": 1000.0}],
                                         "calls": 6, "others": 0, "overlap_us": 0.0, "idle_us": 500.0,
-                                        "ops": []}, **flat(1.0, 0.5)})
+                                        "ops": []}, **flat(1.0, 0.5),
+                          "generations": [{"process": 0, "generation": 0, "rounds": [0, 1]},
+                                          {"process": 1, "generation": 0, "rounds": [0, 1]}]})
         self.assertEqual(members["//measure:biased"]["pooled"]["processes"], [1.0, 2.0])
         self.assertEqual(members["//measure:biased"]["pooled"]["spread_ms"], 1.0)
         #: each process its own: the two medians are two process ids
@@ -245,7 +248,8 @@ class Session(SessionCase):
         self.assertEqual(doc["members"][0]["pooled"], {
             "ms": 1.0, "gpu_ms": 0.5, "processes": [1.0], "calls": [6], "spread_ms": None,
             "breakdown": {"host_us": 1000.0, "kernels": [kernel], "calls": 6, "others": 0, "overlap_us": 0.0,
-                          "idle_us": 500.0, "ops": []}, **flat(1.0, 0.5)})
+                          "idle_us": 500.0, "ops": []}, **flat(1.0, 0.5),
+            "generations": [{"process": 0, "generation": 0, "rounds": [0, 1]}]})
 
     def test_a_member_that_cannot_set_up_in_one_of_its_processes_is_its_failure_the_process_named(self):
         os.environ["FAKE_BIAS_DIR"] = str(self.tmp)
@@ -327,7 +331,9 @@ class Rounds(SessionCase):
                                           "breakdown": {"host_us": 4000.0, "kernels": [{"name": "k", "start_us": 2000.0,
                                                                                          "end_us": 4000.0}],
                                                         "calls": 9, "others": 0, "overlap_us": 0.0, "idle_us": 2000.0,
-                                                        "ops": []}, **flat(4.0, 2.0)})
+                                                        "ops": []}, **flat(4.0, 2.0),
+                                          "generations": [{"process": 0, "generation": 0, "rounds": [0, 1, 2]},
+                                                          {"process": 1, "generation": 0, "rounds": [0, 1, 2]}]})
         self.assertEqual([b["ms"] for b in fast["by_round"]], [4.0, 4.0, 4.0])
         self.assertEqual([sum(b["calls"]) for b in fast["by_round"]], [3, 3, 3])
         sample = json.loads((out / "sample.json").read_text())

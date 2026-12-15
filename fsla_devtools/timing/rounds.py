@@ -19,12 +19,14 @@ assembled record holds, against the one-action session's:
   the member list are the actions'.
 - `per_action` names each action: its first round and `rounds`, its `run`, its `host` (the machine it reported), its
   devices (`machine`), the `seed` its orders were drawn from (each action draws its own, from its run's identity; the
-  record has no one `seed`), its `clock` (declared, locked, mhz, before and after) and its `split`. The session's `clock` is
-  the first action's `before` and the last action's `after`, and `split` the actions' seconds summed.
+  record has no one `seed`), its `clock` (declared, locked, mhz, before and after), its `split` and its `restarts` (the
+  processes it restarted, docs/specs/measurement/timing.md#isolation: a generation counts within its action). The
+  session's `clock` is the first action's `before` and the last action's `after`, and `split` the actions' seconds summed.
 - a member's `pooled` (the median over every timed call, each process's median, their spread) is over every round's
   calls: a number to read the processes' spread by (`spread_ms`), never one round's time. A member's `by_round` holds each
   round's own pooled time (`ms`, `processes`, `calls`, `spread_ms`).
-- a member that failed in any action is failed in the session, naming the action; `cell_s` and `reset_s` are summed.
+- a member that failed in any action is failed in the session, naming the action; `cell_s` and `reset_s` are summed; a
+  member flagged a leak in an action is flagged in the session (`leak`, the first such action's, naming it).
 - the actions must agree on what ran: the same session, label, semantics (every entry, its bundle's digest and
   environment, the timing parameters, the clock it ran at) and checkouts, the same members, and boxes of the same
   devices (name and compute capability; a driver may differ and is named in `per_action`). An action that disagrees is
@@ -121,6 +123,9 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
             member.update(status="ok", built=base["built"], instrument=base["instrument"])
             if "loaded" in base:
                 member["loaded"] = base["loaded"]
+        leaks = [{"action": i, **m["leak"]} for i, m in enumerate(mine) if m.get("leak")]
+        if leaks:
+            member["leak"] = leaks[0]
         member["cell_s"] = sum(m.get("cell_s", 0.0) for m in mine)
         member["reset_s"] = sum(m.get("reset_s", 0.0) for m in mine)
         if not failed:
@@ -131,7 +136,8 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
     run = run or run_id()
     hosts = [s["provenance"].get("host") for s in samples]
     per_action = [{"action": i, "first_round": d["first_round"], "rounds": d["rounds"], "run": d["run"], "host": hosts[i],
-                   "box": d["box"], "machine": d["machine"], "seed": d["seed"], "clock": d["clock"], "split": d["split"]}
+                   "box": d["box"], "machine": d["machine"], "seed": d["seed"], "clock": d["clock"], "split": d["split"],
+                   "restarts": d.get("restarts", [])}
                   for i, d in enumerate(docs)]
     shares = first["split"].keys()
     session = {key: first[key] for key in ("session", "claim", "instrument", "reps", "warmup", "processes_per_bundle",

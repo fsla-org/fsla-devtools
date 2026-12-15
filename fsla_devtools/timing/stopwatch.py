@@ -20,7 +20,9 @@ call) placed in the same window, which says what the host did while the device w
 NOTHING (`[]`): the two events alone, the end-to-end time with no tracing cost and no GPU time or breakdown -- what a
 comparison against another kernel or library reports.
 
-Every timed call runs against a FLUSHED L2 (`flush_l2`, before the call, outside its window and its tracing).
+Every timed call runs against a FLUSHED L2 (`flush_l2`, before the call, outside its window and its tracing), and after its
+end event the device is drained and timed (`drained`): work the call left running on another stream is the session's to judge
+(docs/specs/measurement/timing.md#isolation).
 
 A call that launches no kernel has no GPU time, refused named.
 """
@@ -136,16 +138,32 @@ def placed(windows: list[tuple[str, float, float]], shift: float) -> list[tuple[
     return [(name, start + shift, end + shift) for name, start, end in windows]
 
 
+def drained() -> float:
+    """WORK AFTER RETURN: once the current stream has run all that was issued to it (the call, its end event, the clock's
+    stamp: an event recorded after them and waited for), the seconds a device synchronize still takes -- the time work on
+    another stream ran past the call's end, an idle device's synchronize beside it."""
+    import time
+
+    import torch
+
+    done = torch.cuda.Event()
+    done.record()
+    done.synchronize()
+    began = time.perf_counter()
+    torch.cuda.synchronize()
+    return time.perf_counter() - began
+
+
 class Traced:
     """`call` timed under activity tracing: each timed call returns (host ms, GPU ms, its kernels' windows and, where the
-    session traces the host, its host operations' windows, both in [0, host] microseconds, and the SM clock it ran at
+    session traces the host, its host operations' windows, both in [0, host] microseconds, the SM clock it ran at
     beside the card's default, GHz: `sm_clock`'s stamps launched before and after the window, outside it, as NVBench
-    measures a trial's clock)."""
+    measures a trial's clock, and the seconds the device ran past the call's end, `drained`, after the window)."""
 
     def __init__(self, call: Callable[[], object]):
         self.call, self.trace = call, traced()
 
-    def __call__(self) -> tuple[float, float | None, list, list, tuple[float | None, float]]:
+    def __call__(self) -> tuple[float, float | None, list, list, tuple[float | None, float], float]:
         import torch
 
         from . import sm_clock
@@ -160,8 +178,8 @@ class Traced:
             self.call()
             end.record()
             stamps.stamp(1)
-            torch.cuda.synchronize()
-            return start.elapsed_time(end), None, [], [], stamps.clock()
+            after_s = drained()
+            return start.elapsed_time(end), None, [], [], stamps.clock(), after_s
         with profiling(self.trace) as prof:
             #: THE WARM LAUNCH: the tracer sets itself up at a session's first launch; one launch, finished before the window
             #: opens, takes that set-up out of the call's host time (its kernel is the first the records hold, dropped below)
@@ -172,7 +190,7 @@ class Traced:
             self.call()
             end.record()
             stamps.stamp(1)
-            torch.cuda.synchronize()
+            after_s = drained()
         events = prof.events()
         ran = launched(events)
         if not ran:
@@ -181,7 +199,7 @@ class Traced:
         #: the end event fires as the last kernel ends: the latest kernel end is the host window's end
         shift = host_ms * 1000.0 - max(end_us for _, _, end_us in ran)
         ops = placed(host_ops(events), shift) if "cpu" in self.trace else []
-        return host_ms, busy([(a, b) for _, a, b in ran]) / 1000.0, placed(ran, shift), ops, stamps.clock()
+        return host_ms, busy([(a, b) for _, a, b in ran]) / 1000.0, placed(ran, shift), ops, stamps.clock(), after_s
 
 
 def stopwatch(call: Callable[[], object]) -> tuple[Traced, str]:

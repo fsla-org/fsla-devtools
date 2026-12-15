@@ -1,6 +1,7 @@
 """THE STOPWATCH (`fsla_devtools.timing.stopwatch`, docs/specs/measurement/timing.md#the-stopwatch): each timed call runs under
 activity tracing between two events and gives its host time (the events) and its GPU time (the union of its kernels' device
-spans); a call that launches no kernel is refused by name. `torch` is a stand-in that logs what is done, so no test needs a
+spans), and after its end event the device is drained and the drain timed (work after return); a call that launches no
+kernel is refused by name. `torch` is a stand-in that logs what is done, so no test needs a
 GPU."""
 import os
 import sys
@@ -23,11 +24,14 @@ def fake_torch(log, spans, with_warm=True):
             log.append("flush")
 
     class Event:
-        def __init__(self, enable_timing):
-            pass
+        def __init__(self, enable_timing=False):
+            self.timing = enable_timing
 
         def record(self):
-            log.append("record")
+            log.append("record" if self.timing else "drain")
+
+        def synchronize(self):
+            pass
 
         def elapsed_time(self, end):
             return 0.25
@@ -112,13 +116,14 @@ class Stopwatch(unittest.TestCase):
         from fsla_devtools.timing import stopwatch
 
         timed, instrument = stopwatch.stopwatch(self.call)
-        host, gpu, ran, ops, ghz = timed()
+        host, gpu, ran, ops, ghz, after_s = timed()
         self.assertEqual((host, gpu, instrument, ops, ghz), (0.25, 0.010, stopwatch.INSTRUMENT, [], (1.9, 1.98)))
+        self.assertGreaterEqual(after_s, 0.0)
         # the warm launch runs inside the tracing before the window opens, and its kernel is not the call's
         # the L2 flushed first (its buffer twice the L2, made once), outside the tracing and the window; the SM clock's
-        # stamps just outside the window, their kernels not the call's
+        # stamps just outside the window, their kernels not the call's; then the device drained and timed (work after return)
         self.assertEqual(self.log, ["scrub 100 MiB", "flush", "trace cuda", "warm", "stamp 0", "record", "call", "record",
-                                    "stamp 1"])
+                                    "stamp 1", "drain"])
         # the host window is [0, 250] us; the latest kernel end lands at its end, the others keep their distance from it
         self.assertEqual(ran, [("cuda", 230.0, 235.0), ("cuda", 233.0, 236.0), ("cuda", 246.0, 250.0)])
 
@@ -128,7 +133,7 @@ class Stopwatch(unittest.TestCase):
         from fsla_devtools.timing import stopwatch
 
         timed, _ = stopwatch.stopwatch(self.call)
-        _, gpu, ran, _, _ = timed()
+        _, gpu, ran, _, _, _ = timed()
         self.assertEqual((gpu, len(ran)), (0.004, 1))
 
     def test_a_call_that_launches_no_kernel_has_no_gpu_time(self):
@@ -145,7 +150,7 @@ class Stopwatch(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {stopwatch.TRACE: "cuda,cpu"}):
             timed, _ = stopwatch.stopwatch(self.call)
-        _, _, ran, ops, _ = timed()
+        _, _, ran, ops, _, _ = timed()
         # the host's one top-level operation (its child is not its own window), moved by the kernels' shift (230 us)
         self.assertEqual((self.log[2], ops), ("trace cuda+cpu", [("cpu", 190.0, 248.0)]))
         with mock.patch.dict(os.environ, {stopwatch.TRACE: "cpu"}), self.assertRaisesRegex(stopwatch.StopwatchError, "traces"):
@@ -157,8 +162,8 @@ class Stopwatch(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {stopwatch.TRACE: ""}):
             timed, _ = stopwatch.stopwatch(self.call)
-        self.assertEqual(timed(), (0.25, None, [], [], (1.9, 1.98)))
-        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "stamp 0", "record", "call", "record", "stamp 1"])
+        self.assertEqual(timed()[:5], (0.25, None, [], [], (1.9, 1.98)))
+        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "stamp 0", "record", "call", "record", "stamp 1", "drain"])
 
     def test_busy_counts_overlap_once_and_gaps_not_at_all(self):
         from fsla_devtools.timing import stopwatch

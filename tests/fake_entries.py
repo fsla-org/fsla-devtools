@@ -1,15 +1,22 @@
 """Timing entry executors for the timing system's tests: fixed elapsed times, a time that names its process, a call
 that reads whether its reset ran exactly once since the call before, a set-up that cannot run (everywhere, or past the
-first process), a call that reports the SM clock it ran at, and a clock reader. An entry hands `Timed` its launch, as every
-entry does, and the worker times it by the stopwatch: here the stopwatch is replaced, in the worker that imports this module,
-by one whose timed call IS the launch (which returns the fixed times of `both`) and whose instrument is the one the entry
-being set up names (`timed`)."""
+first process), a call that reports the SM clock it ran at, and a clock reader; and, for the members kept apart, a member
+that does each thing a check catches -- leaves its context unusable, changes a process-wide setting, leaves work running
+after its call, leaks, writes another member's input -- beside members that do not. An entry hands `Timed` its launch, as
+every entry does, and the worker times it by the stopwatch: here the stopwatch is replaced, in the worker that imports this
+module, by one whose timed call IS the launch (which returns the fixed times of `both`) and whose instrument is the one the
+entry being set up names (`timed`).
+
+The checks that read the device read stand-ins here, in the worker that imports this module: the context's check
+(`isolation.unusable`) reads `_poisoned`, which a faulting entry sets; the allocator's footprint (`isolation.footprint`)
+reads `_allocated`, which a leaking entry grows (none until a leaking entry is set up); and the process-wide settings
+(`isolation.settings`) hold, beside torch's, one no writer can set back (`_sticky`)."""
 from __future__ import annotations
 
 import os
 import time
 
-from fsla_devtools.timing import Timed, stopwatch
+from fsla_devtools.timing import Timed, isolation, stopwatch
 
 _instrument = ["fixed"]
 
@@ -19,6 +26,23 @@ def _fake_stopwatch(launch):
 
 
 stopwatch.stopwatch = _fake_stopwatch
+
+_poisoned: list = [None]
+_allocated: list = [None]
+_sticky = [0]
+_settings = isolation.settings
+
+
+def _refuse(value) -> None:
+    raise RuntimeError("this setting cannot be written back")
+
+
+isolation.unusable = lambda make=False: _poisoned[0]
+isolation.footprint = lambda: None if _allocated[0] is None else (_allocated[0], 2 * _allocated[0])
+isolation.settings = lambda: [*_settings(), ("fake sticky setting", lambda: _sticky[0], _refuse)]
+#: the inputs `vandal` writes into, by cell: each `victim`'s
+_victims: dict = {}
+ILLEGAL = "CUDA error: an illegal memory access was encountered"
 
 
 def timed(launch, instrument: str = "fixed", **fields) -> Timed:
@@ -116,6 +140,107 @@ def probe(cell, params) -> Timed:
 
 def other_clock(cell, params) -> Timed:
     return timed(lambda: both(1.0), "another", built={})
+
+
+def faults(cell, params) -> Timed:
+    """A member whose set-up (`at` 0) or whose `at`-th call in a process leaves the process's context unusable, as an
+    illegal address does, and raises."""
+    def fault():
+        _poisoned[0] = ILLEGAL
+        raise RuntimeError(ILLEGAL)
+
+    if params["at"] == 0:
+        fault()
+    state = {"calls": 0}
+
+    def call():
+        state["calls"] += 1
+        return fault() if state["calls"] >= params["at"] else both(1.0)
+
+    return timed(call, "fixed", built={"pid": os.getpid()})
+
+
+def flips(cell, params) -> Timed:
+    """A member whose call flips torch's cudnn.benchmark and leaves it so: its reset never sets it back."""
+    import torch
+
+    def call():
+        torch.backends.cudnn.benchmark = not torch.backends.cudnn.benchmark
+        return both(1.0)
+
+    return timed(call, "fixed", built={})
+
+
+def reads_flag(cell, params) -> Timed:
+    """A member whose call takes 2 ms where torch's cudnn.benchmark is set as it runs, 1 ms where it is not."""
+    import torch
+
+    return timed(lambda: both(2.0 if torch.backends.cudnn.benchmark else 1.0), "fixed", built={"pid": os.getpid()})
+
+
+def sticks(cell, params) -> Timed:
+    """A member whose call moves a process-wide setting no writer can set back (`_sticky`)."""
+    def call():
+        _sticky[0] += 1
+        return both(1.0)
+
+    return timed(call, "fixed", built={})
+
+
+def lingers(cell, params) -> Timed:
+    """A member whose calls leave the device running past their end: the stopwatch's drain reads each of `after_s` in
+    turn, seconds."""
+    state = {"calls": 0}
+
+    def call():
+        after_s = params["after_s"][state["calls"] % len(params["after_s"])]
+        state["calls"] += 1
+        return (*both(1.0), (None, None), after_s)
+
+    return timed(call, "fixed", built={})
+
+
+def leaks(cell, params) -> Timed:
+    """A member whose call keeps `bytes` more of the allocator's (the stand-in footprint) on each call."""
+    if _allocated[0] is None:
+        _allocated[0] = 0
+
+    def call():
+        _allocated[0] += params["bytes"]
+        return both(1.0)
+
+    return timed(call, "fixed", built={})
+
+
+def victim(cell, params) -> Timed:
+    """A member whose call reads its input and writes its own output and state, the state restored by its reset; its input
+    registered for `vandal`."""
+    import torch
+
+    data, state, out = torch.arange(64, dtype=torch.float32), torch.zeros(4), torch.zeros(1)
+    _victims[cell.name] = data
+
+    def call():
+        state.add_(1)
+        out.copy_(data.sum() + state.sum())
+        return both(1.0)
+
+    return timed(call, "fixed", built={}, reset=lambda: state.zero_())
+
+
+def vandal(cell, params) -> Timed:
+    """A member whose `at`-th and later calls in a process write into every victim's input: out of bounds, as far as the
+    victim can tell."""
+    state = {"calls": 0}
+
+    def call():
+        state["calls"] += 1
+        if state["calls"] >= params["at"]:
+            for data in _victims.values():
+                data[-1] += 1
+        return both(1.0)
+
+    return timed(call, "fixed", built={})
 
 
 def clock() -> float:

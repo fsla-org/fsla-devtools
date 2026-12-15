@@ -6,9 +6,13 @@
 The protocol is JSON lines on the process's original stdout; what an executor prints goes to stderr.
 
     {"op": "ping"}                                        ->  {"pong": true}
+    {"op": "health"}                                      ->  {"healthy": true} | {"unusable": WHY}
     {"op": "setup", "id", "executor", "cell", "params", "binds"}
-                                     ->  {"ready": {"built", "instrument", "draw", "loaded"}} | {"failed": WHY}
-    {"op": "call", "id"}  ->  {"ms", "gpu_ms", "kernels", "ops", "reset_s", "sm_ghz", "sm_default_ghz"} | {"failed": WHY}
+                                     ->  {"ready": {"built", "instrument", "draw", "loaded"}}
+                                         | {"failed": WHY[, "poisoned": WHY]}
+    {"op": "call", "id", "learn"}  ->  {"ms", "gpu_ms", "kernels", "ops", "reset_s", "sm_ghz", "sm_default_ghz", "after_s",
+                                        "state", "unrestored", "memory", "checks_s"} | {"failed": WHY[, "poisoned": WHY]}
+    {"op": "inputs", "ids"}                               ->  {"changed": {ID: [TENSOR, ...]}}
     {"op": "drop", "id"}                                  ->  {"dropped": true}
     {"op": "memory", "executor", "cell", "params", "calls"} ->  {"memory": {...}} | {"failed": WHY}
     {"op": "clock", "executor"}                           ->  {"ghz": GHZ | null}
@@ -23,6 +27,16 @@ seconds beside the call's milliseconds. `draw` is the digest of the cell code th
 (`fsla_devtools.cells.draw_digest`); `loaded` is the file each module of `binds` was imported from, after the set-up,
 for the session to check it is the entry's bundle's. A setup that raises is the entry's failure; any other exception
 replies {"error": ...}.
+
+THE MEMBERS KEPT APART (`isolation.py`; docs/specs/measurement/timing.md#isolation), every check outside the stopwatch's
+window, its seconds the reply's `checks_s`: a set-up, reset or call that raises is followed by the device check
+(`isolation.unusable`), and a context it left unusable is named (`poisoned`) for the session to restart the process;
+`health` is that check in a fresh process, its context made. Around each call: the allocator's footprint before its reset and
+after it (`memory`, the two deltas, allocated and reserved), and the process-wide settings just before it and just after
+(`state`, each one the call moved), each moved one written back at once (`unrestored`, those that could not be); `after_s` is
+the stopwatch's drain. A set-up digests the member's inputs (`isolation.Inputs`); a call asked to `learn` (a warm-up call)
+digests them around its reset and its call, and what those wrote is left out of the check; `inputs` names, for each member
+asked, the inputs that moved since its set-up.
 """
 from __future__ import annotations
 
@@ -35,6 +49,7 @@ import time
 import traceback
 
 from ..cells import draw_digest
+from . import isolation
 
 
 def load(ref: str):
@@ -101,11 +116,59 @@ def _memory(timed, calls: int, before: int) -> dict:
             "calls": calls, "built": timed.built}
 
 
+def _failed() -> dict:
+    """A member's failure, with the device check after it: `poisoned` names why the context is unusable, where it is."""
+    reply = {"failed": traceback.format_exc()[-3000:]}
+    why = isolation.unusable()
+    if why:
+        reply["poisoned"] = why
+    return reply
+
+
+def _call(ident: str, timed, call, called: set, inputs: isolation.Inputs, learn: bool) -> dict:
+    """One call of a member, its reset before it where a call has run since its set-up, and the checks around both."""
+    checks = 0.0
+    began = time.perf_counter()
+    before = isolation.footprint()
+    digested = inputs.digests() if learn and inputs.storages else None
+    checks += time.perf_counter() - began
+    reset_s = 0.0
+    if timed.reset and ident in called:
+        began = time.perf_counter()
+        timed.reset()
+        reset_s = time.perf_counter() - began
+    called.add(ident)
+    began = time.perf_counter()
+    if digested is not None:
+        reset_digests = inputs.digests()
+        inputs.written |= inputs.moved(digested, reset_digests)
+    settings = isolation.snapshot()
+    checks += time.perf_counter() - began
+    took = call()
+    began = time.perf_counter()
+    state = isolation.changed(settings, isolation.snapshot())
+    unrestored = isolation.restore(settings, [s["setting"] for s in state]) if state else []
+    if digested is not None:
+        inputs.written |= inputs.moved(reset_digests, inputs.digests())
+    after = isolation.footprint()
+    memory = None if before is None or after is None else [after[0] - before[0], after[1] - before[1]]
+    checks += time.perf_counter() - began
+    host_ms, gpu_ms, ran, ops = took[:4]
+    #: the SM clock the call ran at (the stopwatch's stamps), and the card's default it is judged against
+    ghz, default_ghz = took[4] if len(took) > 4 else (None, None)
+    return {"ms": float(host_ms), "gpu_ms": None if gpu_ms is None else float(gpu_ms),
+            "kernels": [list(k) for k in ran], "ops": [list(o) for o in ops], "reset_s": reset_s,
+            "sm_ghz": ghz, "sm_default_ghz": default_ghz, "after_s": took[5] if len(took) > 5 else None,
+            "state": state, "unrestored": unrestored, "memory": memory, "checks_s": checks}
+
+
 def serve() -> None:
     replies = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     live: dict[str, tuple[object, object]] = {}
+    #: each member's inputs, digested at its set-up (`isolation.Inputs`)
+    inputs: dict[str, isolation.Inputs] = {}
     #: the members a call has run on since their set-up: the ones whose next call follows a reset
     called: set[str] = set()
     for line in sys.stdin:
@@ -118,41 +181,38 @@ def serve() -> None:
         try:
             if op == "ping":
                 reply = {"pong": True}
+            elif op == "health":
+                why = isolation.unusable(make=True)
+                reply = {"unusable": why} if why else {"healthy": True}
             elif op == "setup":
                 try:
                     timed = load(request["executor"])(_cell(request["cell"]), request["params"])
-                except Exception:  # noqa: BLE001 -- the entry's domain failure
-                    reply = {"failed": traceback.format_exc()[-3000:]}
-                else:
                     call, instrument = _timer(timed)
-                    live[request["id"]] = (timed, call)
-                    called.discard(request["id"])
                     #: the build's own blocks back to the device (a cell drawn in fp64 is gigabytes the entry never
                     #: reads again): a session holds every member set up at once, and only what each keeps is live
                     _release()
+                    inputs[request["id"]] = isolation.Inputs(timed)
+                except Exception:  # noqa: BLE001 -- the entry's domain failure
+                    reply = _failed()
+                else:
+                    live[request["id"]] = (timed, call)
+                    called.discard(request["id"])
                     reply = {"ready": {"built": timed.built, "instrument": instrument, "draw": draw_digest(),
                                        "loaded": _loaded(request.get("binds", ()))}}
             elif op == "call":
                 timed, call = live[request["id"]]
                 try:
-                    reset_s = 0.0
-                    if timed.reset and request["id"] in called:
-                        began = time.perf_counter()
-                        timed.reset()
-                        reset_s = time.perf_counter() - began
-                    called.add(request["id"])
-                    took = call()
-                    host_ms, gpu_ms, ran, ops = took[:4]
-                    #: the SM clock the call ran at (the stopwatch's stamps), and the card's default it is judged against
-                    ghz, default_ghz = took[4] if len(took) > 4 else (None, None)
-                    reply = {"ms": float(host_ms), "gpu_ms": None if gpu_ms is None else float(gpu_ms),
-                             "kernels": [list(k) for k in ran],
-                             "ops": [list(o) for o in ops], "reset_s": reset_s,
-                             "sm_ghz": ghz, "sm_default_ghz": default_ghz}
+                    reply = _call(request["id"], timed, call, called, inputs[request["id"]], request.get("learn", False))
                 except Exception:  # noqa: BLE001 -- the entry's domain failure: this entry stops, the session goes on
-                    reply = {"failed": traceback.format_exc()[-3000:]}
+                    reply = _failed()
+            elif op == "inputs":
+                began = time.perf_counter()
+                changed = {ident: inputs[ident].changed() for ident in request["ids"] if ident in inputs}
+                reply = {"changed": {ident: names for ident, names in changed.items() if names},
+                         "checks_s": time.perf_counter() - began}
             elif op == "drop":
                 live.pop(request["id"], None)
+                inputs.pop(request["id"], None)
                 called.discard(request["id"])
                 _release()
                 reply = {"dropped": True}

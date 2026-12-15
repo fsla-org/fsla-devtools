@@ -84,7 +84,7 @@ the processes (`fsla_devtools.timing.session` states the form), and the verdict 
 bundles' members no larger than that spread ([the verdict](../results/store.md#the-results-store)). The spread is measured in the very
 session it guards. The bench compares at 2 and more; a session whose rows are one bundle's (a lab experiment's) at the
 default 1. The record also splits its own wall time (`split`: the workers' starts, the set-ups, the warm-up, the timed
-calls, the resets), so a session's cost is read from the record, and a reset restores only what a call changed
+calls, the resets, the [checks of the members kept apart](#isolation)), so a session's cost is read from the record, and a reset restores only what a call changed
 (`fsla_devtools.timing.Timed`). THE MEMORY PASS is `device_session(memory = True, calls = N)`: each member alone, the
 caching allocator's peak over its calls (each after the reset of the call before), what stayed allocated and what it
 holds outside the allocator, stored at its own label.
@@ -106,7 +106,9 @@ BREAKDOWN, each kernel's window placed in the call's host window [0, host] -- th
 so the latest kernel end is placed at the window's end -- where no kernel runs inside the window being the device waiting on
 the host. A member's pooled record holds the medians of both times and the median call's breakdown (each kernel's median
 start and end, over the calls that ran the most common number of kernels; the time two or more ran at once; the device's
-idle time). A call that launches no kernel is refused by name.
+idle time). A call that launches no kernel is refused by name. After the end event and the clock's stamp have run, the device
+is synchronized and the synchronize timed, outside the window: work the call left running elsewhere ([work after
+return](#isolation)).
 
 <a id="reps"></a>AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools/timing/reps.py`; Blake, 2026-12-06: warpline's sessions on devtools'
 harness): `python -m fsla_devtools.timing.reps` runs a timing entry's call `reps` times by the harness's rules in the entry's
@@ -138,6 +140,55 @@ it reads a one-member session. Nothing is stored from it: the stored record is t
 <a id="device-sessions"></a>(The device session is the one form: the `bazel run` session forms are gone, and no
 allowlist's `runs` names a session's program -- [bazel run](../graph/build-graph.md#bazel-run).)
 
+### <a id="isolation"></a>The members kept apart
+
+THE MEMBERS OF A BUNDLE SHARE ITS PROCESSES (Blake, 2026-12-15, below), so a session contains what one member does to the
+others. Each entry worker reads what a member can do to its process (`fsla_devtools/timing/isolation.py`) and the session
+program judges it (`fsla_devtools/timing/session.py`); EVERY CHECK RUNS OUTSIDE THE STOPWATCH'S WINDOW, which its events
+bound.
+
+- FAULT CONTAINMENT. A member whose set-up, reset or call raises and leaves its process's device context unusable is that
+  member's failure, with its error. Unusable is decided by a trivial device operation (a one-element tensor written and
+  read back) failing after the error, never by the error's message: an illegal address, a launch failure, an unspecified
+  launch failure and an assert on the device alike. The process is then RESTARTED: stopped without being asked to exit, a
+  fresh process and context started in its place (its `generation` one more), every other live member it held set up again
+  and, past the set-up, warmed again, and the session goes on without the failed member; the rounds already timed are
+  kept. The record's `restarts` names each restart (`at_s`, its seconds into the session; the member; the process; the
+  phase and the round; the new generation; why), each sample its process's `generation`, and a member's `pooled` record
+  which of its rounds each process's generation timed (`generations`). A fresh process that is unusable before any member
+  is set up in it (no member to blame), or a restart past `MAX_RESTARTS` (8 a session), fails the session; a session in
+  which no member timed fails as before, and a worker process that dies is the run's failure.
+- PROCESS-WIDE STATE. Just before each call, after its reset, and just after it, the worker reads every process-wide
+  setting a member can change: torch's backend flags (the scaled-dot-product kernels enabled; TF32, the float32 precision
+  and the reduced-precision reductions of matmul and cuDNN; `cudnn.benchmark`, `deterministic` and `enabled`; the
+  deterministic algorithms), its default dtype and its float32 matmul precision; and, where the process holds a device
+  context, the current device and stream, the context's limits and cache preference, and the current stream's access
+  policy window where the driver reads it back. A member whose call moves one fails, the setting named with both values,
+  and the worker writes it back at once, so the others run on the process as it was; where it cannot, the process is
+  restarted as above. A setting a member's reset moves is the member's own (FA's implementation switch is in its reset):
+  the reads are around the call.
+- WORK AFTER RETURN. After the stopwatch's end event and its clock stamp have run on the call's stream, a device
+  synchronize is timed: the time work the call left on another stream ran past its end. A member whose calls ran the
+  device more than `LATE_S` (0.2 ms) past their end on `LATE_CALLS` (3) calls in a row fails with "work running after its
+  call returned" -- three in a row, so one call's host stall is no member's failure.
+- MEMORY DRIFT. The caching allocator's allocated and reserved bytes before each timed call's reset and after its call
+  are that member's growth, and its record's `footprint` holds its growth by each round's end. A member whose allocated
+  footprint grew in each of its last `LEAK_ROUNDS` (3) rounds is flagged (`leak`: its growth a round, its bytes, its
+  rounds), and fails past `LEAK_BOUND_BYTES` (1 GiB) of growth.
+- INPUT CORRUPTION. A member's inputs are the storages of every tensor reachable from its launch and its reset (their
+  closures, bound objects, partials, containers and objects' attributes; never a module's globals), digested where they
+  live at its set-up: each storage's 64-bit words summed weighed by their position, in chunks, on the device for a device
+  tensor, two numbers a chunk reaching the host and no input copied. Each warm-up call digests them around the member's
+  reset and its call, and what those wrote (its state, its outputs) is left out of the check. At each round's end every
+  live member's inputs are digested in each of its processes; a member whose inputs moved fails, the round, the process
+  and each tensor named -- a sign another member wrote out of bounds.
+
+THE OVERHEAD, measured on the CPU-side stub entries (`tests/fake_entries.py`: three members, one holding three CPU
+tensors, 20 rounds x 5 reps in one process): the checks add a median 22 us to a timed call and 32 us to a warm-up call,
+whose digests learn what the member writes (a call's round trip is 105 us), and 0.19 ms to a round (the three members'
+inputs checked). On the device the reads also take the context's settings from the driver and a round's digests read
+each member's inputs once; every second of it is the record's `checks` share of `split`.
+
 ## Why
 
 Blake (2026-11-27): "Ok, we can retain clock locking for targeting isolation or stuff like that I guess? Not to make claims about real world performance".
@@ -147,3 +198,7 @@ Blake (2026-11-30): "so its not really a null gate, its a count of processes per
 Blake (2026-12-10), after a timing session compiled every arm of fsla's library a second time, "[for tool]" in the device
 platform's execution configuration, for 13 minutes without reaching the GPU: "This an unacceptable devloop. We need to stop
 until we know what the hell is going in"; then "Fix the compile slowness".
+
+Blake (2026-12-15), after the bench's FLA session failed whole -- one member's "CUDA error: an illegal memory access"
+left the processes every member shared unusable, so nothing was timed: "Ok", to containing a member's GPU fault by
+restarting the poisoned worker, and to four detectors of a member that pollutes the process it shares without faulting.
