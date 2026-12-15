@@ -36,9 +36,11 @@ THE RULE, for each step the router asks about (`Placer.place`):
    killed at that end like any step past its deadline (the box's
    entrypoint, `boxes.DEADLINE`: a timeout, its result, never placed again), and the placer records that it was (`done`:
    `cut_at_box_end` in its log, the run kept as a bound, never a sample: `History.expected`). The box HAS BUDGET -- the
-   step's worst case (its timeout at the provider's price, plus a start where none is warm), with every step already
-   placed on any of its provider's boxes, within what is left under the provider's spend cap
-   (fsla_devtools.graph.spend: its spend ever, its own report and the router's session log); it is
+   step's worst case, the increase it makes to its box's RESERVATION (every step on the box run to its full timeout,
+   the latest end of every order its slots may run them in, at the provider's price, plus a start where none is warm:
+   `boxpool.BoxPool.reservation`), within what is left under the provider's spend cap less every box's reservation of
+   its account (fsla_devtools.graph.spend: its spend ever, its own report and the router's session log); a command's
+   plan is checked whole before a box starts (`Placer._admit_plan`); it is
    HEALTHY -- its key file present, no start of it failed in the last `FAULT_SECS` unless its box is warm since (a later
    start brought its worker up: a start that stopped at an unprepared image, then `bazel --gpu prepare` and a start by
    hand), and a tier it reads up (the fork's survey: a provider whose executors or tiers are down is absent from
@@ -949,11 +951,18 @@ class Placer:
 
     def reap(self, request: dict) -> dict:
         """`{"op": "reap"}`, the one-shot reconcile of the holds: those past their end or whose client is gone let go now;
-        the answer counts what is left and what it holds of each provider's budget."""
+        the answer counts what is left and what each box holds of its provider's budget (its reservation,
+        `boxpool.BoxPool.reservation`)."""
+        from fsla_devtools.graph import boxpool
+
         let_go = self._expire(force=True)
         holding: dict[str, float] = {}
-        for held in self.reserved.values():
-            holding[held.scheduler] = round(holding.get(held.scheduler, 0.0) + held.worst, 2)
+        for pool in self.providers:
+            if isinstance(pool, boxpool.BoxPool):
+                for unit, entry in pool.entries.items():
+                    placed, laid = pool.account.shapes(pool, unit)
+                    if placed or laid:
+                        holding[unit] = round(pool.reservation(entry, placed, laid), 2)
         return {"released": len(let_go), "operations": let_go[:50], "in_flight": len(self.reserved), "holding": holding}
 
     # -- the machine scheduler: a command's plan ------------------------------------------------------------------
@@ -1084,13 +1093,76 @@ class Placer:
         plan = Plan(command, _pid(request.get("pid")), self.now(), steps,
                     served={s: self.boxes_serving(s) for s in steps}, jobs=_jobs(request.get("jobs")),
                     cpu_at=self.now(), actions=actions)
+        gpu = {s: {"count": n, "served_by": plan.served[s], **({"actions": actions[s]} if s in actions else {})}
+               for s, n in steps.items()}
+        self._end_plan(command, "replaced")
+        refused, laid = self._admit_plan(plan, request.get("timeouts"))
+        if refused:
+            self._log("schedule", {"command": command, "pid": plan.pid, "gpu": gpu, "refused": refused})
+            #: `whole`: the command itself is refused (its front door runs nothing), not its plan alone
+            return {"refused": refused, "whole": True}
         self.plans[command] = plan
         self._tell(CommandPlanned(command, plan.pid, dict(steps), {s: list(plan.served[s]) for s in steps}))
         self._log("schedule", {"command": command, "pid": plan.pid, "jobs": plan.jobs, "batch_bound": plan.batch_bound(),
-                               "gpu": {s: {"count": n, "served_by": plan.served[s],
-                                           **({"actions": actions[s]} if s in actions else {})}
-                                       for s, n in steps.items()}})
+                               "gpu": gpu, **({"laid": laid} if laid else {})})
         return {"planned": sum(steps.values()), "served": plan.served}
+
+    def _desk_serves(self, need_set: str) -> bool:
+        """Whether a card of the desk serves the need set (`router.card_serves`): its steps may run there, at no money."""
+        from fsla_devtools.graph import platforms, router
+
+        asked = [n for n in need_set.split("+") if n]
+        want = {"arch": next((n for n in asked if n in platforms.ARCHS.values()), None),
+                "grants": [n for n in asked if n in platforms.GRANTS],
+                "card": next((n[len(platforms.CARD_PREFIX):] for n in asked if n in platforms.CARD_NEEDS), None)}
+        return any(router.card_serves(card, want) is None for entry in self.entries.values() if entry["kind"] == DESK
+                   for card in entry.get("cards") or [])
+
+    def _admit_plan(self, plan: Plan, timeouts: object) -> tuple[str, dict]:
+        """A COMMAND'S PLAN CHECKED WHOLE (Blake, 2026-12-15: "Ok to check whole batch"; then "Ok"), before any box starts:
+        each need set's steps (`timeouts`, the front door's: each planned step's timeout, seconds) that only boxes serve
+        laid on the box the placer would use -- of the boxes serving it, the one whose reservation it raises least
+        (`boxpool.Account.laid_increase`: their worst case laid out with the steps already on it) -- and held to its
+        account's room, each set after the ones laid before it. Where a set fits no box, the command is refused, naming
+        what the plan needs and what is left; else its steps are laid out (`boxpool.Account.lay`), held until each is
+        placed (its hold then holds that money: a step of an admitted plan is never refused for money its own plan's
+        steps hold), done or its plan gone. A plan with no timeouts (a front door before them) is checked step by step,
+        as a command with no plan is. The refusal, or "", and what was laid, by need set."""
+        from fsla_devtools.graph import boxpool
+
+        if not isinstance(timeouts, dict):
+            return "", {}
+        accounts: list[boxpool.Account] = []
+        laid: dict[str, dict] = {}
+        now = self.now()
+        for need_set, count in plan.steps.items():
+            given = [step_timeout({"timeout_s": _float(t) or 0}) for t in (timeouts.get(need_set) or [])][:count]
+            given += [float(DEFAULT_STEP_SECS)] * (count - len(given))
+            units = [u for u in plan.served.get(need_set, []) if isinstance(self.provider_of.get(u), boxpool.BoxPool)]
+            if not units or self._desk_serves(need_set):
+                continue
+            options = []
+            for unit in units:
+                pool = self.provider_of[unit]
+                entry = pool.entries[unit]
+                steps = pool.account.laid(entry, need_set, given)
+                room, how = pool.account.room(entry["settings"], now)
+                options.append((pool.account.laid_increase(pool, entry, steps), room, how, pool, entry, steps))
+            fitting = [o for o in options if o[1] is not None and o[0] <= o[1]]
+            if not fitting:
+                for account in accounts:
+                    account.drop(plan.command)
+                needs, room, how, _, entry, _ = min(options, key=lambda o: (o[1] is None, o[0] - (o[1] or 0.0)))
+                left = f"${room:.2f} left under its spend cap" if room is not None else "nothing it can spend"
+                return (f"this command's plan of {count} GPU step(s) of {need_set} needs ${needs:.2f} of "
+                        f"{entry['name']} (their worst case laid out on its box with the steps already there, each run "
+                        f"to its timeout), and its provider has {left} ({how}); its entry's spend_cap_usd is raised "
+                        "by hand to spend more"), {}
+            needs, _, _, pool, entry, steps = min(fitting, key=lambda o: o[0])
+            pool.account.lay(plan.command, steps)
+            accounts.append(pool.account)
+            laid[need_set] = {"unit": entry["scheduler"], "steps": len(steps), "usd": round(needs, 4)}
+        return "", laid
 
     def settle(self, request: dict) -> dict:
         """`settle`: Bazel reported some of a command's planned steps done (the front door reads its Build Event
@@ -1204,9 +1276,9 @@ class Placer:
         group.epoch += 1
 
     def place(self, request: dict) -> dict:
-        """THE RULE (the module docstring): the cheapest executor that takes the step, started where it must be, its
-        worst case held; or the refusal naming each executor's reason. Every provider's quote that was not placed is
-        released, however the place ends."""
+        """THE RULE (the module docstring): the cheapest executor that takes the step, started where it must be, the step
+        held (in its box's reservation); or the refusal naming each executor's reason. Every provider's quote that was
+        not placed is released, however the place ends."""
         quotes: dict[str, Any] = {}
         try:
             return self._place(request, quotes)

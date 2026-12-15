@@ -15,9 +15,11 @@ more. A start (`refuse`), and a step the placer would place on a box (fsla_devto
 - `unreported`: the session log's dollars the report does not hold yet: each session's dollars an hour over its overlap
   with (the read less the entry's `report_lag_secs`, or the report's own end where that is earlier, now] -- a span the
   report may already hold is counted again, at most `report_lag_secs` at a box's rate: the safe side;
-- `held`: the placer's worst cases of the steps placed and not ended (the placer's own memory), never the asking step's
-  own (its earlier attempt's hold, its quote at another pool of the account: fsla_devtools.graph.boxpool.Account);
-- `worst`: this start's or this step's own worst case.
+- `held`: each of the account's boxes' reservation -- the worst case of the steps placed on it and not ended and of an
+  admitted plan's steps laid on it (the placer's own memory: fsla_devtools.graph.boxpool.BoxPool.reservation) -- and
+  every live quote, never the asking step's own (its earlier attempt's hold, its quote at another pool of the account:
+  fsla_devtools.graph.boxpool.Account);
+- `worst`: this start's own worst case, or the increase this step makes to its box's reservation.
 What is left under the cap less what is held (`room`) is ONE COMPUTATION: the placer's refusal of a step and `bazel --gpu
 status` (`summary`) name the same dollars in the same words.
 An entry with no cap refuses, as does one whose report was never read or never answered (a Nebius entry naming no
@@ -371,8 +373,8 @@ def left(kind: str, settings: dict, now: float | None = None) -> tuple[float | N
 
 def room(kind: str, settings: dict, held: float | None = 0.0, now: float | None = None,
          whose: str = "") -> tuple[float | None, str]:
-    """THE ROOM: what a provider entry may still spend under its cap less what the steps placed on its account's pools
-    hold (`held`, dollars; `whose`, what of it the asking step's own command holds; None: the cap less the spend alone,
+    """THE ROOM: what a provider entry may still spend under its cap less what its account's boxes' reservations hold
+    (`held`, dollars; `whose`, what of it the asking step's own command holds; None: the cap less the spend alone,
     `left`), and how it was counted; None with why where it may spend none it can count. The one computation the placer
     refuses a step by and `bazel --gpu status` says (`summary`)."""
     cap = settings.get("spend_cap_usd")

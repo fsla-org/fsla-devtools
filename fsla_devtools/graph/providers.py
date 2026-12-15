@@ -130,7 +130,8 @@ class Option:
 
 @dataclass
 class Reserved:
-    """A step placed and not yet ended: its worst case holds that much of its provider's budget."""
+    """A step placed and not yet ended: it is laid in its box's reservation of its provider's budget (`worst`, the
+    increase it made to it when placed: `boxpool.Account.increase`)."""
 
     operation: str
     scheduler: str

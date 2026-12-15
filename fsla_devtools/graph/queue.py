@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import bisect
 import itertools
+from collections import Counter
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -109,6 +110,9 @@ class Held(dict):
         self.next_until = float("inf")
         #: (executor, kind of slot) -> (what a hold of that kind holds, its holders sorted by (end, slots, operation))
         self.indexes: dict[tuple[str, str], tuple[Callable[[Reserved], int], list[tuple[float, int, str]]]] = {}
+        #: each executor's steps by their `shape_of` (timeout and slots asked), counted: its worst case (`worst_span`)
+        #: reads the few shapes, never a pass over every step
+        self.shapes: dict[str, Counter] = {}
 
     def __setitem__(self, operation: str, held: Reserved) -> None:
         if operation in self:
@@ -116,6 +120,7 @@ class Held(dict):
         super().__setitem__(operation, held)
         self.by_scheduler.setdefault(held.scheduler, {})[operation] = held
         self.by_kind.setdefault(held.kind, {})[operation] = held
+        self.shapes.setdefault(held.scheduler, Counter())[shape_of(held)] += 1
         self.next_until = min(self.next_until, held.until)
         for (scheduler, _), (holds, ends) in self.indexes.items():
             if scheduler == held.scheduler and holds(held):
@@ -126,6 +131,10 @@ class Held(dict):
         super().__delitem__(operation)
         self.by_scheduler[held.scheduler].pop(operation, None)
         self.by_kind[held.kind].pop(operation, None)
+        shapes = self.shapes[held.scheduler]
+        shapes[shape_of(held)] -= 1
+        if shapes[shape_of(held)] <= 0:
+            del shapes[shape_of(held)]
         for (scheduler, _), (holds, ends) in self.indexes.items():
             if scheduler == held.scheduler and holds(held):
                 at = bisect.bisect_left(ends, (held.end, holds(held), operation))
@@ -164,6 +173,68 @@ def queue_wait_sorted(capacity: int, need: int, ends: list[tuple[float, int, str
         return 0.0
     freed = bisect.bisect_left(list(itertools.accumulate(slots for _, slots, _ in ends)), used - (capacity - need))
     return ends[freed][0] - ready if freed < len(ends) else 0.0
+
+
+def shape_of(r: Any) -> tuple[float, int, int, bool]:
+    """A placed step's SHAPE, what its unit's worst case reads of it (`worst_span`): its timeout, the GPU slots and the
+    CPU slots it asks there, and whether it needs a quiet host (every slot of every kind)."""
+    return float(r.timeout), int(r.slots), int(r.cpu), bool(r.quiet)
+
+
+def worst_span(capacities: dict, shapes: dict) -> float:
+    """THE WORST CASE OF A UNIT'S SCHEDULE, seconds from when its worker is ready (Blake, 2026-12-15: "Per box reservation
+    is fine ... how does it account for like locks"; then "Ok"): every step placed on it (`shapes`: each `shape_of` and
+    how many) run to its full timeout, laid on the unit's slots as this queue model lays them -- each kind of slot
+    (`capacities`' GPU and CPU slots) its own queue; a step asking every slot of a kind (a `gpu_exclusive` step asks all
+    the GPU slots) runs alone in that kind and the others wait; a quiet step asks every slot of every kind; the rest side
+    by side up to the slots. It is the latest end over EVERY ORDER the unit may run them in, whether a step that fits
+    starts past one waiting ahead of it or waits behind it -- never the one order they were placed in, which a worker
+    may not keep -- so the money it prices is a true upper bound.
+
+    Per kind of `cap` slots (`kind_span`): its alone steps' timeouts summed (`E`, `m` of them), each with a drain before
+    it of at most the longest shared timeout (`T`: the shared steps it waits for began before); and every instant a
+    shared step waits for slots, at least `k` = `cap` - (the largest shared ask) + 1 slots are busy, so the shared steps'
+    slot-seconds (`A`, but the waiting step's own) over `k` bound that wait. A shared step `j` ends by `E` + `m`T +
+    (`A` - its own)/`k` + its timeout, an alone one by `E` + `m`T + (`A` - the smallest shared step's)/`k` + `T`; where
+    every shared step fits at once none waits for slots. The kinds are independent queues, so the unit's span is the
+    longest kind's; a quiet step joins them: its timeout added whole, and each kind's span with a drain of the longest
+    shared timeout of any kind for each quiet step."""
+    kinds = [k for k in ("gpu", "cpu") if capacities.get(k)]
+    quiet = [(secs, n) for (secs, _, _, q), n in shapes.items() if q and n > 0]
+    spans, longest = [], 0.0
+    for k in kinds:
+        cap = int(capacities[k])
+        alone, shared = [], []
+        for (secs, gpu, cpu, q), n in shapes.items():
+            asks = gpu if k == "gpu" else cpu
+            if q or n <= 0 or asks <= 0:
+                continue
+            (alone if asks >= cap else shared).append((max(0.0, secs), min(asks, cap), n))
+        longest = max([longest, *(secs for secs, _, _ in shared)])
+        spans.append(kind_span(cap, alone, shared))
+    if not quiet:
+        return max(spans, default=0.0)
+    drains = sum(n for _, n in quiet) * longest
+    return sum(max(0.0, secs) * n for secs, n in quiet) + sum(span + drains for span in spans if span > 0)
+
+
+def kind_span(cap: int, alone: list[tuple[float, int, int]], shared: list[tuple[float, int, int]]) -> float:
+    """One kind of slot's worst case (`worst_span`): `alone`, the steps asking all its `cap` slots, and `shared`, the rest,
+    each (timeout, slots asked, how many)."""
+    ran_alone = sum(secs * n for secs, _, n in alone)
+    lone = sum(n for _, _, n in alone)
+    if not shared:
+        return ran_alone
+    longest = max(secs for secs, _, _ in shared)
+    if sum(slots * n for _, slots, n in shared) <= cap:
+        #: every shared step fits at once: none ever waits for slots
+        shared_end = alone_end = longest
+    else:
+        area = sum(secs * slots * n for secs, slots, n in shared)
+        k = cap - max(slots for _, slots, _ in shared) + 1
+        shared_end = max((area - secs * slots) / k + secs for secs, slots, _ in shared)
+        alone_end = (area - min(secs * slots for secs, slots, _ in shared)) / k + longest
+    return ran_alone + lone * longest + max(shared_end, alone_end if lone else 0.0)
 
 
 def memory_units(entry: dict, s: Any) -> int:
@@ -234,5 +305,5 @@ def wait(entry: dict, s: Any, ready: float, held: Held, card: dict | None = None
 #: the desk's executor kind (`providers.DESK`): its CPU slots are held whole by a quiet step
 DESK_KIND = "desk"
 
-__all__ = ["DESK_KIND", "Held", "MEMORY_UNIT_MB", "card_key", "card_key_of", "memory_units", "overdue_ends",
-           "queue_wait", "queue_wait_held", "queue_wait_sorted", "wait"]
+__all__ = ["DESK_KIND", "Held", "MEMORY_UNIT_MB", "card_key", "card_key_of", "kind_span", "memory_units", "overdue_ends",
+           "queue_wait", "queue_wait_held", "queue_wait_sorted", "shape_of", "wait", "worst_span"]

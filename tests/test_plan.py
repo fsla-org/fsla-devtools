@@ -14,12 +14,18 @@ from unittest import mock
 from fsla_devtools.graph import plan
 
 
-def row(label: str, group: str = "test", needs: tuple = ("sm_90a",), tags: tuple = ("gpu",), size: str = "medium") -> str:
-    """One rule of the query's output, as `--output=streamed_jsonproto` with the trimmed attributes writes it."""
+def row(label: str, group: str = "test", needs: tuple = ("sm_90a",), tags: tuple = ("gpu",), size: str = "medium",
+        timeout: str = "", stated: str = "") -> str:
+    """One rule of the query's output, as `--output=streamed_jsonproto` with the trimmed attributes writes it (a test's
+    `timeout` where it states one; a device action's stated timeout in its `exec_properties`, as the query wrote
+    fsla's oracle batches on 2026-12-15)."""
     return json.dumps({"type": "RULE", "rule": {"name": label, "ruleClass": "_device_tier_test", "attribute": [
         {"name": "exec_group_compatible_with", "type": "LABEL_LIST_DICT",
          "stringListDictValue": [{"key": group, "value": [f"@@fsla_devtools+//platforms:{n}" for n in needs]}]},
+        *([{"name": "exec_properties", "type": "STRING_DICT",
+            "stringDictValue": [{"key": f"{group}.action_timeout_s", "value": stated}]}] if stated else []),
         {"name": "size", "type": "STRING", "stringValue": size},
+        *([{"name": "timeout", "type": "STRING", "stringValue": timeout}] if timeout else []),
         {"name": "tags", "type": "STRING_LIST", "stringListValue": list(tags)}]}})
 
 
@@ -48,7 +54,7 @@ class Rows(unittest.TestCase):
         row("//csrc/carry:oracle.a"),
         row("//csrc/carry:oracle.b", tags=("gpu", "oracle")),
         row("//csrc/carry:clocked", needs=("sm_90a", "gpu_clock_lock", "gpu_exclusive"), size="large"),
-        row("//measure:session", group="device", needs=("sm_90a", "gpu_exclusive"), tags=("manual",)),
+        row("//measure:session", group="device", needs=("sm_90a", "gpu_exclusive"), tags=("manual",), stated="780"),
         #: a rule whose constraint is no need (another package's platform) is no GPU step
         json.dumps({"type": "RULE", "rule": {"name": "//x:y", "attribute": [
             {"name": "exec_group_compatible_with", "stringListDictValue": [
@@ -73,6 +79,19 @@ class Rows(unittest.TestCase):
         self.assertEqual([r.label for r in plan.select(rows, "test", ["--test_size_filters=-large"])],
                          ["//csrc/carry:oracle.a", "//csrc/carry:oracle.b", "//measure:session"])
         self.assertEqual(plan.counts(plan.select(rows, "build", [])), {"sm_90a+gpu_exclusive": 1})
+
+
+class Timeouts(unittest.TestCase):
+    def test_each_step_s_timeout_is_the_one_the_router_will_read(self):
+        """A device action's stated timeout (its group's `action_timeout_s`), else the router's hour; a device test's
+        Bazel gives it: its `timeout`, else its size's, under the command's `--test_timeout`."""
+        rows = plan.parse("\n".join([
+            row("//a:t", size="small"), row("//a:u", size="large", timeout="eternal"), row("//a:v"),
+            row("//a:d", group="device", stated="780"), row("//a:e", group="device")]))
+        self.assertEqual([plan.step_secs(r, []) for r in rows], [60.0, 3600.0, 300.0, 780.0, 3600.0])
+        self.assertEqual([plan.step_secs(r, ["--test_timeout=120"]) for r in rows][:3], [120.0, 120.0, 120.0])
+        self.assertEqual([plan.step_secs(r, ["--test_timeout=10,-1,30,40"]) for r in rows][:3], [10.0, 40.0, 300.0])
+        self.assertEqual(plan.timeouts(rows, []), {"sm_90a": [60.0, 3600.0, 300.0, 780.0, 3600.0]})
 
 
 class Settles(unittest.TestCase):
@@ -123,11 +142,21 @@ class Begin(unittest.TestCase):
     def test_a_test_sends_its_gpu_steps_by_need_set_and_reads_bazels_reports_from_a_file_of_its_own(self):
         planned = self.begin(["//...", "--jobs=4"])
         #: and how many of them are device actions, which the router settles at their end
+        #: and each step's timeout, which the router checks the plan whole by
         self.assertEqual(self.asked[-1], {"op": "schedule", "command": "c1", "pid": 42, "jobs": 4, "steps": {
             "sm_90a": 2, "sm_90a+gpu_clock_lock+gpu_exclusive": 1, "sm_90a+gpu_exclusive": 1},
-            "actions": {"sm_90a+gpu_exclusive": 1}})
+            "actions": {"sm_90a+gpu_exclusive": 1}, "timeouts": {
+                "sm_90a": [300.0, 300.0], "sm_90a+gpu_clock_lock+gpu_exclusive": [900.0], "sm_90a+gpu_exclusive": [780.0]}})
         self.assertEqual(planned.flags, [f"{plan.BEP_FLAG}={planned.bep}"])
         self.assertTrue(str(planned.bep).startswith(self.tmp.name))
+
+    def test_a_plan_the_router_refuses_whole_refuses_the_command(self):
+        """The router checks the plan whole (`placement.Placer._admit_plan`): where it does not fit, the command runs
+        nothing, before any box starts; a refusal of the plan alone (an older placer) leaves the command with none."""
+        self.answers["schedule"] = {"refused": "this command's plan of 21 GPU step(s) of sm_100a needs $13.06", "whole": True}
+        with self.assertRaises(plan.Refused) as refused:
+            self.begin(["//..."])
+        self.assertIn("needs $13.06", str(refused.exception))
 
     def test_a_command_that_names_its_own_protocol_file_has_it_read_and_kept(self):
         planned = self.begin(["//...", f"{plan.BEP_FLAG}=out/bep.json"])

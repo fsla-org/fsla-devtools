@@ -46,7 +46,7 @@ hold it whole -- may as well run on a second box, "the same total time, just on 
 executors of its kind to the router (`router.providers`): the first named by the kind (`nebius`), the others `<kind>-2`, ...
 (`router.instance_name`), each its own VM, memory and logs, scheduler and worker API port (`NEBIUS_<n>`), `own_port`, tunnels
 and minder, and its own platform registration and lock (`gpu._lock`), so a second box starts while the first does. They share the entry's settings and its spend cap: every box's sessions are counted in the one
-spend, and the steps placed on every box hold the one cap: a box pool draws on its provider ACCOUNT (`boxpool.Account`, shared by every pool of that account: the spend cap, what the provider reports of the account's spend, the steps placed and the live quotes of every pool on it, and the price list, read once), so two pools never hold the same dollars (`boxpool.BoxPool.price`); the pools naming one account in their entries (`account`) share it, each pool its own boxes, platforms and settings (the sample's `nebius` H100 pool and `nebius-b200` B200 pool, `samples/dev-config/box/readers/router.json`). Each platform's route is placed among all of them. No other rule is added: the placer's cost
+spend, and every box's reservation holds the one cap: a box pool draws on its provider ACCOUNT (`boxpool.Account`, shared by every pool of that account: the spend cap, what the provider reports of the account's spend, the reservations of every pool's boxes and the live quotes on it, and the price list, read once), so two pools never hold the same dollars (`boxpool.BoxPool.price`); the pools naming one account in their entries (`account`) share it, each pool its own boxes, platforms and settings (the sample's `nebius` H100 pool and `nebius-b200` B200 pool, `samples/dev-config/box/readers/router.json`). Each platform's route is placed among all of them. No other rule is added: the placer's cost
 of a cold box already weighs its start (its entry's `start_secs` of the start it would make: about 2 min resumed or created) against the queue a busy box
 has (`boxpool.BoxPool.queue_wait`), so a GPU step whose wait for the busy box exceeds a box's start goes to a box that is not up and starts it
 on demand (`bazel --gpu --provider <kind>-2 start`, in the router's process, for a GPU step alone), and a step whose wait is shorter queues; a
@@ -232,10 +232,14 @@ budget should be actual dollars"):
   since the report's read less the entry's `report_lag_secs` (or since the report's own end, where earlier). The overlap
   may count a span the report already holds, at most `report_lag_secs` at a box's rate (about $4 for a Nebius box):
   the safe side (Blake, 2026-12-10: "Ok").
-- **held** is the placer's worst cases of the steps placed and not ended ([the money's holds](placement.md#holds)), never
-  the asking step's own, and
+- **held** is each of the account's boxes' RESERVATION (Blake, 2026-12-15: "Per box reservation is fine ... how does it
+  account for like locks"; then "Ok"): the worst case of the steps placed on it and not ended ([the money's
+  holds](placement.md#holds)) and of the admitted plans' steps laid on it ([the whole plan](scheduler.md#the-whole-plan)),
+  each run to its full timeout and laid on its slots by its queue, the latest end of every order at its price, plus a
+  start where none is warm ([a box's reservation](placement.md#reservation)) -- and every live quote, never the asking
+  step's own, and
   **worst** this start's (a start by hand's: its whole lifetime at the price; a start on demand's: its start, the step
-  and the idle hold after it, `gpu.worst_minutes`) or this step's.
+  and the idle hold after it, `gpu.worst_minutes`) or this step's: the increase it makes to its box's reservation.
 What is left under the cap less what is held is ONE COMPUTATION (`spend.room`): the placer's refusal of a step and
 `bazel --gpu status`, run in the router's process (`boxpool.summary`), name the same dollars in the same words -- "$X
 left under its spend cap ($S spent of its $C cap, $H held by placed steps: ...)" (2026-12-15: status said $9.68 left

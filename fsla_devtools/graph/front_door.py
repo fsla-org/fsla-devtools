@@ -788,8 +788,15 @@ def main(argv: list[str], workspace: Path) -> int:
             return head
 
         #: THE COMMAND'S PLAN (`plan.begin`), where it asked for GPU work: its GPU steps by need set, sent to the
-        #: router's scheduler before Bazel runs it, settled as Bazel reports them done and let go at its end
-        planned = plan.begin(head, command, rest, announce, os.getpid(), workspace, rows) if announce and served else None
+        #: router's scheduler before Bazel runs it, settled as Bazel reports them done and let go at its end; a plan
+        #: the router refuses whole (its money's room) refuses the command before any box starts
+        try:
+            planned = plan.begin(head, command, rest, announce, os.getpid(), workspace, rows) if announce and served \
+                else None
+        except plan.Refused as refused:
+            print(f"front door: the router refuses this command before any box starts: {refused}", file=sys.stderr,
+                  flush=True)
+            return 2
         with planned or contextlib.nullcontext():
             return building(head, command, with_flags(rest, [*served, *(planned.flags if planned else [])]), announce,
                             restart if own else None)

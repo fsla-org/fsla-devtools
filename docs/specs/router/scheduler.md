@@ -23,7 +23,7 @@ packages it loads are the build's own --
 
 ```
 bazel query 'attr(exec_group_compatible_with, "platforms:", deps(P))' --keep_going --noimplicit_deps --notool_deps \
-  --output=streamed_jsonproto --proto:output_rule_attrs=exec_group_compatible_with,tags,size \
+  --output=streamed_jsonproto --proto:output_rule_attrs=exec_group_compatible_with,tags,size,timeout,exec_properties \
   --noproto:rule_inputs_and_outputs --noproto:locations
 ```
 
@@ -34,8 +34,11 @@ on a device exec group: a device test's `test` group, a device action's `device`
 routing](gpu-routing.md#gpu-routing)), its needs the constraints of `@fsla_devtools//platforms`. A test command's GPU
 steps are its device tests its `--test_tag_filters` and `--test_size_filters` pass, and, unless `--build_tests_only`,
 the device actions it builds; a build's are its device actions. The front door sends them by need set with their count,
-and how many of each set's are device actions (`{"op": "schedule", "command", "pid", "steps": {"sm_90a": 7}, "actions":
-{"sm_90a": 4}}`, the command's id and process as its steps carry them);
+how many of each set's are device actions and each step's timeout as the router will read it (`plan.step_secs`: a
+device action's stated `action_timeout_s`, its `device` group's exec property, else the router's hour; a device test's
+`timeout`, else its size's, under the command's `--test_timeout`) (`{"op": "schedule", "command", "pid", "steps":
+{"sm_90a": 7}, "actions": {"sm_90a": 4}, "timeouts": {"sm_90a": [780, ...]}}`, the command's id and process as its steps
+carry them);
 the placer records the plan in its memory (`Placer.plans`), each need set with the boxes' executors that serve it (one
 of their platforms offers every need, the one capability match, `fsla_devtools.needs.unmet`), and logs a `schedule`
 row in the journal (the `plans` table of the router's database, `router/router.db`). The query is loading alone, no analysis: on fsla's `//...` (97 rows) it took 0.24 to
@@ -82,6 +85,25 @@ guard, writes the box's own hold back to it and logs `held` with no command -- a
 hold from its last step, as before. The front door prints, once a box, that the box stays up past its idle hold for the
 command's GPU steps still to come (`front_door.held`); `bazel --gpu boxes` names the commands it is kept for, and never a
 command whose plan has ended (`boxlog.current` reads the plans' ends beside the box events).
+
+<a id="the-whole-plan"></a>**The plan checked whole** (`Placer._admit_plan`; Blake, 2026-12-15: "Ok to check whole batch";
+then "Ok" to the design: 2026-12-15, a command's batch was placed step by step, its first step started a B200 box and
+its 17th was refused for money, the build failing with the box up). When a plan arrives with its timeouts, each need
+set that only boxes serve (a set a desk's card serves may run there at no money, and is not laid) is LAID on the box
+the placer would use -- of the boxes serving it, the one whose reservation it raises least
+(`boxpool.Account.laid_increase`: its steps laid out with the steps already on the box and the plans laid there before,
+[a box's reservation](placement.md#reservation)) -- and checked against its account's room, each set after the sets
+laid before it. Where a set fits no box, the placer refuses the plan with `whole` (logged as the `schedule` with its
+`refused`), and the front door refuses the command before Bazel runs it, so before any box starts (`plan.Refused`,
+exit 2), naming what the plan needs and what is left: "this command's plan of N GPU step(s) of <set> needs $X of <box>
+(...), and its provider has $Y left under its spend cap (...)". Else the steps are laid out on the account
+(`boxpool.Account.lay`, the `laid` of the `schedule` record) and held in their box's reservation until each is placed,
+done or its plan gone: a placed step of the command takes the laid step of its need set and timeout
+(`boxpool.Account.match`) -- its hold then holds that money, so A STEP OF AN ADMITTED PLAN IS NEVER REFUSED FOR MONEY ITS
+OWN PLAN HOLDS -- each set's laid steps are kept to its steps not done as the plan settles (`Account.trim`), and all go
+with its `plan_end`. Steps then place as they arrive, each priced by the increase it makes. A plan sent with no
+timeouts (a front door before them), and a command with no plan, are checked step by step, as before; a test's shards
+and reruns past its one planned step are steps beyond the plan, checked as they arrive.
 
 <a id="the-batch"></a>**The batch** (`Placer._batch`; Blake, 2026-12-09: "we hold gpu work until all possible cpu work is
 done, bsically batching as much gpu work as possible"). A first attempt of a planned command's GPU step that would start
@@ -136,6 +158,9 @@ bazel, and if its not just say so. dont go try to invent some solution".
 
 Blake (2026-12-09), shown a device run whose boxes were stopped and started again inside one command: "this is why we
 had that task for the router to be aware of tasks befroe they come in remember".
+
+Blake (2026-12-15), on a batch whose box started for its first step and whose later steps were refused for money: "Ok
+to check whole batch"; then "Ok" to checking a command's plan whole against the room before any box starts.
 
 Blake (2026-12-10), on a Modal sandbox kept idle past its hold for a command whose every GPU step had already run (its
 comparison batches, device actions that are no requested target, counted done only at the command's end): "Why do we

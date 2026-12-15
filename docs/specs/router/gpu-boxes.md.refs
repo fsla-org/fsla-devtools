@@ -1,13 +1,15 @@
 {"python": "3.11"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
-{"pinned_at": "2095290d62fc", "reviewed": true, "sha256": "7c6706b4d9dc1fbd", "target": "docs/specs/router/gpu-boxes.md#budget"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "d75277f0b66c699a", "target": "docs/specs/router/gpu-boxes.md#budget"}
 {"pinned_at": "41cfef3dde48", "reviewed": true, "sha256": "78c9d321e1fac7ae", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
 {"pinned_at": "e863325eb2fb", "reviewed": true, "sha256": "9172462e95810d06", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
-{"pinned_at": "2095290d62fc", "reviewed": true, "sha256": "9ca1a3311662997c", "target": "docs/specs/router/placement.md#holds"}
-{"pinned_at": "2095290d62fc", "reviewed": true, "sha256": "727fca0d1d0a07c3", "target": "docs/specs/router/placement.md#placement"}
-{"pinned_at": "bdf488027811", "reviewed": true, "sha256": "8beef11eaafcb9ba", "target": "docs/specs/router/router.md#the-reach-table"}
-{"pinned_at": "bdf488027811", "reviewed": true, "sha256": "a7c41a558f40ea6f", "target": "docs/specs/router/router.md#the-router"}
-{"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "1abfc170b347a007", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "8789c854e7722caa", "target": "docs/specs/router/placement.md#holds"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "cbee95b6236ac24c", "target": "docs/specs/router/placement.md#reservation"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "4e5115e7cac6f3e2", "target": "docs/specs/router/router.md#the-reach-table"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "c2b7f25be2083cba", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "a6219290db1ac7bc", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
+{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "8b9fd9212756cca8", "target": "docs/specs/router/scheduler.md#the-whole-plan"}
 {"pinned_at": "9b4f0384404d", "reviewed": true, "sha256": "e2fc4bb6656b86bb", "target": "docs/specs/router/worker.md#the-input-staging"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/box_modal.py"}

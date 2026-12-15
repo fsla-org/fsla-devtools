@@ -40,9 +40,10 @@ request: the action's mnemonic, its target's label, its configuration's id; null
    `boxes.END_FILE`), so it ends as a timeout, its result, never a lost worker placed again, and says so on its stderr
    -- and the placer records that it was (`cut_at_box_end` in the journal's `placements` table of `router/router.db`; its run kept in the step's
    history as a bound, never a sample: its expected run at least twice that run, at most its timeout). The box **has
-   budget** (the step's worst case, its timeout at the provider's price plus a start where none is warm, with every
-   step already placed on its provider's boxes, within what is left under the provider's spend cap: [the
-   spend](gpu-boxes.md#budget)) and every executor is
+   budget** (the step's worst case, the increase it makes to its box's reservation -- [a box's
+   reservation](#reservation) -- within what is left under the provider's spend cap less every box's reservation of
+   its account: [the spend](gpu-boxes.md#budget); a command's plan is checked whole before a box starts: [the
+   machine scheduler](scheduler.md#the-whole-plan)) and every executor is
    **healthy** (the key file present, no failed start in the last 10 minutes unless its box is warm since -- a start
    that stopped at an unprepared image, then `bazel --gpu prepare` and a start by hand -- a tier it reads up);
 2. **the cost** of each (Blake: "we are always billing for my time rate, and then sometimes billing the providers rate,
@@ -135,10 +136,32 @@ settings' rate), a
 Nebius box's from its spot price (`billing v1alpha1 spot-price list`) under its policy's cap, plus the disk; else each
 provider's estimate, its settings' rates.
 
+**<a id="reservation"></a>A box's reservation** (Blake, 2026-12-15: "Per box reservation is fine ... how does it account
+for like locks"; then "Ok" to the design: 2026-12-15, a command's 21 oracle batches, 330 to 780 s each, were placed
+one by one on a B200 box of four slots and each held its whole timeout, about $13 against $9.78 of room, though four
+run side by side). What a provider's spend cap holds for one of its boxes is THE BOX'S RESERVATION
+(`boxpool.BoxPool.reservation`): every step placed on it, each assumed to run to its full timeout, laid out as the box's
+queue runs them (`queue.worst_span`, the queue model's own, by the steps' shapes the indexes keep, `queue.Held`) --
+each kind of slot its own queue; a step asking every slot of a kind (a `gpu_exclusive` step asks all the GPU slots,
+the host agent's lock exclusive) runs alone there and the others wait; a quiet step asks every slot of every kind;
+the rest side by side up to the slots -- and its latest end, over EVERY ORDER the box may run them in, a step that fits
+passing one that waits or queued behind it: a box's worker keeps no order of placement, so the bound is the order-free
+one (per kind, the alone steps' timeouts summed, each with a drain of the longest shared timeout before it, and the
+shared steps' slot-seconds over the slots that must be busy while one waits, plus a timeout; tested against every
+order of random sets), never below the true worst case, so the spend cap can never be passed. The reservation is
+that end less now at the box's price (`cost`), plus a start where none is warm (its billed part); the steps placed
+are billed no further than the box's end (a warm box's, else a fresh one's life), where its watchdog ends it and kills
+them, and an admitted plan's steps laid after them run on, a start more for each life they fill. A provider's held
+money is the sum over its account's boxes of their reservations, and every live quote, priced the same way; A STEP'S
+WORST CASE IS THE INCREASE IT MAKES TO ITS BOX'S RESERVATION (`boxpool.Account.increase`; its offer's `worst`), less
+where it takes an admitted plan's step laid out for it, so four shared steps on four slots hold one timeout's money and
+the second to fourth add none, and the 21 batches, laid out (4,147.5 s on the four slots, 75 s of start billed, at
+$3.281 an hour), hold $3.85, not the $13.06 of their timeouts summed.
+
 **<a id="holds"></a>The money's holds** (2026-12-02: session 6 was refused on every GPU step -- its provider had $0.35
 left of its $113.30 (placed steps held $35.47) -- with ~$1.40 spent: 34 placed steps whose end was never heard held
-their worst cases, their Bazel clients long gone): a placed step holds its worst case against its provider's spend cap
-until **it ends**, and every way it can end releases the hold: the fork's `done` (a
+their worst cases, their Bazel clients long gone): a placed step is held in its box's reservation against its
+provider's spend cap until **it ends**, and every way it can end releases the hold: the fork's `done` (a
 result, a timeout, a fault, `cancelled`: Bazel closed the Execute stream or the operation's last watcher went); **its
 client gone** -- the front door's process the step names (`x-fsla-pid`) no longer exists, looked at every
 `CLIENT_LOOK_SECS` (5 s) and at a drain, because the fork's report can be lost (its connection to the placer refused when
@@ -147,7 +170,7 @@ time past** -- the step's timeout (its box's end where that kills it first) and 
 holds live only in the placer's memory, so a restarted router's placer holds exactly the steps placed since, never the
 old one's. Each release the placer itself makes is logged as a `done` with `outcome: released` and `released:
 client_gone|expired` in the journal's `placements` table, so a `place` without a `done` there is a step still in flight. The
-placer's `reap` op lets go what is stale now and says what the steps still in flight hold of each executor; the drain
+placer's `reap` op lets go what is stale now and says each box's reservation of the steps still in flight; the drain
 counts only steps whose client lives. **A step is never held to money its own placement holds**: its earlier attempt's
 hold (its next attempt replaces it) and its quote at another pool of its account (it is placed on one pool alone) are
 left out of what is held against it (`boxpool.Account.held`), and a step refused for money names what of the held
@@ -192,6 +215,10 @@ as it's done reliably and correctly". A start is priced at its pool's measured s
 configured seconds until three are complete.
 
 Blake (2026-12-10), on the fixes to the router's box names, each provider's start priced from its own kind and no second box for a short queue behind a starting box: "Your your fixes seem fine".
+
+Blake (2026-12-15), on what a box holds of its provider's spend cap, each step having held its whole timeout: "Per box
+reservation is fine ... how does it account for like locks"; then "Ok" to a box's reservation as the worst case of its
+schedule, the steps asking every slot run alone.
 
 Blake (2026-12-01): "the bb is not a hard stop".
 

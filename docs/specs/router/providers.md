@@ -33,7 +33,9 @@ its unit's queue; a command's plan of its GPU steps (`CommandPlanned`: its steps
 each), its progress (`PlanProgress`: what is left after Bazel's report or the router's own end of a step) and its end
 (`CommandEnded`). A box pool keeps what it is told in its memory (`boxlog.PlanBook`), which its boxes' minders read
 (`boxpool.book_of`): the holds commands asked, the steps placed on a box and not begun there, and the commands still to
-run steps a box serves ([the machine scheduler](scheduler.md#the-machine-scheduler)). An event is told synchronously,
+run steps a box serves ([the machine scheduler](scheduler.md#the-machine-scheduler)); and its account keeps an admitted
+plan's steps laid on its boxes to those not yet done, and lets them go at the plan's end ([the plan checked
+whole](scheduler.md#the-whole-plan)). An event is told synchronously,
 under the placer's lock, before the request that caused it is answered, so a provider's memory and its queue model are
 never behind the router's answer and a quote's queue wait is the same as when the router kept the queues itself. A
 quote and an event are answered from memory: no file is read and no vendor is called.
@@ -45,7 +47,7 @@ wait until the slots a step asks are free, `wait`) and its own health:
 |---|---|---|
 | the desk (`fsla_devtools.graph.desk.DeskProvider`) | `DESK`, the scheduler of its one worker | its worker's queue model: its CPU slots, each card's slots (a GPU step queued on the serving card that frees first), its part of the machine's memory; CPU work and a GPU step a card serves at 0 |
 | BuildBuddy (`fsla_devtools.graph.buildbuddy.BuildBuddyProvider`) | `BUILDBUDDY`, the CPU route's grpc scheduler to BuildBuddy | its queue on `remote_jobs` slots, its plan's prices, its key file's health; CPU work alone, never a quiet step |
-| a box pool (`fsla_devtools.graph.boxpool.BoxPool`), one a provider entry: Nebius, Modal | each instance's simple scheduler (`<KIND>_<i>`, up to `max_boxes`) | its boxes' queue model, its price (`Prices`), its health (its key file, its failed starts), its spend cap's room less every step placed on its boxes and every live quote but the step's own, its starts on demand ([GPU boxes](gpu-boxes.md#gpu-boxes)) |
+| a box pool (`fsla_devtools.graph.boxpool.BoxPool`), one a provider entry: Nebius, Modal | each instance's simple scheduler (`<KIND>_<i>`, up to `max_boxes`) | its boxes' queue model, its price (`Prices`), its health (its key file, its failed starts), its spend cap's room less each of its account's boxes' reservation (the worst case of the steps on it, [a box's reservation](placement.md#reservation)) and every live quote but the step's own, its starts on demand ([GPU boxes](gpu-boxes.md#gpu-boxes)) |
 
 A box pool's quote is the rule of [placement](placement.md#placement) for a box (the life a step fits, no second box
 for a short queue behind a starting one, the marginal money of a warm box); placed where its unit's box is neither up

@@ -4,8 +4,10 @@ scheduler `<KIND>_<i>`, its worker API port, its memory and minder) up to the en
 each of its units by the rules of [placement](placement.md#placement): its platforms must offer every need the step
 declares, its health (its key file, no failed start in `FAULT_SECS` unless warm since), the life a step fits (a warm
 box's end, a fresh one's `minutes`, `boxes.END_MARGIN_SECS`), no second box for a short queue behind a starting one, its
-spend cap's room less every step placed on any of its boxes and every live quote but the step's own, and the money: a
-warm box's marginal idle end, a cold one's start and run, at its price (`Prices`, refreshed off the dispatch path).
+spend cap's room -- the cap less the spend, less each of its account's boxes' RESERVATION (the worst case of the steps
+on it, `reservation`) and every live quote but the step's own -- for the step's worst case, the increase it makes to
+its box's reservation (`Account.increase`), and the money: a warm box's marginal idle end, a cold one's start and run,
+at its price (`Prices`, refreshed off the dispatch path).
 Placed where its unit must start, it starts the box on demand (`bazel --gpu --provider <instance> start --for-secs`, a
 thread of the router's process: `boxctl.run_op`) and logs the start for its command.
 
@@ -21,7 +23,9 @@ import sqlite3
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +38,9 @@ FAULT_SECS = 600
 PRICE_SECS = 86400
 #: the command a box started on demand is named for where its step carried no command id
 ROUTER_COMMAND = "router"
+#: the needs of a plan's need set that ask every GPU slot of a unit (`Account.laid`), and every slot of every kind
+#: (fsla_devtools.graph.platforms.GRANTS')
+EXCLUSIVE, QUIET = "gpu_exclusive", "host_quiet"
 #: how stale the pool's reading of a box's state may be
 LOOK_SECS = 0.5
 #: each provider kind's box pool the router's placer holds in this process (`placement.Placer`, kept across a reload): a
@@ -85,6 +92,9 @@ class BoxPool(Provider):
         """The step placed on one of the pool's units; where the unit's box is neither up nor starting it is STARTED ON
         DEMAND for the step (a box too short-lived replaced, destroyed first), and the start logged for its command."""
         super().place(quote_id, held, offer, s)
+        if s is not None:
+            #: an admitted plan's step laid out for it is its own now: its hold holds that money
+            self.account.consume(s)
         name = self.entries[held.scheduler]["name"]
         if offer is None or s is None or offer.warm or self.starting(name):
             return
@@ -112,11 +122,17 @@ class BoxPool(Provider):
 
     def on(self, event: Any) -> None:
         """Every event into its memory (`book`); a step of one of its units ended: its hold let go and its instance's
-        last step's end noted."""
-        from fsla_devtools.graph.providers import StepEnded
+        last step's end noted; a plan's progress and its end: its steps laid out on the account kept to those left
+        (`Account.trim`), let go (`Account.drop`)."""
+        from fsla_devtools.graph.providers import CommandEnded, PlanProgress, StepEnded
 
         super().on(event)
         self.book.on(event)
+        if isinstance(event, PlanProgress):
+            #: its steps done (Bazel's report, the router's own end): no more of them laid out than are left
+            self.account.trim(event.command, event.remaining)
+        elif isinstance(event, CommandEnded):
+            self.account.drop(event.command)
         if isinstance(event, StepEnded) and event.unit in self.entries:
             self.last_end[self.entries[event.unit]["name"]] = self.now()
             if event.worker_start_at:
@@ -340,25 +356,28 @@ class BoxPool(Provider):
             return out
         if not out.warm and out.start_wait + out.queue_wait + timeout > lifetime - margin:
             out.cut_at = now + lifetime - margin
-        # the worst case, at the provider's price: the step's timeout and, where it begins a start, that start's billed part
-        minutes = (timeout + out.start_billed) / 60.0
-        out.worst = float(provider.cost(minutes, minutes))
+        #: THE WORST CASE (Blake, 2026-12-15: "Per box reservation is fine"): the increase the step makes to its
+        #: account's reservations -- its box's, the worst case of every step on it laid out with this one's timeout
+        #: (`reservation`), less an admitted plan's step laid out for it (`Account.increase`)
+        out.worst = max(0.0, self.account.increase(self, entry, s, fresh=out.replace))
         if s.joins:
             #: A GROUP NEVER SPLITS FOR MONEY (T402): the rounds of a timing session are placed in one burst and run
             #: one at a time, each with a timeout of 30 minutes (worst case $2.64 on Modal) that the real run (a minute)
             #: never nears; summed, they passed the box's $7 cap at the third round, which moved the group to
-            #: another box with two rounds already running on this one. The first member held the group's worst case;
-            #: the rest ride the same box, whose end the cap sets (`cut_at`), so they hold nothing more
+            #: another box with two rounds already running on this one. The first member was held to the money; the
+            #: rest ride the same box, never refused for it: each is laid in its reservation, which bills no further
+            #: than the box's end, its cap (`cut_at`)
             out.worst = 0.0
         else:
             #: THE SPEND CAP (fsla_devtools.graph.spend; Blake, 2026-12-10: "Total spend ever on that provider"): what is
-            #: left under it, less the worst cases of every step placed on its provider's boxes and every live quote --
-            #: never the step's own (`Account.room`)
+            #: left under it, less its account's boxes' reservations and every live quote -- never the step's own
+            #: (`Account.room`)
             room, how = self.account.room(settings, now, s)
             if room is None:
                 out.why = how
                 return out
             if out.worst > room:
+                room, how = self.account.room(settings, now, s, own=True)
                 out.why = (f"its provider has ${room:.2f} left under its spend cap, this step's worst case "
                            f"${out.worst:.2f} ({how})")
                 return out
@@ -383,6 +402,35 @@ class BoxPool(Provider):
             out.money = out.price_dph / 3600.0 * (out.start_billed + out.expected)
         out.ok = True
         return out
+
+    def reservation(self, entry: dict, placed: dict, laid: dict | None = None, fresh: bool = False) -> float:
+        """A BOX'S RESERVATION, dollars (Blake, 2026-12-15: "Per box reservation is fine"; then "Ok"): the steps on the
+        unit `entry` (`queue.shape_of`'s, counted: `placed`, the steps placed on it, and `laid`, an admitted plan's steps
+        laid on it), each run to its full timeout, their latest end over every order its worker may run them in
+        (`queue.worst_span`), at the provider's price (`cost`), plus a start where its box is not warm (`fresh`: a warm
+        box a fresh one replaces), the start's billed part. The placed steps are billed no further than the box's end
+        (a warm one's, else a fresh one's life), where its watchdog ends it and kills them; a plan's steps laid after
+        them run on, a start more for every life they fill past it. A true upper bound: what the box, and the boxes
+        that replace it, can bill for them."""
+        alone = queue.worst_span(entry["capacities"], placed)
+        span = queue.worst_span(entry["capacities"], placed + Counter(laid or {})) if laid else alone
+        if span <= 0:
+            return 0.0
+        settings = entry["settings"]
+        life = settings["minutes"] * 60.0
+        state, warm = self.box(entry["name"])
+        _, billed, _ = self.start_estimate(entry, state)
+        if warm and not fresh:
+            left = max(0.0, state["box"]["created"] + (state.get("minutes") or settings["minutes"]) * 60.0 - self.now())
+            starts = 0
+        else:
+            left, starts = life, 1
+        ran = min(alone, left) + (span - alone)
+        if ran > left:
+            #: a plan's steps past the box's end: a fresh box each life
+            starts += -int(-(ran - left) // life) if life > 0 else 0
+        secs = ran + starts * billed
+        return float(entry["provider"].cost(secs / 60.0, secs / 60.0))
 
     def refresh(self) -> list[str]:
         """The pool's price read again where a day passed (off the dispatch path: the placer's refresh thread); what was
@@ -418,52 +466,205 @@ class BoxPool(Provider):
         return boxctl.run_op(kind, argvs, log)
 
 
+@dataclass(eq=False)
+class Laid:
+    """ONE STEP OF AN ADMITTED PLAN still to come (`Account.lay`): the unit the plan was laid on, its need set, its
+    timeout, seconds, and its shape there (`queue.shape_of`'s)."""
+
+    unit: str
+    need_set: str
+    secs: float
+    shape: tuple
+
+
 class Account:
     """ONE PROVIDER ACCOUNT, shared by every box pool that draws on it (composition: each pool holds a reference, and
     keeps what is its own -- its boxes, minders, box log and `max_boxes`): the MONEY (the provider's report of the
-    account's spend ever, the session log's unreported dollars and the one spend cap, `spend.left`, against the worst
-    cases of the steps placed on every pool of the account and every live quote of each, `holding`) and the PRICE LIST
-    (`Prices`, read once). A quote of any of its pools reads the account's room under the router's lock, so two pools
-    never hold the same dollars. The router makes one an account and keeps it across a reload (`providers.build`'s
-`accounts`); today an account is a provider kind's, one pool each."""
+    account's spend ever, the session log's unreported dollars and the one spend cap, `spend.left`, against what is held:
+    each of its boxes' reservation -- the worst case of the steps placed on it and of the admitted plans' steps laid on
+    it, `BoxPool.reservation` -- and every live quote, `held`) and the PRICE LIST (`Prices`, read once). A quote of any of
+    its pools reads the account's room under the router's lock, so two pools never hold the same dollars. The router
+    makes one an account and keeps it across a reload (`providers.build`'s `accounts`); today an account is a provider
+    kind's, one pool each. `planned` is each admitted plan's steps still to come (`Laid`, by command), `consumed` the
+    operations that took one."""
 
     def __init__(self, ident: str) -> None:
         self.ident = ident
         self.pools: list[BoxPool] = []
         self.prices = Prices()
+        self.planned: dict[str, list[Laid]] = {}
+        self.consumed: dict[str, set[str]] = {}
 
-    def held(self, operation: str = "") -> list[tuple[str, float]]:
-        """The dollars held against the account, each with the command that holds them: every pool's placed steps'
-        worst cases and its live quotes' -- NEVER THE ASKING STEP'S OWN (`operation`): its earlier attempt's hold, which
-        its placement replaces, and its quote at another pool of the account, which it is never placed on as well (the
-        placer quotes under its lock, so a live quote is only ever the step it is pricing). A step is never refused for
-        money its own placement holds."""
-        #: each read whole at once (`list`, under the interpreter's lock): `bazel --gpu status` reads it from a thread of
+    # -- what is held ---------------------------------------------------------------------------------------------
+
+    def unit_of(self, unit: str) -> tuple[BoxPool, dict] | None:
+        """The pool of the account that owns `unit`, and the unit's entry."""
+        for pool in list(self.pools):
+            if unit in pool.entries:
+                return pool, pool.entries[unit]
+        return None
+
+    def shapes(self, pool: BoxPool, unit: str, operation: str = "", command: str = "") -> tuple[Counter, Counter]:
+        """The steps a unit's reservation lays out (`queue.shape_of`, counted): the steps placed on it, and the admitted
+        plans' steps laid on it -- NEVER THE ASKING STEP'S OWN hold (`operation`: its earlier attempt, which its
+        placement replaces) and, where `command` is named, none of that command's (what its own command holds)."""
+        #: each read whole at once (`dict`, under the interpreter's lock): `bazel --gpu status` reads it from a thread of
         #: its own while the placer places
-        return ([(r.command, r.worst) for pool in list(self.pools)
-                 for op, r in list(pool.holds.by_kind.get(pool.kind, {}).items()) if not operation or op != operation]
-                + [(command, worst) for pool in list(self.pools) for _, worst, op, command in list(pool.quotes.values())
-                   if not operation or op != operation])
+        placed = Counter(dict(pool.holds.shapes.get(unit) or {}))
+        own = pool.holds.get(operation) if operation else None
+        if own is not None and own.scheduler == unit:
+            placed[queue.shape_of(own)] -= 1
+        if command:
+            for op, r in list(pool.holds.by_scheduler.get(unit, {}).items()):
+                if r.command == command and op != operation:
+                    placed[queue.shape_of(r)] -= 1
+        laid: Counter = Counter()
+        for planned, mine in list(self.planned.items()):
+            if planned != command:
+                for one in list(mine):
+                    if one.unit == unit:
+                        laid[one.shape] += 1
+        return +placed, laid
+
+    def held(self, operation: str = "", command: str = "") -> float:
+        """THE DOLLARS HELD against the account: each of its pools' units' reservation (`BoxPool.reservation`: the worst
+        case of the steps placed on it and the plans' steps laid on it) and every live quote, priced the same way (the
+        increase its step makes) -- NEVER THE ASKING STEP'S OWN (`operation`): its earlier attempt's hold, which its
+        placement replaces, and its quote at another pool of the account, which it is never placed on as well (the
+        placer quotes under its lock, so a live quote is only ever the step it is pricing). A step is never refused for
+        money its own placement holds. `command`: what is held without that command's steps."""
+        total = 0.0
+        for pool in list(self.pools):
+            for unit, entry in list(pool.entries.items()):
+                placed, laid = self.shapes(pool, unit, operation, command)
+                if placed or laid:
+                    total += pool.reservation(entry, placed, laid)
+            total += sum(worst for _, worst, op, cmd in list(pool.quotes.values())
+                         if (not operation or op != operation) and (not command or cmd != command))
+        return total
 
     def holding(self, operation: str = "") -> float:
         """The dollars held against the account (`held`), but the asking step's own (`operation`)."""
-        return sum(worst for _, worst in self.held(operation))
+        return self.held(operation)
 
-    def room(self, settings: dict, now: float, s: Step | None = None) -> tuple[float | None, str]:
+    def room(self, settings: dict, now: float, s: Step | None = None, own: bool = False) -> tuple[float | None, str]:
         """What is left under the account's spend cap less what is held against it (`spend.room`, the one computation
-        `bazel --gpu status` says too), but the asking step's own (`s`), and how it was counted: the part of the held
-        dollars its own command's other steps hold named."""
-        held = self.held(s.operation if s is not None else "")
-        total = sum(worst for _, worst in held)
-        own = [worst for command, worst in held if s is not None and s.command and command == s.command]
-        whose = (f", ${sum(own):.2f} of it by {len(own)} step(s) of this step's own command" if own and total else "")
+        `bazel --gpu status` says too), but the asking step's own (`s`), and how it was counted; `own`: the part of the
+        held dollars its own command's other steps hold named (a refusal's words)."""
+        operation = s.operation if s is not None else ""
+        total = self.held(operation)
+        whose = ""
+        if own and s is not None and s.command:
+            mine = total - self.held(operation, s.command)
+            count = sum(1 for pool in list(self.pools) for op, r in list(pool.holds.by_kind.get(pool.kind, {}).items())
+                        if r.command == s.command and op != operation) + len(self.planned.get(s.command, ()))
+            if count and mine > 0.005:
+                whose = f", ${mine:.2f} of it by {count} step(s) of this step's own command"
         return spend.room(self.ident, settings, total, now, whose)
+
+    # -- one step's worst case --------------------------------------------------------------------------------------
+
+    @staticmethod
+    def shape(entry: dict, s: Step) -> tuple:
+        """The shape the step takes on the unit `entry` (`queue.shape_of` of the hold `placement.Placer._place` makes):
+        its timeout, the GPU slots it asks (every one, a quiet step), the CPU slots, and whether it is quiet."""
+        caps = entry["capacities"]
+        gpu = caps["gpu"] if s.quiet else (0 if s.cpu else s.need)
+        cpu = caps.get("cpu", 0) if s.quiet else (1 if s.cpu else 0)
+        return float(s.timeout), int(gpu), int(cpu), bool(s.quiet)
+
+    def increase(self, pool: BoxPool, entry: dict, s: Step, fresh: bool = False) -> float:
+        """THE STEP'S WORST CASE on a unit, dollars: the increase it makes to the account's reservations -- its unit's
+        with it laid out among the steps placed there (`fresh`: priced as a box started for it), less where it takes
+        an admitted plan's step laid out for it (`match`), that one let go from the unit it was laid on."""
+        unit = entry["scheduler"]
+        placed, laid = self.shapes(pool, unit, s.operation)
+        after, left = placed.copy(), laid.copy()
+        after[self.shape(entry, s)] += 1
+        taken = self.match(s)
+        moved = 0.0
+        if taken is not None and taken.unit == unit:
+            left[taken.shape] -= 1
+        elif taken is not None and self.unit_of(taken.unit) is not None:
+            other, there = self.unit_of(taken.unit)
+            was, was_laid = self.shapes(other, taken.unit, s.operation)
+            now_laid = was_laid.copy()
+            now_laid[taken.shape] -= 1
+            moved = other.reservation(there, was, +now_laid) - other.reservation(there, was, was_laid)
+        return pool.reservation(entry, after, +left, fresh) - pool.reservation(entry, placed, laid, fresh) + moved
+
+    # -- a command's plan, checked whole ----------------------------------------------------------------------------
+
+    @staticmethod
+    def laid(entry: dict, need_set: str, timeouts: list[float]) -> list[Laid]:
+        """A plan's steps of one need set laid on the unit `entry`: each a step of its timeout asking a GPU slot, every
+        GPU slot where the set needs `gpu_exclusive`, every slot of every kind where it needs a quiet host."""
+        caps = entry["capacities"]
+        needs = need_set.split("+")
+        quiet = QUIET in needs
+        gpu = caps["gpu"] if quiet or EXCLUSIVE in needs else 1
+        cpu = caps.get("cpu", 0) if quiet else 0
+        return [Laid(entry["scheduler"], need_set, float(t), (float(t), int(gpu), int(cpu), quiet)) for t in timeouts]
+
+    def lay(self, command: str, laid: list[Laid]) -> None:
+        """An admitted plan's steps laid out (`laid`; `placement.Placer.schedule`): held until each is placed, done or
+        its plan gone."""
+        self.planned.setdefault(command, []).extend(laid)
+
+    def laid_increase(self, pool: BoxPool, entry: dict, laid: list[Laid]) -> float:
+        """What laying a plan's steps (`laid`) on the unit `entry` adds to the account's reservations, dollars."""
+        placed, before = self.shapes(pool, entry["scheduler"])
+        after = before + Counter(one.shape for one in laid)
+        return pool.reservation(entry, placed, after) - pool.reservation(entry, placed, before)
+
+    def match(self, s: Step) -> Laid | None:
+        """The admitted plan's step laid out that the GPU step `s` takes, or None: of its command's steps still to come,
+        one of a need set its platform offers (the most specific such set), its own timeout, else the shortest longer,
+        else the longest; none where the operation already took one (its next attempt)."""
+        laid = self.planned.get(s.command) if s.command and not s.cpu else None
+        if not laid or s.operation in self.consumed.get(s.command, ()):
+            return None
+        from fsla_devtools import needs
+        from fsla_devtools.graph import placement
+
+        offers = [o for o in placement.offers_of(s.properties) if o]
+        fits = [one for one in laid if not needs.unmet([n for n in one.need_set.split("+") if n], offers)]
+        if not fits:
+            return None
+        most = max(len(one.need_set.split("+")) for one in fits)
+        fits = [one for one in fits if len(one.need_set.split("+")) == most]
+        exact = [one for one in fits if one.secs == float(s.timeout)]
+        longer = [one for one in fits if one.secs > float(s.timeout)]
+        return exact[0] if exact else min(longer, key=lambda one: one.secs) if longer else max(fits, key=lambda one: one.secs)
+
+    def consume(self, s: Step) -> None:
+        """The step `s` placed: the plan's step laid out for it (`match`) is taken, its money now its hold's."""
+        laid = self.match(s)
+        if laid is not None:
+            self.planned[s.command].remove(laid)
+            self.consumed.setdefault(s.command, set()).add(s.operation)
+
+    def trim(self, command: str, remaining: dict) -> None:
+        """A plan's progress (`providers.PlanProgress`): each need set's steps laid out kept to its steps not yet done,
+        the shortest let go first."""
+        laid = self.planned.get(command)
+        if not laid:
+            return
+        for need_set in {one.need_set for one in laid}:
+            mine = sorted((one for one in laid if one.need_set == need_set), key=lambda one: one.secs)
+            for one in mine[:max(0, len(mine) - int(remaining.get(need_set, 0)))]:
+                laid.remove(one)
+
+    def drop(self, command: str) -> None:
+        """A plan gone (its command ended, its front door gone, refused): its steps laid out let go."""
+        self.planned.pop(command, None)
+        self.consumed.pop(command, None)
 
 
 def summary(kind: str, settings: dict, now: float | None = None) -> str:
     """The provider's money as one line, `bazel --gpu status`'s (`spend.summary`): what is left under its account's cap
-    less what the steps placed on the account's pools hold in this process (`Account.holding`; the router's placer
-    and `bazel --gpu status` run in one process), by the computation the placer refuses a step by (`Account.room`)."""
+    less what its boxes' reservations hold in this process (`Account.holding`; the router's placer and `bazel --gpu
+    status` run in one process), by the computation the placer refuses a step by (`Account.room`)."""
     pool = POOLS.get(kind)
     return spend.summary(kind, settings, pool.account.holding() if pool is not None else 0.0, now)
 
@@ -650,9 +851,9 @@ def cold_load(db: sqlite3.Connection | None = None) -> dict[tuple[str, str], tup
     return found
 
 
-__all__ = ["COLD", "COLD_LAST", "COLD_MIN", "FAULT_SECS", "PRICE_SECS", "ROUTER_COMMAND", "Account", "BoxPool", "Prices",
-           "cold_begin", "cold_ended", "cold_finish", "cold_first_step", "cold_load", "cold_mark", "cold_release",
-           "start_command"]
+__all__ = ["COLD", "COLD_LAST", "COLD_MIN", "EXCLUSIVE", "FAULT_SECS", "PRICE_SECS", "QUIET", "ROUTER_COMMAND", "Account",
+           "BoxPool", "Laid", "Prices", "cold_begin", "cold_ended", "cold_finish", "cold_first_step", "cold_load",
+           "cold_mark", "cold_release", "start_command"]
 
 
 def memory_changed(name: str, old: dict | None, new: dict | None) -> None:

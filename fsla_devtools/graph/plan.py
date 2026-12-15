@@ -35,10 +35,18 @@ PLAN_SECS = 60
 #: the exec groups whose constraints are a step's needs: a device test's (its test action) and a device action's
 TEST_GROUP, DEVICE_GROUP = "test", "device"
 #: the query's flags: loading alone, the closure without implicit and tool dependencies (a toolchain is never a GPU step,
-#: and without them a cold fsla //... reads 3.8 s, not 48 s), the rows' three attributes and nothing else
+#: and without them a cold fsla //... reads 3.8 s, not 48 s), the rows' attributes and nothing else: the groups' needs,
+#: the tags and size the filters read, and the timeouts the plan's check reads (a test's `timeout`, a device action's
+#: stated one in its `exec_properties`)
 QUERY_FLAGS = ("--keep_going", "--noimplicit_deps", "--notool_deps", "--output=streamed_jsonproto",
-               "--proto:output_rule_attrs=exec_group_compatible_with,tags,size", "--noproto:rule_inputs_and_outputs",
-               "--noproto:locations")
+               "--proto:output_rule_attrs=exec_group_compatible_with,tags,size,timeout,exec_properties",
+               "--noproto:rule_inputs_and_outputs", "--noproto:locations")
+#: BAZEL'S TEST TIMEOUTS, seconds, by category (`--test_timeout` replaces them: one number for all, or four in this
+#: order, -1 keeping one), and each test size's category where the test states no `timeout`
+TEST_TIMEOUTS = {"short": 60, "moderate": 300, "long": 900, "eternal": 3600}
+SIZE_TIMEOUTS = {"small": "short", "medium": "moderate", "large": "long", "enormous": "eternal"}
+#: a device action's timeout where it states none (the router's, fsla_devtools.graph.placement.DEFAULT_STEP_SECS)
+DEFAULT_SECS = 3600
 #: a word of a command line that is a target pattern, not an option's value: a label or a pattern of labels
 PATTERN = re.compile(r"^(@|//|:)|:|\.\.\.$|/")
 BEP_FLAG = "--build_event_json_file"
@@ -48,13 +56,20 @@ SETTLE_SECS = 0.5
 
 @dataclass
 class Step:
-    """One target that declares a need on a device exec group: its label, the group, its needs, tags and size."""
+    """One target that declares a need on a device exec group: its label, the group, its needs, tags and size, a test's
+    `timeout` and a device action's stated timeout, seconds (its group's `action_timeout_s`; None where none)."""
 
     label: str
     group: str
     needs: list[str]
     tags: list[str] = field(default_factory=list)
     size: str = ""
+    timeout: str = ""
+    stated: float | None = None
+
+
+class Refused(Exception):
+    """The router refused the command's plan (its check of the plan whole): the command runs nothing."""
 
 
 def _value(rest: list[str], flag: str) -> str | None:
@@ -143,6 +158,8 @@ def expression(positive: list[str], negative: list[str], closure: bool = True) -
 def parse(text: str) -> list[Step]:
     """The query's rows (`streamed_jsonproto`): each rule's label and, for each device exec group it constrains, its
     needs (`fsla_devtools.needs.needs_of`)."""
+    from fsla_devtools.graph import router
+
     out = []
     for line in text.splitlines():
         try:
@@ -152,11 +169,17 @@ def parse(text: str) -> list[Step]:
         attrs = {a.get("name"): a for a in rule.get("attribute") or []}
         tags = list((attrs.get("tags") or {}).get("stringListValue") or [])
         size = str((attrs.get("size") or {}).get("stringValue") or "")
+        timeout = str((attrs.get("timeout") or {}).get("stringValue") or "")
+        properties = {str(e.get("key")): e.get("value") for e in
+                      (attrs.get("exec_properties") or {}).get("stringDictValue") or []}
         for entry in (attrs.get("exec_group_compatible_with") or {}).get("stringListDictValue") or []:
             if entry.get("key") in (TEST_GROUP, DEVICE_GROUP):
                 found = capability.needs_of(entry.get("value") or [])
                 if found:
-                    out.append(Step(str(rule.get("name")), entry["key"], found, tags, size))
+                    stated = None
+                    with contextlib.suppress(TypeError, ValueError):
+                        stated = float(properties.get(f"{entry['key']}.{router.TIMEOUT}"))
+                    out.append(Step(str(rule.get("name")), entry["key"], found, tags, size, timeout, stated))
     return out
 
 
@@ -221,6 +244,33 @@ def counts(steps: list[Step]) -> dict[str, int]:
     out: dict[str, int] = {}
     for s in steps:
         out[need_set(s)] = out.get(need_set(s), 0) + 1
+    return out
+
+
+def step_secs(step: Step, rest: list[str]) -> float:
+    """A planned step's timeout, seconds, as the router will read it: a device action's stated one (its group's
+    `action_timeout_s`), else the router's default; a device test's Bazel gives it -- its `timeout`, else its size's,
+    under the command's `--test_timeout`."""
+    if step.group == DEVICE_GROUP:
+        return step.stated if step.stated and step.stated > 0 else float(DEFAULT_SECS)
+    category = step.timeout if step.timeout in TEST_TIMEOUTS else SIZE_TIMEOUTS.get(step.size or "medium", "moderate")
+    secs = float(TEST_TIMEOUTS[category])
+    given = [w for w in (_value(rest, "--test_timeout") or "").split(",") if w]
+    with contextlib.suppress(ValueError):
+        if len(given) == 1:
+            secs = float(given[0]) if float(given[0]) > 0 else secs
+        elif len(given) == len(TEST_TIMEOUTS):
+            mine = float(given[list(TEST_TIMEOUTS).index(category)])
+            secs = mine if mine > 0 else secs
+    return secs
+
+
+def timeouts(steps: list[Step], rest: list[str]) -> dict[str, list[float]]:
+    """The steps' timeouts by need set (`step_secs`), each set's in the steps' order: what the router checks the plan
+    whole by."""
+    out: dict[str, list[float]] = {}
+    for s in steps:
+        out.setdefault(need_set(s), []).append(step_secs(s, rest))
     return out
 
 
@@ -339,7 +389,11 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
     if not steps:
         return None
     answer = _ask({"op": "schedule", "command": ident, "pid": pid, "steps": counts(steps),
-                   "actions": counts([s for s in steps if s.group == DEVICE_GROUP]), "jobs": jobs(rest)})
+                   "actions": counts([s for s in steps if s.group == DEVICE_GROUP]), "jobs": jobs(rest),
+                   "timeouts": timeouts(steps, rest)})
+    if answer.get("whole"):
+        #: THE PLAN CHECKED WHOLE (`placement.Placer._admit_plan`): the router refuses the command before any box starts
+        raise Refused(str(answer.get("refused") or "the router refused the command's plan"))
     if "planned" not in answer:
         return None
     given = _value(rest, BEP_FLAG)
@@ -350,5 +404,6 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
     return Planned(ident, steps, scratch / f"bep-{ident}-{os.getpid()}.json", True)
 
 
-__all__ = ["BEP_FLAG", "DEVICE_GROUP", "PLAN_SECS", "Planned", "Settler", "Step", "TEST_GROUP", "begin", "check_run",
-           "counts", "device_work", "expression", "parse", "patterns", "query", "select"]
+__all__ = ["BEP_FLAG", "DEFAULT_SECS", "DEVICE_GROUP", "PLAN_SECS", "SIZE_TIMEOUTS", "TEST_GROUP", "TEST_TIMEOUTS", "Planned",
+           "Refused", "Settler", "Step", "begin", "check_run", "counts", "device_work", "expression", "parse", "patterns",
+           "query", "select", "step_secs", "timeouts"]

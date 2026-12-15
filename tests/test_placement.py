@@ -737,14 +737,15 @@ class Filter(_Placement):
     def test_steps_placed_and_not_ended_hold_their_worst_case(self):
         self.spent("nebius", 99.0)
         self.warm("nebius")
-        #: each 600 s step's worst case is $0.42: two fit the dollar, the third does not
+        #: each 600 s step asking the box's four slots runs alone, its worst case $0.42: two fit the dollar, the third
+        #: does not
         for n in range(2):
-            self.assertEqual(self.place(timeout=600, operation=f"op-{n}", headers={placement.TIME_VALUE_HEADER: "0"}),
-                             {"scheduler": "NEBIUS_1"})
-        option = self.placer.assess("NEBIUS_1", 600, "s", 0.0)
+            self.assertEqual(self.place(timeout=600, operation=f"op-{n}", slots="4",
+                                        headers={placement.TIME_VALUE_HEADER: "0"}), {"scheduler": "NEBIUS_1"})
+        option = self.placer.assess("NEBIUS_1", 600, "s", 0.0, need=4)
         self.assertIn("$0.84 held by placed steps", option.why)
         self.placer.handle({"op": "done", "operation": "op-0", "scheduler": "NEBIUS_1", "outcome": "result"})
-        self.assertTrue(self.placer.assess("NEBIUS_1", 600, "s", 0.0).ok)
+        self.assertTrue(self.placer.assess("NEBIUS_1", 600, "s", 0.0, need=4).ok)
 
     def test_a_failed_start_faults_its_queued_step_and_its_provider_is_unhealthy(self):
         self.assertEqual(self.place(), {"scheduler": "MODAL_0"})
@@ -852,8 +853,8 @@ class ExpectedRun(_Placement):
         self.assertEqual(option.expected, 120.0)
         #: its timeout runs past the box's end: killed there, the margin before it
         self.assertAlmostEqual(option.cut_at, self.now + 600 - boxes.END_MARGIN_SECS)
-        #: the money's budget filter still holds its whole timeout as its worst case
-        self.assertAlmostEqual(option.worst, self.fakes["nebius"].cost(30, 30))
+        #: the money's worst case is its timeout as far as the box's end, where it is killed and the box bills no more
+        self.assertAlmostEqual(option.worst, self.fakes["nebius"].cost(10, 10))
         #: a step that fits by its timeout too is not cut
         self.assertEqual(self.placer.assess("NEBIUS_1", 300, "long", 30.0).cut_at, 0.0)
 
@@ -1261,8 +1262,12 @@ class Holds(_Placement):
         self.gone: set[int] = set()
         self.placer.alive = lambda pid: pid not in self.gone
 
-    def hold(self, operation: str, pid: int = 4242, timeout: float = 1800.0) -> dict:
-        return self.place(timeout=timeout, operation=operation, slots="1", headers={placement.PID_HEADER: str(pid)})
+    def hold(self, operation: str, pid: int = 4242, timeout: float = 1800.0, slots: str = "1") -> dict:
+        return self.place(timeout=timeout, operation=operation, slots=slots, headers={placement.PID_HEADER: str(pid)})
+
+    def forty(self) -> None:
+        """The warm Nebius box at $160 an hour: a 900 s step asking its four slots holds $40, alone on it."""
+        self.fakes["nebius"].dph = 160.0
 
     def holding(self) -> float:
         return sum(r.worst for r in self.placer.reserved.values())
@@ -1305,15 +1310,15 @@ class Holds(_Placement):
         self.assertEqual({r["released"] for r in why}, {"client_gone"})
 
     def test_a_refused_step_is_let_in_once_a_dead_clients_holds_are_released(self):
-        self.fakes["nebius"].cost = lambda running, minutes: 40.0
-        self.assertEqual(self.hold("a", pid=111), {"scheduler": "NEBIUS_1"})
-        self.assertEqual(self.hold("b", pid=111), {"scheduler": "NEBIUS_1"})
-        refused = self.hold("c", pid=222)
+        self.forty()
+        self.assertEqual(self.hold("a", pid=111, timeout=900.0, slots="4"), {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.hold("b", pid=111, timeout=900.0, slots="4"), {"scheduler": "NEBIUS_1"})
+        refused = self.hold("c", pid=222, timeout=900.0, slots="4")
         self.assertIn("refused", refused)
         self.assertIn("$80.00 held by placed steps", refused["refused"])
         self.gone.add(111)
         self.now += placement.CLIENT_LOOK_SECS + 1
-        self.assertEqual(self.hold("c", pid=222), {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.hold("c", pid=222, timeout=900.0, slots="4"), {"scheduler": "NEBIUS_1"})
 
     def test_a_hold_past_its_steps_timeout_is_released(self):
         self.hold("slow", timeout=100.0)
@@ -1350,8 +1355,9 @@ class Holds(_Placement):
         self.assertEqual(self.placer.handle({"op": "reap"})["released"], 0)
 
     def command_step(self, operation: str, command: str = "c-1", pid: int = 111, attempt: int = 0) -> dict:
-        """A step of `command` (its front door `pid`), attempt `attempt`, its worst case $40 on the warm Nebius box."""
-        return self.place(timeout=780.0, operation=operation, attempt=attempt,
+        """A step of `command` (its front door `pid`), attempt `attempt`, asking the warm Nebius box's four slots: alone
+        on it, its worst case $40 (`forty`)."""
+        return self.place(timeout=900.0, operation=operation, attempt=attempt, slots="4",
                           headers={placement.PID_HEADER: str(pid), placement.COMMAND_HEADER: command})
 
     def account_holding(self) -> float:
@@ -1362,7 +1368,7 @@ class Holds(_Placement):
         refused with $0.20 left, its 16 siblings placed 0.2 s before holding $9.58 -- read as other commands' stale
         holds. The refusal names what of the held money the step's own command holds; Bazel's cancel of the placed
         steps, or their client gone, ends every hold, in the router's and the account's count alike."""
-        self.fakes["nebius"].cost = lambda running, minutes: 40.0
+        self.forty()
         self.assertEqual(self.command_step("a"), {"scheduler": "NEBIUS_1"})
         self.assertEqual(self.command_step("b"), {"scheduler": "NEBIUS_1"})
         refused = self.command_step("c")["refused"]
@@ -1388,7 +1394,7 @@ class Holds(_Placement):
         """A placed action is never refused for money its own placement holds: its next attempt, placed while its
         last attempt's hold stands (the fork's report of that attempt's end retried in the background), replaces that
         hold and is not held to it."""
-        self.fakes["nebius"].cost = lambda running, minutes: 60.0
+        self.fakes["nebius"].dph = 240.0
         self.assertEqual(self.command_step("a"), {"scheduler": "NEBIUS_1"})
         self.assertEqual(self.command_step("a", attempt=1), {"scheduler": "NEBIUS_1"})
         self.assertEqual(self.account_holding(), 60.0)
@@ -1397,7 +1403,7 @@ class Holds(_Placement):
     def test_a_step_is_never_held_to_its_own_quote_at_another_pool_of_its_account(self):
         """The placer quotes a step at every pool owning a candidate, under its lock: a live quote of another pool of the
         account is the same step's, which is placed on one pool alone, so it holds nothing against its own price."""
-        self.fakes["nebius"].cost = lambda running, minutes: 60.0
+        self.fakes["nebius"].dph = 240.0
         nebius = self.pool("nebius")
         other = boxpool.BoxPool(list(nebius.entries.values()), 1.0, account=nebius.account)
         self.addCleanup(nebius.account.pools.remove, other)
@@ -1412,7 +1418,7 @@ class Holds(_Placement):
         with $0.20 left and $9.58 held."""
         from fsla_devtools.graph import gpu
 
-        self.fakes["nebius"].cost = lambda running, minutes: 40.0
+        self.forty()
         self.command_step("a")
         self.command_step("b")
         refused = self.command_step("c", command="c-2", pid=222)["refused"]
@@ -1431,6 +1437,223 @@ class Holds(_Placement):
         """The stream server's backlog of 5 refused the fork's connection at once under a burst (EAGAIN), losing its
         report of a cancelled step."""
         self.assertGreaterEqual(placement._Server.request_queue_size, 1024)
+
+
+def run_in_order(capacities: dict, steps: list[tuple], order: list[int], behind: bool) -> float:
+    """ONE WAY A UNIT RUNS ITS STEPS, each (`queue.shape_of`) run to its full timeout from 0, all ready then: at each end,
+    the waiting steps looked at in `order`, each started where its slots are free -- every slot of a kind for one asking
+    them all, every slot for a quiet one, which runs alone -- and, `behind`, one that does not fit holding back every
+    later step asking a kind it asks (a queue in order, its drain), else passed by the ones that fit. The last end."""
+    kinds = [k for k in ("gpu", "cpu") if capacities.get(k)]
+
+    def asks(step: tuple) -> dict:
+        secs, gpu, cpu, quiet = step
+        return {k: capacities[k] for k in kinds} if quiet else \
+            {k: v for k, v in (("gpu", min(gpu, capacities.get("gpu", 0))), ("cpu", min(cpu, capacities.get("cpu", 0))))
+             if v > 0}
+
+    free = {k: capacities[k] for k in kinds}
+    waiting, running, now, last, alone = list(order), [], 0.0, 0.0, False
+    while waiting or running:
+        held: set = set()
+        for i in list(waiting):
+            need = asks(steps[i])
+            if behind and (steps[i][3] and held or held & set(need)):
+                held |= set(kinds) if steps[i][3] else set(need)
+                continue
+            fits = not alone and all(free[k] >= v for k, v in need.items()) and \
+                (not steps[i][3] or all(free[k] == capacities[k] for k in kinds))
+            if fits:
+                for k, v in need.items():
+                    free[k] -= v
+                alone = alone or steps[i][3]
+                running.append((now + steps[i][0], i))
+                waiting.remove(i)
+            elif behind:
+                held |= set(kinds) if steps[i][3] else set(need)
+        running.sort()
+        now, i = running.pop(0)
+        last = max(last, now)
+        for k, v in asks(steps[i]).items():
+            free[k] += v
+        alone = alone and not steps[i][3]
+    return last
+
+
+class Reservation(_Placement):
+    """A BOX'S RESERVATION (Blake, 2026-12-15: "Per box reservation is fine ... how does it account for like locks";
+    then "Ok"): what its provider's spend cap holds for a box is the worst case of every step on it -- each run to its
+    full timeout, laid on its slots as its queue runs them (a step asking every slot alone, the rest side by side) --
+    at its price, plus a start where none is warm; a step's worst case is the increase it makes to that."""
+
+    def setUp(self):
+        super().setUp()
+        self.warm("nebius")
+
+    def holding(self) -> float:
+        return round(self.pool("nebius").account.holding(), 4)
+
+    def test_steps_asking_every_slot_run_one_after_another_in_the_reservation(self):
+        for n in range(3):
+            self.assertEqual(self.place(timeout=600, operation=f"x{n}", slots="4", candidates=["NEBIUS_1"]),
+                             {"scheduler": "NEBIUS_1"})
+        self.assertEqual(self.holding(), self.fakes["nebius"].cost(30, 30))
+
+    def test_shared_steps_run_side_by_side_up_to_the_box_s_slots(self):
+        for n in range(4):
+            self.place(timeout=600, operation=f"s{n}", candidates=["NEBIUS_1"])
+        #: four steps of one slot on the box's four: one timeout's money, and the second to fourth added none
+        self.assertEqual(self.holding(), self.fakes["nebius"].cost(10, 10))
+        self.assertEqual([self.placer.reserved[f"s{n}"].worst for n in range(4)],
+                         [self.fakes["nebius"].cost(10, 10), 0.0, 0.0, 0.0])
+        #: the fifth waits for a slot: two timeouts, the latest any order can end
+        self.place(timeout=600, operation="s4", candidates=["NEBIUS_1"])
+        self.assertEqual(self.holding(), self.fakes["nebius"].cost(20, 20))
+
+    def test_a_cold_box_holds_its_start_once_and_a_warm_one_no_more_than_its_end(self):
+        self.states.pop("nebius")
+        for n in range(4):
+            self.place(timeout=600, operation=f"c{n}", candidates=["NEBIUS_1"])
+        #: the start on demand under way, the box's configured 320 s billed once
+        self.assertEqual(self.holding(), self.fakes["nebius"].cost((600 + 320) / 60, (600 + 320) / 60))
+        self.assertEqual(len(self.started), 1)
+        #: a warm box ending in 300 s bills no more than that, whatever its steps' timeouts
+        self.warm("nebius", minutes=10, age=300)
+        self.assertEqual(self.holding(), self.fakes["nebius"].cost(5, 5))
+
+    def test_the_reservation_is_never_below_the_latest_end_of_any_order(self):
+        """The property: for random sets of steps -- shared, asking every slot of a kind, quiet, CPU beside GPU -- the
+        worst case is never below the last end of any order the unit may run them in, passed or queued behind."""
+        import itertools
+        import random
+        from collections import Counter
+
+        rng = random.Random(818)
+        tight = 0
+        for _ in range(1500):
+            gpu, cpu = rng.randint(1, 5), rng.choice([0, 0, rng.randint(1, 4)])
+            caps = {"gpu": gpu, "cpu": cpu}
+            steps = []
+            for _ in range(rng.randint(1, 6)):
+                secs, pick = float(rng.choice([rng.randint(1, 20), 10 * rng.randint(1, 5)])), rng.random()
+                steps.append((secs, 0, rng.randint(1, cpu), False) if cpu and pick < 0.15 else
+                             (secs, gpu, 0, False) if pick < 0.25 else (secs, gpu, cpu, True) if pick < 0.3 else
+                             (secs, rng.randint(1, gpu), 0, False))
+            bound = queue.worst_span(caps, Counter(steps))
+            orders = (itertools.permutations(range(len(steps))) if len(steps) <= 5 else
+                      [rng.sample(range(len(steps)), len(steps)) for _ in range(120)])
+            for order in orders:
+                for behind in (False, True):
+                    latest = run_in_order(caps, steps, list(order), behind)
+                    self.assertLessEqual(latest, bound + 1e-9, (caps, steps, order, behind))
+                    tight += latest == bound
+        #: and it is reached: the bound is the latest end of some order for many of the sets
+        self.assertGreater(tight, 100)
+
+    def test_a_step_never_counts_its_own_hold_and_holds_end_with_their_steps(self):
+        self.fakes["nebius"].dph = 240.0
+        self.place(timeout=900, operation="a", slots="4", candidates=["NEBIUS_1"])
+        self.assertEqual(self.holding(), 60.0)
+        #: its next attempt replaces its hold: the same reservation, never two
+        self.place(timeout=900, operation="a", slots="4", candidates=["NEBIUS_1"], attempt=1)
+        self.assertEqual(self.holding(), 60.0)
+        self.assertEqual(self.placer.reap({})["holding"], {"NEBIUS_1": 60.0})
+        self.placer.handle({"op": "done", "operation": "a", "scheduler": "NEBIUS_1", "outcome": "result"})
+        self.assertEqual((self.holding(), self.placer.reap({})["holding"]), (0.0, {}))
+
+
+class WholePlan(_Placement):
+    """A COMMAND'S PLAN CHECKED WHOLE (Blake, 2026-12-15: "Ok to check whole batch"; then "Ok"): its GPU steps' timeouts,
+    sent with its plan, laid on the box the placer would use and held to the account's room before any box starts;
+    refused, the command runs nothing; admitted, its steps place as they arrive and are never refused for money its own
+    plan holds. 2026-12-15: a command's 21 oracle batches on a B200 box of four slots were placed one by one, each held
+    to its whole timeout -- $13 against $9.78 of room -- the box started for the first and the 17th refused."""
+
+    COMMAND = "c-plan"
+    #: the 21 batches' stated timeouts (`action_timeout_s`), seconds
+    BATCHES = [780.0] * 15 + [390.0] * 3 + [330.0, 360.0, 690.0]
+
+    def setUp(self):
+        super().setUp()
+        #: the B200 box's price
+        self.fakes["nebius"].dph = 3.281
+
+    def schedule(self, timeouts: list[float] | None, need_set: str = "sm_90a") -> dict:
+        request = {"op": "schedule", "command": self.COMMAND, "pid": os.getpid(), "steps": {need_set: 21},
+                   "actions": {need_set: 21}}
+        if timeouts is not None:
+            request["timeouts"] = {need_set: timeouts}
+        answer = self.placer.handle(request)
+        #: its CPU work done: its batch goes at its first GPU step (`Placer._batch`)
+        self.now += placement.CPU_SETTLE_SECS
+        return answer
+
+    def batch(self, n: int, timeout: float, command: str | None = None) -> dict:
+        return self.place(timeout=timeout, operation=f"b{n}", candidates=["NEBIUS_1"],
+                          headers={placement.COMMAND_HEADER: command or self.COMMAND,
+                                   placement.PID_HEADER: str(os.getpid())})
+
+    def room(self, dollars: float) -> None:
+        for kind in ("modal", "nebius"):
+            self.spent(kind, 100.0 - dollars)
+
+    def cost(self, secs: float) -> float:
+        return self.fakes["nebius"].cost(secs / 60, secs / 60)
+
+    def test_the_measured_batch_fits_whole_where_its_steps_one_by_one_did_not(self):
+        self.room(9.78)
+        start = 320.0
+        #: each step held to its whole timeout, the start once: what refused the 17th
+        self.assertGreater(sum(self.cost(t) for t in self.BATCHES) + self.cost(start), 9.78)
+        answer = self.schedule(self.BATCHES)
+        self.assertEqual(answer["planned"], 21)
+        #: laid on the box's four slots: at most (the slot-seconds less the longest)/4 + the longest, and its start
+        laid = self.pool("nebius").account.planned[self.COMMAND]
+        self.assertEqual(len(laid), 21)
+        self.assertAlmostEqual(self.pool("nebius").account.holding(),
+                               self.cost((sum(self.BATCHES) - 780) / 4 + 780 + start), places=3)
+        record = [r for r in Scheduler.log(self) if r["op"] == "schedule"][-1]
+        self.assertEqual(record["laid"]["sm_90a"]["unit"], "NEBIUS_1")
+        self.assertEqual(self.started, [])
+        #: every step places as it arrives, none refused, the first starting the box
+        for n, timeout in enumerate(self.BATCHES):
+            self.assertEqual(self.batch(n, timeout), {"scheduler": "NEBIUS_1"}, n)
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual(self.pool("nebius").account.planned[self.COMMAND], [])
+        #: another command's step is held to what the batch holds: two hours alone on the box, past the $5.71 left
+        other = self.place(timeout=7200, operation="o", candidates=["NEBIUS_1"], slots="4",
+                           headers={placement.COMMAND_HEADER: "c-other"})
+        self.assertIn("left under its spend cap", other.get("refused", ""))
+
+    def test_a_plan_past_the_room_refuses_the_command_before_any_box_starts(self):
+        self.room(2.0)
+        answer = self.schedule(self.BATCHES)
+        self.assertTrue(answer["whole"])
+        self.assertIn("this command's plan of 21 GPU step(s) of sm_90a needs $", answer["refused"])
+        self.assertIn("and its provider has $2.00 left under its spend cap", answer["refused"])
+        self.assertNotIn(self.COMMAND, self.placer.plans)
+        self.assertEqual((self.started, self.pool("nebius").account.planned), ([], {}))
+        record = [r for r in Scheduler.log(self) if r["op"] == "schedule"][-1]
+        self.assertEqual(record["refused"], answer["refused"])
+
+    def test_a_plan_with_no_timeouts_is_checked_step_by_step_as_before(self):
+        self.room(2.0)
+        self.assertEqual(self.schedule(None)["planned"], 21)
+        self.assertEqual(self.pool("nebius").account.planned, {})
+        placed = [self.batch(n, t) for n, t in enumerate(self.BATCHES)]
+        #: each step's own increase held to the room: the first ones place, a later one is refused
+        self.assertEqual(placed[0], {"scheduler": "NEBIUS_1"})
+        self.assertIn("left under its spend cap", placed[-1].get("refused", ""))
+
+    def test_a_plan_s_steps_laid_out_go_with_its_progress_and_its_end(self):
+        self.room(50.0)
+        self.schedule(self.BATCHES)
+        account = self.pool("nebius").account
+        self.placer.handle({"op": "settle", "command": self.COMMAND, "settled": {"sm_90a": 20}})
+        #: one left: the longest kept
+        self.assertEqual([one.secs for one in account.planned[self.COMMAND]], [780.0])
+        self.placer.handle({"op": "unschedule", "command": self.COMMAND})
+        self.assertEqual((account.planned, account.holding()), ({}, 0.0))
 
 
 class Socket(_Placement):
@@ -1837,6 +2060,17 @@ class DeskCards(_Desk):
     capabilities, placed by cost like any provider (no money, warm); the busy desk priced by its queue's wait; and
     2026-12-02: the desk runs ONE worker -- all its cores, one memory part, every card offered -- GPU steps serialized
     per card by the GPU lock, CPU steps sharing by the per-action memory accounting."""
+
+    def test_a_plan_s_need_set_a_desk_card_serves_is_laid_on_no_box(self):
+        """A step the desk's card serves may run there at no money: its plan's check lays it on no box; a set only a box
+        serves is laid there and held to its room."""
+        self.configure_desk()
+        self.spent("nebius", 99.0)
+        answer = self.placer.handle({"op": "schedule", "command": "c-desk", "pid": os.getpid(),
+                                     "steps": {"sm_86+gpu_exclusive": 3, "sm_90a": 1},
+                                     "timeouts": {"sm_86+gpu_exclusive": [3600.0] * 3, "sm_90a": [600.0]}})
+        self.assertEqual(answer["planned"], 4)
+        self.assertEqual([one.need_set for one in self.pool("nebius").account.planned["c-desk"]], ["sm_90a"])
 
     def test_a_step_its_card_serves_goes_to_the_desk_at_no_money_over_a_warm_box(self):
         self.configure_desk()
