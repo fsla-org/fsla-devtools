@@ -35,8 +35,6 @@ def _diff_verdict_impl(ctx):
         ctx.attr.strategy,
         "--params",
         json.encode(json.decode(ctx.attr.params)),
-        "--expect",
-        ctx.attr.expect,
         "--minimum",
         str(ctx.attr.minimum),
         "--threads",
@@ -68,8 +66,6 @@ _ATTRS = {
     "rules": attr.string_dict(doc = "per-slot: a quantity's tolerance rule, `module:RULE` (a " +
                                     "`fsla_devtools.compare.Rule`) of the right side's bundle, which the reference " +
                                     "side evaluates on its own output"),
-    "expect": attr.string(default = "same", values = ["same", "different"], doc = "the claim: an invariant kept, " +
-                                                                                   "or a planted difference seen"),
     "minimum": attr.int(default = 1, doc = "the quantities it must compare for its verdict to mean anything"),
     "threads": attr.int(default = 4, doc = "the torch threads each side runs on: a job's share of the host"),
     "venv": VENV_ATTR,

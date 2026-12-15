@@ -19,8 +19,7 @@ each `(r, a)` clause of its output kind, and by `rtol * envelope` where the outp
 binding; or, a quantity's rule named in the verdict's `rules` (`module:RULE` of the reference's bundle), by that rule's
 clauses, which the RIGHT side, the reference, evaluates in its own process on its own output and the cell its executor
 emits beside it, `<q>:magnitudes` and `<q>:upstream_atol`), `support-equal` (which slots survive is the claim, then
-their values) -- and states what it EXPECTS: `same` is a gate on an invariant, `different` is the non-vacuity half, where a
-mutant that goes unseen is the failure. The verdict is an INSTRUMENT whose tool is `fsla_devtools.diff.verdict`: it
+their values) -- and states that the two sides are the same under it: a gate on an invariant. The verdict is an INSTRUMENT whose tool is `fsla_devtools.diff.verdict`: it
 starts `fsla_devtools.diff.side` for each side on the side's bundle's interpreter, in the bundle, and compares what they
 produced. Over host sides it is an action, cached on both bundles and the comparing environment, its sides at
 `threads` torch threads; over a side on the device it is a DEVICE ACTION (`diff_verdict(needs = ["sm_90a"], timeout_s

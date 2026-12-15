@@ -162,7 +162,7 @@ def _arms(name, visibility, pair, test, arms, derived, registry, needs, tags, ba
             **(kwargs | tree)
         )
 
-def _comparison_impl(name, visibility, pair, test, arms, derived, registry, left, right, strategy, params, rules, expect,
+def _comparison_impl(name, visibility, pair, test, arms, derived, registry, left, right, strategy, params, rules,
                      minimum, on_difference, needs, timeout_s, tags, threads, batch, arm_timeout_s, memory_gb, size, timeout,
                      flaky, venv,
                      data, repos, pythonpath, toolkit, nvcc, python_headers, **kwargs):
@@ -172,7 +172,7 @@ def _comparison_impl(name, visibility, pair, test, arms, derived, registry, left
         if not (left and right and strategy):
             fail("%s: two sides' comparison names `left`, `right` and its `strategy`" % name)
         diff_verdict(name = name, visibility = visibility, left = left, right = right, strategy = strategy, params = params,
-                     rules = rules, expect = expect, minimum = minimum, needs = needs, timeout_s = timeout_s, tags = tags,
+                     rules = rules, minimum = minimum, needs = needs, timeout_s = timeout_s, tags = tags,
                      threads = threads, venv = venv)
         #: the gate is a test of the verdict: its tier is the comparison's own tags
         diff_test(name = name + "_test", visibility = visibility, verdict = ":" + name, on_difference = on_difference, tags = tags,
@@ -200,7 +200,7 @@ comparison = macro(
     `python_headers`, `memory_gb` as a test tier's). A drawn arm (`drawn`) is a pytest tier of its own over `test`, the
     workspace's test file that runs an arm (`check(Arm.from_env())`).
 
-    TWO SIDES (`left`, `right`, `strategy`, `params`, `rules`, `expect`, `minimum`, `on_difference`): the diff verdict
+    TWO SIDES (`left`, `right`, `strategy`, `params`, `rules`, `minimum`, `on_difference`): the diff verdict
     `<name>` (`rules`: per-slot, a quantity's `module:RULE`, which the right side, the reference, evaluates) and its gate
     `<name>_test`; `needs` and `timeout_s` route a verdict over a side on the device.""",
     implementation = _comparison_impl,
@@ -219,7 +219,6 @@ comparison = macro(
         "strategy": attr.string(configurable = False),
         "params": attr.string(default = "{}", configurable = False, doc = "the verdict's parameters, JSON text"),
         "rules": attr.string_dict(configurable = False),
-        "expect": attr.string(default = "same", configurable = False),
         "minimum": attr.int(default = 1, configurable = False),
         "on_difference": attr.string(default = "fail", configurable = False),
         "timeout_s": attr.int(default = 1800, configurable = False, doc = "two sides' device verdict's stated timeout, seconds"),

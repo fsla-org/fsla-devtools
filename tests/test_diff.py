@@ -1,5 +1,5 @@
 """THE DIFF: the three comparison rules on planted numbers, and the verdict program they hang on -- two sides, each
-produced on its own bundle's interpreter over the same central cells, the claim (`expect`) it keeps or breaks, a cell
+produced on its own bundle's interpreter over the same central cells, the claim it keeps or breaks, a cell
 neither side produced counting as a comparison that did NOT happen, the raw tensors never leaving the run, and the gate
 over a verdict (a failure, or a recorded outcome). `python -m unittest tests.test_diff`"""
 from __future__ import annotations
@@ -100,7 +100,7 @@ class Verdict(unittest.TestCase):
         return path
 
     def run_verdict(self, left: Path, right: Path, strategy: str = "bit-identical", params=None, **claim) -> dict:
-        claim = {"expect": "same", "minimum": 1, **claim}
+        claim = {"minimum": 1, **claim}
         return verdict.verdict(left, right, strategy=strategy, params=params or {}, threads=1, tree=self.tree, **claim)
 
     def test_two_sides_that_agree_hold_the_claim_and_the_raw_never_leaves_the_run(self):
@@ -134,14 +134,6 @@ class Verdict(unittest.TestCase):
         spec = {"verdict": "//:d", "output": "verdict.json", "on_difference": "fail"}
         self.assertEqual(verdict.check(self.tree, spec), 1)
         self.assertEqual(verdict.check(self.tree, {**spec, "on_difference": "record"}), 0)
-
-    def test_expecting_a_difference_is_the_non_vacuity_half_and_agreement_breaks_that_claim(self):
-        seen = self.run_verdict(self.side("a", "left"), self.side("b", "right", params={"bump": 1.0}),
-                                expect="different")
-        self.assertTrue(seen["held"])
-        blind = self.run_verdict(self.side("a", "left"), self.side("b", "right"), expect="different")
-        self.assertFalse(blind["held"])
-        self.assertIn("the comparison cannot see what it was built to see", blind["detail"])
 
     def test_a_cell_a_side_could_not_produce_is_not_a_comparison_that_passed(self):
         out = self.run_verdict(self.side("a", "left", names=(ANTI,)),

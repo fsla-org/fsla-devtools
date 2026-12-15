@@ -93,7 +93,7 @@ class IndexContract(unittest.TestCase):
         """A stored diff is rows per cell and quantity with its verdict and why, never its tensors."""
         self.put(
             {"diff": 1}, Store("@fsla//measure:carry_vs_oracle", self.root), provenance={"run": "r1"},
-            output={"strategy": "per-slot", "expect": "same", "held": False, "compared": 1, "quantities": 2,
+            output={"strategy": "per-slot", "held": False, "compared": 1, "quantities": 2,
                     "minimum": 2, "differing": [], "unusable": ["cell-b"], "refused": ["cell-c"],
                     "cells": {"cell-a": {"status": "ok", "same": True,
                                          "quantities": {"num": {"same": True, "slots": 4, "failed": 0},

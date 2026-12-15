@@ -1,6 +1,6 @@
 -- EVERY CELL OF EVERY STORED DIFF (fsla-devtools' diff targets: a checkout's own kernel-vs-oracle, the suite's
 -- cross-checkout diffs, each at its target's label, `target`): one row per (sample, cell, quantity).
--- `held` is the diff's claim as a whole (its `expect`, `same` or `different`, kept over every cell and the count);
+-- `held` is the diff's claim as a whole (sameness under the strategy, kept over every cell and the count);
 -- `cell_status` is `ok`, `unusable` (one side could not produce the cell, or the two drew it with different code) or
 -- `refused` (neither side produced it), and `why` says which; `same` is the quantity's own verdict under the strategy,
 -- with why it differs (`quantity_why`) and the worst slot (`ratio` of its error to its allowance, `at`, `bound_by`)
@@ -9,7 +9,6 @@ CREATE VIEW diff_cells AS
 SELECT s.label AS target, s.key, s.utc,
        json_extract(s.provenance, '$.run') AS run,
        json_extract(s.output, '$.strategy') AS strategy,
-       json_extract(s.output, '$.expect') AS expect,
        json_extract(s.output, '$.held') AS held,
        json_extract(s.output, '$.compared') AS compared,
        json_extract(s.output, '$.quantities') AS quantities,

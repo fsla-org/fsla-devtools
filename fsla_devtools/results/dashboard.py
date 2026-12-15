@@ -26,7 +26,7 @@ _MEMBERS = """SELECT target, run, key, utc, session, member, label, arm, canonic
 _SAMPLES = "SELECT target, run, member, round, ms FROM timing_samples WHERE run = ?"
 _MEMORY = """SELECT label, arm, canonical_cell AS cell, peak_bytes, peak_reserved_total_bytes
              FROM memory_rows WHERE run = ? AND status = 'ok'"""
-_DIFFS = """SELECT target, run, strategy, expect, held, compared, quantities, minimum, canonical_cell AS cell,
+_DIFFS = """SELECT target, run, strategy, held, compared, quantities, minimum, canonical_cell AS cell,
                    cell_status, why, quantity,
                    same, quantity_why, ratio, bound_by FROM diff_cells WHERE run = ? ORDER BY target, cell, quantity"""
 
@@ -136,7 +136,7 @@ def _diff_sections(root, run: str | None) -> list[str]:
         head = mine[0]
         held = "HELD" if head["held"] else "DID NOT HOLD"
         out.append(f"<h2>diff <code>{html.escape(target)}</code></h2><p class='meta'>{html.escape(head['strategy'])}, "
-                   f"expect {html.escape(head['expect'])}: <b>{held}</b> &middot; {head['compared']} cell(s) compared, "
+                   f"<b>{held}</b> &middot; {head['compared']} cell(s) compared, "
                    f"{head['quantities']} quantities (minimum {head['minimum']})</p>")
         shown = [v for v in mine if v["cell_status"] != "ok" or not v["same"]]
         if not shown:

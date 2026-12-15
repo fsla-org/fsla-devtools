@@ -3,7 +3,7 @@
 A strategy answers one question about one quantity: are these the same, under this rule? It returns a plain-JSON
 verdict -- whether they matched, how many slots were compared, how many failed, the worst one and where it is, and
 what bound it -- and never raises on a difference: what a difference MEANS is the diff node's business
-(`declare.diff`'s `expect` and `on_difference`), not the rule's.
+(`diff_test`'s `on_difference`), not the rule's.
 
     bit-identical   every slot equal, byte for byte. The rule for a change that claims to have moved no number: an
                     addressing change, a rename, a host refactor. No tolerance, because a tolerance would let exactly

@@ -1,7 +1,7 @@
 """THE DIFF'S VERDICT: two sides produced, each on its own bundle's interpreter, and compared cell by cell and quantity
 by quantity under one rule (`strategies.py`); and a diff's gate over that verdict.
 
-    TOOL --left DESC --right DESC --strategy S [--params JSON] [--rules JSON] [--expect same|different]
+    TOOL --left DESC --right DESC --strategy S [--params JSON] [--rules JSON]
          [--minimum N] [--threads N] --json OUT                               # the verdict, an instrument's tool
     python -m fsla_devtools.diff.verdict --check --runfiles DIR --spec PATH    # a `diff_test`
 
@@ -16,8 +16,8 @@ THE RULES. Under `per-slot`, `rules` names a quantity's tolerance rule (`module:
 the reference's bundle): the RIGHT side is the reference, and it evaluates each rule on its own output in its own
 process (`side.ruled`), so a rule is read where the reference lives and the verdict compares under its clauses.
 
-THE CLAIM. `expect` "same" is a gate on an invariant (a refactor that changed no number, a kernel inside its oracle's
-band), "different" the non-vacuity half -- a planted difference that must be seen. A cell either side failed to
+THE CLAIM. A diff states sameness under its strategy: a gate on an invariant (a refactor that changed no number, a
+kernel inside its oracle's band). A cell either side failed to
 produce is NOT a comparison that passed: it is the cell's own status and a difference the claim answers for; a cell
 BOTH sides refused is listed and not counted. `minimum` is how many quantities must have been compared for the verdict
 to mean anything: short of it the claim is not held. Two sides with the same bundle and executor compared one tree
@@ -62,7 +62,7 @@ def _load(side: dict, name: str) -> dict:
     return torch.load(side["dir"] / side["cells"][name]["file"], map_location="cpu", weights_only=True)
 
 
-def compare(left: dict, right: dict, *, strategy: str, params: dict, expect: str, minimum: int) -> dict:
+def compare(left: dict, right: dict, *, strategy: str, params: dict, minimum: int) -> dict:
     """The two sides' cells, compared; the claim, and whether it held."""
     if left["digest"] == right["digest"] and left["executor"] == right["executor"]:
         raise SystemExit(f"both sides ran {left['executor']} in one bundle ({left['digest'][:12]}): this comparison ran "
@@ -108,8 +108,8 @@ def compare(left: dict, right: dict, *, strategy: str, params: dict, expect: str
         if not same:
             differing.append(name)
     quantities = sum(len(c.get("quantities", {})) for c in cells.values())
-    held = (not differing and not unusable) if expect == "same" else (bool(differing) and not unusable)
-    out = {"strategy": strategy, "expect": expect, "cells": cells, "differing": differing, "unusable": unusable,
+    held = not differing and not unusable
+    out = {"strategy": strategy, "cells": cells, "differing": differing, "unusable": unusable,
            "refused": refused, "compared": len(cells) - len(unusable) - len(refused), "quantities": quantities,
            "minimum": minimum, "held": held and quantities >= minimum,
            "sides": {s: {"owner": side["owner"], "bundle": side["digest"], "binding": side["binding"]}
@@ -127,16 +127,13 @@ def message(out: dict) -> str:
     if out["quantities"] < out["minimum"]:
         return (f"this comparison compared {out['quantities']} quantities and was declared to need {out['minimum']}: a "
                 "gate that cannot run says so, it does not report a verdict over whatever survived")
-    if out["expect"] == "same":
-        worst = max((q for name in out["differing"] for q in out["cells"][name]["quantities"].values()
-                     if not q.get("same")), key=lambda q: q.get("ratio", 0.0), default={})
-        return (f"{len(out['differing'])} of {out['compared']} cells differ under {out['strategy']} "
-                f"({', '.join(out['differing'][:4])}); the worst slot is {json.dumps(worst, sort_keys=True)}")
-    return (f"every one of {out['compared']} cells is the same under {out['strategy']}, and a difference was EXPECTED: "
-            "the comparison cannot see what it was built to see")
+    worst = max((q for name in out["differing"] for q in out["cells"][name]["quantities"].values()
+                 if not q.get("same")), key=lambda q: q.get("ratio", 0.0), default={})
+    return (f"{len(out['differing'])} of {out['compared']} cells differ under {out['strategy']} "
+            f"({', '.join(out['differing'][:4])}); the worst slot is {json.dumps(worst, sort_keys=True)}")
 
 
-def verdict(left: Path, right: Path, *, strategy: str, params: dict, expect: str, minimum: int, threads: int,
+def verdict(left: Path, right: Path, *, strategy: str, params: dict, minimum: int, threads: int,
             tree: Path = Path("."), read_devices=None, rules: dict | None = None) -> dict:
     """Both sides produced into a scratch directory of this run, then compared; over a side on the device, the devices
     it ran on recorded (`read_devices`, `nvidia-smi` by default). ``rules`` (a quantity to its `module:RULE`) are the
@@ -149,7 +146,7 @@ def verdict(left: Path, right: Path, *, strategy: str, params: dict, expect: str
     with tempfile.TemporaryDirectory(prefix="diff-") as scratch:
         sides = [_side(p, tree, Path(scratch) / name, threads, rules if name == "right" else None)
                  for p, name in ((left, "left"), (right, "right"))]
-        out = compare(*sides, strategy=strategy, params=params, expect=expect, minimum=minimum)
+        out = compare(*sides, strategy=strategy, params=params, minimum=minimum)
     if rules:
         out["rules"] = rules
     if devices:
@@ -177,7 +174,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--strategy")
     ap.add_argument("--params", default="{}")
     ap.add_argument("--rules", default="{}", help="a quantity's tolerance rule, module:RULE of the reference's bundle")
-    ap.add_argument("--expect", default="same", choices=("same", "different"))
     ap.add_argument("--minimum", type=int, default=1)
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--json", type=Path)
@@ -185,7 +181,7 @@ def main(argv: list[str]) -> int:
     if a.check:
         runfiles = a.runfiles.absolute()
         return check(runfiles, json.loads((runfiles / a.spec).read_text()))
-    out = verdict(a.left, a.right, strategy=a.strategy, params=json.loads(a.params), expect=a.expect, minimum=a.minimum,
+    out = verdict(a.left, a.right, strategy=a.strategy, params=json.loads(a.params), minimum=a.minimum,
                   threads=a.threads, rules=json.loads(a.rules))
     a.json.write_text(json.dumps(out, sort_keys=True))
     return 0

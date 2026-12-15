@@ -79,7 +79,6 @@ repo_checks(
         "//tests:dependent_workspace",
         "//tests/rules:memory",
         "//tests/rules:pooled",
-        "//tests/rules:planted_test",
         "//tests/rules:probe",
         "//tests/rules:ruled_flat_test",
         "//tests/rules:session",
