@@ -134,7 +134,7 @@ class TheArm(unittest.TestCase):
     def test_an_arm_names_one_of_a_cell_a_set_or_a_drawn_form(self):
         self.assertEqual(Arm.from_json(json.dumps({"pair": "p", "drawn": {"examples": 5, "search": True}})).drawn,
                          Drawn(5, True))
-        for bad in ({"drawn": {"examples": 5}, "cell": "c"}, {"drawn": {"examples": 5}, "teeth": True},
+        for bad in ({"drawn": {"examples": 5}, "cell": "c"},
                     {"drawn": {"examples": 0}}, {"drawn": {"examples": 5}, "owed": "x"}):
             with self.subTest(bad), self.assertRaises(ValueError):
                 Arm.from_json(json.dumps({"pair": "p", **bad}))

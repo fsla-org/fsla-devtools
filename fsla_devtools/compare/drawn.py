@@ -375,7 +375,7 @@ def check(pair, arm) -> None:
         if error is not None and error["at"] == "subject":
             raise AssertionError(failure(cell, f"AssertionError: {cell.name}: the subject refused a cell inside the space "
                                                f"the pair declares ({error['type']}: {error['message']})"))
-        failed = _cell_failure(outcome, None, False)
+        failed = _cell_failure(outcome, None)
         if failed is not None:
             raise AssertionError(failure(cell, failed.text))
 

@@ -66,8 +66,6 @@ def _from_magnitudes(reference, cell):
 
 Y = Rule("fake y", clauses=(Clause(atol=1e-6, rtol=1e-4),), derive=_from_magnitudes)
 STATE = Rule("fake state", clauses=(Clause(atol=0.0),))
-#: a rule whose one clause swallows any planted error
-LOOSE = Rule("fake loose", clauses=(Clause(atol=1e9),))
 
 #: the subject's contract as a space: whole 64-token tiles, at most 4096 leaves
 SPACE = Space(depths=(1, 2), widths=(16, 32), dv=(32, 64), tokens=range(64, 257, 64), token_granule=64,
@@ -85,9 +83,6 @@ def carry_cells():
 #: the same pair over every central carry cell
 MANY = Pair(name="many", cells=carry_cells, prepare=prepare, subject=subject, reference=reference,
             slots={"y": Y, "state": STATE}, serves=PAIR.serves)
-#: the same pair under a rule with no teeth
-TOOTHLESS = Pair(name="toothless", cells=cells, prepare=prepare, subject=subject, reference=reference,
-                 slots={"y": LOOSE, "state": STATE}, serves=PAIR.serves)
 #: the same pair with no contract: every cell served
 UNSERVING = Pair(name="unserving", cells=cells, prepare=prepare, subject=subject, reference=reference,
                  slots={"y": Y, "state": STATE})

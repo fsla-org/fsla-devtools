@@ -20,9 +20,7 @@ error is at most `atol` OR its relative error at most `rtol`, and must pass ever
 smallest clause's (`fsla_devtools.compare.allowances`). A slot whose allowance is zero must be exact and a slot not
 finite on either side fails. `fsla_devtools.compare.slots_close` holds two outputs to a rule and returns what it judged --
 how many slots failed, the worst one, its error against its allowance and the clause that set it, and the failure's text
-(`assert_slots_close` is the same as an assertion);
-`fsla_devtools.compare.assert_planted_errors_fail` shows a rule has teeth on an output that passes (the median slot
-wiped, the sixteen smallest allowances exceeded by half, and each clause exceeded where it binds). Every comparison's
+(`assert_slots_close` is the same as an assertion). A comparison judges each slot against its rule and nothing else. Every comparison's
 MARGINS -- the worst passing error over its allowance, the slots each clause bound and the frontier a rule's clauses are
 read off (`fsla_devtools.compare.frontier_rtols`) -- are among the numbers `slots_close` returns (`margins`), so an arm's
 batch result carries them, and where `fsla_devtools.compare.MARGINS_FILE` is set each is also appended as one JSON line.
@@ -49,8 +47,7 @@ carry = Pair(
 tile; never an input, which is the cell's) and its form. It has two halves. THE RUN (`fsla_devtools.compare.pair.run`)
 reads only what runs -- the pair, the cell or set and the parameters (`RUNS`) -- and returns the arm's RAW OUTCOME: the
 call prepared once, the subject run once, and where the pair's contract (`serves`) serves the cell the reference run once,
-every slot it produced compared under its rule (each slot's numbers from `slots_close`) and the first ruled slot's rule
-shown planted errors; where the contract refuses the cell, the subject alone; every exception recorded where it was raised
+every slot it produced compared under its rule (each slot's numbers from `slots_close`); where the contract refuses the cell, the subject alone; every exception recorded where it was raised
 (the cell, the call's preparation, the subject, the reference, the comparison), never raised. THE JUDGMENT
 (`fsla_devtools.compare.pair.judge`, standard library alone) applies the arm's form to that outcome: a plain arm passes
 where every slot passed; `refuses` only where the subject refused the call by that text (a cell the contract refuses is
@@ -58,7 +55,7 @@ held to the contract's text without an arm saying so); `owed` is an expected fai
 REASON -- `failing`, the slots whose comparison fails (all of them and no other), or `raises`, a regular expression the
 failure's `"<ExceptionName>: <message>"` matches, exactly one beside the reason `owed` states in words -- a failure when
 the arm fails any other way (the message names both) and a failure once it passes (an arm passes or fails whole: no slot
-of an owed arm is held apart); `teeth` also where the planted errors failed; a derived set where each of its cells held
+of an owed arm is held apart); a derived set where each of its cells held
 to the contract. `fsla_devtools.compare.pair.check` is the two halves in one process, pytest's expected failure for an
 owed arm, the form a drawn arm's test runs, a workspace's test file of two lines:
 
@@ -154,7 +151,6 @@ comparison(
         arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424"),
         arm("carry-dense-64x64-T2048-carried-s10952", params = {"fold_tile": "shared"}, timeout_s = 120),
         arm("carry-dead-16x16-T16-carried-s12256", refuses = "whole 64-token tiles"),
-        arm("carry-alt-k4-256x256-T1024-s26361", teeth = True),
         arm("carry-dense-64x64-T2048", owed = "the readout is a stub", failing = ["num", "den"]),
         drawn(examples = 24),                  # cells drawn from the pair's space, the same 24 every run
         drawn(examples = 24, search = True),   # fresh cells each run: manual, never cached

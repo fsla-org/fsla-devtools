@@ -1,5 +1,5 @@
 """A COMPARISON'S BATCH (`fsla_devtools.compare.batch`) on a fake pair with no device: each arm judged from the outcome its
-batch recorded, every arm kind (plain, a refusal, owed by its slots or by what it raises, teeth, a derived set, past its
+batch recorded, every arm kind (plain, a refusal, owed by its slots or by what it raises, a derived set, past its
 timeout, dead); the arms isolated -- one that kills its process and one that hangs past its timeout change no other arm's
 result, in any order -- and an infrastructure failure failing the batch, with no result kept.
 `python -m unittest tests.test_comparison_batch`"""
@@ -47,9 +47,8 @@ class Judged(unittest.TestCase):
         self.assertEqual(y["worst"]["at"], [1])
         self.assertGreater(y["worst"]["ratio"], 1.0)
         self.assertEqual((state["failed"], state["message"]), (0, None))
-        self.assertIsNone(recorded["teeth"])
-        #: the same run serves an arm expecting a refusal, an owed arm and a teeth arm alike
-        self.assertEqual(json.dumps(outcome(arm(teeth=True))), json.dumps(outcome(arm())))
+        #: the same run serves an arm expecting a refusal and an owed arm alike
+        self.assertEqual(json.dumps(outcome(arm(refuses="x"))), json.dumps(outcome(arm())))
 
     def test_a_refusal_is_judged_by_its_text_and_by_the_pairs_contract(self):
         refused = outcome(arm(cell=fake_pair.REFUSED))
@@ -75,14 +74,6 @@ class Judged(unittest.TestCase):
         verdict = judge(arm(owed="the fold is a stub", failing=("y",)), outcome(arm()))
         self.assertFalse(verdict.passed)
         self.assertIn("owed no more", verdict.text)
-
-    def test_teeth_are_judged_from_the_planted_errors_the_batch_recorded(self):
-        self.assertTrue(judge(arm(teeth=True), outcome(arm())).passed)
-        toothless = run(fake_pair.TOOTHLESS, Arm(pair="fake_pair:TOOTHLESS", cell=fake_pair.SERVED))
-        self.assertIn("passes the rule, which therefore cannot see it", toothless["teeth"]["message"])
-        self.assertTrue(judge(Arm(pair="fake_pair:TOOTHLESS", cell=fake_pair.SERVED), toothless).passed)
-        verdict = judge(Arm(pair="fake_pair:TOOTHLESS", cell=fake_pair.SERVED, teeth=True), toothless)
-        self.assertIn("passes the rule, which therefore cannot see it", verdict.text)
 
     def test_a_derived_set_holds_each_cell_to_the_contract(self):
         each = Arm(pair=PAIR, cells="fake_pair:derived_set")

@@ -32,15 +32,14 @@ ARM_TIMEOUT_S = 30
 #: the fields of an arm that say what runs -- the batch's, so changing anything else of an arm reruns no batch
 _RUNS = ("pair", "cell", "cells", "params")
 
-def arm(cell, params = {}, refuses = None, owed = None, failing = None, raises = None, teeth = False, timeout_s = None):
+def arm(cell, params = {}, refuses = None, owed = None, failing = None, raises = None, timeout_s = None):
     """One arm of a pair, as the JSON text `comparison`'s `arms` takes: a registry cell by name, the call's parameters (how it runs: never an input, which is the
     cell's), its form -- `refuses` (the text the subject's refusal must match), `owed` (why the arm fails today; it
     fails once it passes, and fails when it fails any way but the stated one: `failing`, the slots whose comparison
-    fails, or `raises`, a regular expression the failure's "<ExceptionName>: <message>" matches; exactly one) or `teeth`
-    (planted errors on the first slot's output) -- and its own timeout in its batch, seconds (`timeout_s`; none: the
+    fails, or `raises`, a regular expression the failure's "<ExceptionName>: <message>" matches; exactly one) -- and its own timeout in its batch, seconds (`timeout_s`; none: the
     comparison's `arm_timeout_s`)."""
-    if refuses != None and (owed != None or teeth):
-        fail("arm %s: a refusal arm compares nothing, so it is neither owed nor planted" % cell)
+    if refuses != None and owed != None:
+        fail("arm %s: a refusal arm compares nothing, so it is not owed" % cell)
     if owed != None and ((failing == None) == (raises == None)):
         fail("arm %s: an owed arm states how it fails, `failing` slots or `raises` text, exactly one" % cell)
     if owed == None and (failing != None or raises != None):
@@ -48,7 +47,7 @@ def arm(cell, params = {}, refuses = None, owed = None, failing = None, raises =
     if timeout_s != None and (type(timeout_s) != "int" or timeout_s < 1):
         fail("arm %s: `timeout_s` is the arm's timeout, whole seconds above 0, got %r" % (cell, timeout_s))
     return json.encode({"cell": cell, "params": params, "refuses": refuses, "owed": owed, "failing": failing,
-                        "raises": raises, "teeth": teeth} | ({"timeout_s": timeout_s} if timeout_s != None else {}))
+                        "raises": raises} | ({"timeout_s": timeout_s} if timeout_s != None else {}))
 
 def drawn(examples, search = False):
     """The DRAWN arm of a pair, as the JSON text `comparison`'s `arms` takes: `examples` cells drawn from the pair's space (`Pair.space`) through the same test body.

@@ -9,7 +9,7 @@ at most ``atol`` OR its relative error (to the reference's value) at most ``rtol
 (`allowances`); a slot whose allowance is zero must be exact, and a slot that is not finite on either side fails.
 `slots_close` holds two outputs to it and returns what it judged, the worst slot and the clause that bound it
 (`assert_slots_close`, the same as an assertion);
-`assert_planted_errors_fail` shows the rule has teeth on an output that passes; `MARGINS_FILE`, where set, receives one
+`MARGINS_FILE`, where set, receives one
 JSON line a comparison (the worst passing error over its allowance, how many slots each clause bound, and the frontier a
 rule's clauses are read off). A workspace's rules and their derivations are its own; this is their form.
 
@@ -196,42 +196,6 @@ def assert_slots_close(actual, reference, *, rule, what, cell=None):
         raise AssertionError(judged["message"])
 
 
-def assert_planted_errors_fail(actual, reference, *, rule, what, cell=None):
-    """THE RULE HAS TEETH ON THIS OUTPUT. The subject's own output passes, and mutants of it fail: the slot of median
-    size wiped to zero (a dropped contribution the allowance must not swallow), the sixteen smallest allowances exceeded
-    by half (the smallest slots are held, not waved through), and for each clause of the rule, the slot of median
-    size among those that clause holds tightest moved half past that clause's own allowance, so a clause another one
-    out-binds nowhere is still shown to hold what it declares."""
-    import torch
-
-    assert_slots_close(actual, reference, rule=rule, what=what, cell=cell)
-    a, r = actual.double().contiguous(), reference.double().contiguous()
-    allowance, binding = allowances(r, rule, cell)
-    per_clause = clause_allowances(r, rule(r, cell))
-    nonzero = (r != 0).flatten().nonzero().squeeze(1)
-    median = nonzero[torch.argsort(r.abs().flatten()[nonzero])[nonzero.numel() // 2]]
-    wiped = a.clone()
-    wiped.view(-1)[median] = 0.0
-    small = a.clone()
-    smallest = torch.topk(allowance.flatten(), min(16, allowance.numel()), largest=False).indices
-    small.view(-1)[smallest] = r.view(-1)[smallest] + 1.5 * allowance.view(-1)[smallest] + 1e-300
-    mutants = [(wiped, "the median slot wiped"), (small, "the smallest allowances exceeded by half")]
-    for i, _clause in enumerate(rule(r, cell)):
-        held = (binding.flatten() == i).nonzero().squeeze(1)
-        if held.numel() == 0:
-            continue
-        slot = held[torch.argsort(r.abs().flatten()[held])[held.numel() // 2]]
-        moved = a.clone()
-        moved.view(-1)[slot] = r.view(-1)[slot] + 1.5 * per_clause[i].flatten()[slot] + 1e-300
-        mutants.append((moved, f"clause {i} exceeded by half where it binds"))
-    for mutant, name in mutants:
-        try:
-            assert_slots_close(mutant, r, rule=rule, what=f"{what}, {name}", cell=cell)
-        except AssertionError:
-            continue
-        raise AssertionError(f"{what}: {name} passes the rule, which therefore cannot see it")
-
-
 #: THE RELATIVE ERRORS A MARGINS LINE READS ITS FRONTIER AT: a decade grid, and the rule's own declared rtols, because no
 #: clause of it may be tighter than the precision contract it states. At each, the largest absolute error among the slots
 #: whose relative error exceeds it: the smallest atol a clause at that rtol could declare and still pass the comparison.
@@ -261,5 +225,5 @@ def _margins(rule, clauses, what, err, reference, ratio, bad, binding) -> dict:
 
 
 __all__ = ["FRONTIER_DECADES", "MARGINS_FILE", "Cell", "Clause", "Judged", "Rule", "allowances",
-           "assert_planted_errors_fail", "assert_slots_close", "clause_allowances", "describe", "frontier_rtols",
+           "assert_slots_close", "clause_allowances", "describe", "frontier_rtols",
            "judge", "slots_close"]

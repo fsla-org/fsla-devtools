@@ -117,7 +117,7 @@ comparison(
 comparison(
     name = "fake_arms",
     arms = [
-        arm("carry-dense-16x16-T1024-s3777", teeth = True),
+        arm("carry-dense-16x16-T1024-s3777"),
         arm("carry-dead-16x16-T16-carried-s12256", refuses = "64-token"),
         arm("carry-deposit-16x16-T16-s5783", timeout_s = 120),
     ],

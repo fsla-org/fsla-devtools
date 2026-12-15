@@ -1,6 +1,6 @@
 """THE COMPARISON UNDER A TOLERANCE RULE (`fsla_devtools.compare`) on hand tensors -- the rule's form, each slot's
-allowance and binding clause, the failure's text, the margins line and the planted errors -- and THE ONE TEST BODY
-(`fsla_devtools.compare.pair`) over a fake pair's arms: an ordinary arm, a refusal, an owed arm, teeth and a derived set.
+allowance and binding clause, the failure's text, the margins line -- and THE ONE TEST BODY
+(`fsla_devtools.compare.pair`) over a fake pair's arms: an ordinary arm, a refusal, an owed arm and a derived set.
 `python -m unittest tests.test_compare`"""
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from fsla_devtools.compare import (
     Clause,
     Rule,
     allowances,
-    assert_planted_errors_fail,
     assert_slots_close,
     describe,
 )
@@ -116,15 +115,6 @@ class Slots(unittest.TestCase):
         self.assertEqual(row["frontier"]["0.001"], 0.0)
 
 
-class PlantedErrors(unittest.TestCase):
-    def test_a_rule_with_teeth_fails_every_mutant_and_one_without_is_named(self):
-        assert_planted_errors_fail(REFERENCE.clone(), REFERENCE, rule=HAND, what="hand y")
-        with self.assertRaises(AssertionError) as raised:
-            assert_planted_errors_fail(REFERENCE.clone(), REFERENCE, rule=Rule("loose", clauses=(Clause(atol=10.0),)),
-                                       what="hand y")
-        self.assertEqual(str(raised.exception), "hand y: the median slot wiped passes the rule, which therefore cannot see it")
-
-
 def arm(cell=fake_pair.SERVED, pair="fake_pair:PAIR", **fields) -> Arm:
     return Arm(pair=pair, cell=cell, **fields)
 
@@ -202,12 +192,6 @@ class TheOneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             arm(failing=("y",))
 
-    def test_teeth_show_the_first_slots_rule_fails_planted_errors(self):
-        check(arm(teeth=True))
-        with self.assertRaises(AssertionError) as raised:
-            check(arm(pair="fake_pair:TOOTHLESS", teeth=True))
-        self.assertIn("passes the rule, which therefore cannot see it", str(raised.exception))
-
     def test_a_derived_set_runs_each_cell_against_the_contract_and_names_each_that_fails(self):
         check(Arm(pair="fake_pair:PAIR", cells="fake_pair:derived_set"))
         with self.assertRaises(AssertionError) as raised:
@@ -218,13 +202,13 @@ class TheOneTest(unittest.TestCase):
     def test_an_arm_is_read_from_its_target_and_its_form_is_one_of_the_forms(self):
         with mock.patch.dict(os.environ, {ARM_ENV: json.dumps({"pair": "fake_pair:PAIR", "cell": fake_pair.SERVED,
                                                                "params": {}, "refuses": None, "owed": None,
-                                                               "failing": None, "raises": None, "teeth": True})}):
-            self.assertEqual(Arm.from_env(), arm(teeth=True))
+                                                               "failing": None, "raises": None})}):
+            self.assertEqual(Arm.from_env(), arm())
         with mock.patch.dict(os.environ, {ARM_ENV: ""}), self.assertRaises(RuntimeError):
             Arm.from_env()
         for bad in ({"cell": fake_pair.SERVED, "cells": "fake_pair:derived_set"}, {},
                     {"cell": fake_pair.REFUSED, "refuses": "x", "owed": "y"},
-                    {"cells": "fake_pair:derived_set", "teeth": True}):
+                    {"cells": "fake_pair:derived_set", "owed": "x", "failing": ("y",)}):
             with self.subTest(bad), self.assertRaises(ValueError):
                 Arm(pair="fake_pair:PAIR", **bad)
         with self.assertRaises(ValueError):
@@ -245,7 +229,7 @@ class TheArmTargets(unittest.TestCase):
         self.assertEqual(sorted(specs), sorted([fake_pair.SERVED, fake_pair.REFUSED, "carry-deposit-16x16-T16-s5783", "set"]))
         self.assertEqual(specs[fake_pair.SERVED]["arm"], {"pair": "tests.fake_pair:PAIR", "cell": fake_pair.SERVED,
                                                           "params": {}, "refuses": None, "owed": None, "failing": None,
-                                                          "raises": None, "teeth": True})
+                                                          "raises": None})
         self.assertEqual(specs[fake_pair.REFUSED]["arm"]["refuses"], "64-token")
         self.assertEqual(specs["set"]["arm"], {"pair": "tests.fake_pair:PAIR", "cells": "tests.fake_pair:derived_set"})
         for key, spec in specs.items():
@@ -281,7 +265,6 @@ class TheArmTargets(unittest.TestCase):
         served = json.loads((ARMS / f"fake_arms.{fake_pair.SERVED}.result.json").read_text())["outcome"]
         self.assertEqual([s["slot"] for s in served["slots"]], ["y", "state"])
         self.assertEqual(served["slots"][0]["slots"], 64)
-        self.assertIsNone(served["teeth"]["message"])
 
     def test_each_drawn_arm_is_a_pytest_tier_handed_its_arm_and_passes_the_one_test(self):
         for search in (False, True):
