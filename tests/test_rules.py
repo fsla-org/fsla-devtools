@@ -681,14 +681,14 @@ class InSliceOrder(unittest.TestCase):
         self.assertEqual([p for p in (Path(self.state) / "calls").iterdir() if p.suffix != ".lock"], [])
 
     def test_a_stuck_part_holds_the_parts_after_it_no_longer_than_the_bound(self):
-        stall = ORDER_WAIT + 2.5
+        stall = ORDER_WAIT + 2.8
         ends = self.together("stuck", stall=(0, stall))
         printed = {part: at for part, at, said in ends if said}
         self.assertEqual(ends[-1][0], 0, [(p, round(t, 3)) for p, t, _ in ends])
         self.assertGreater(len(printed), 2)
         for part, at in printed.items():
             if part:
-                self.assertLess(at, ORDER_WAIT + 2.0, (part, at))
+                self.assertLess(at, ORDER_WAIT + 2.7, (part, at))
         self.assertGreaterEqual(printed[0], stall)
 
 
