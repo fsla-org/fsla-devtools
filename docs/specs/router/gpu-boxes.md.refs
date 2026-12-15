@@ -2,7 +2,7 @@
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "4e8340b96b95", "reviewed": true, "sha256": "223367bb1ce9bdd3", "target": "docs/specs/router/gpu-boxes.md#budget"}
 {"pinned_at": "41cfef3dde48", "reviewed": true, "sha256": "78c9d321e1fac7ae", "target": "docs/specs/router/gpu-boxes.md#stopped-lifetime"}
-{"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "b147d2be075d1981", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
+{"pinned_at": "e863325eb2fb", "reviewed": true, "sha256": "9172462e95810d06", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "c3d09edf08d8f632", "target": "docs/specs/router/placement.md#holds"}
 {"pinned_at": "4e8340b96b95", "reviewed": true, "sha256": "18e84eeb568799d2", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "bdf488027811", "reviewed": true, "sha256": "8beef11eaafcb9ba", "target": "docs/specs/router/router.md#the-reach-table"}

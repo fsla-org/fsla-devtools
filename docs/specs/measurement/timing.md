@@ -24,7 +24,7 @@ that proves a session's lock. A SESSION is always a [device action](../router/gp
 by hand): `device_session(name, entries, needs, venv)` names entries, a clock reader (`clock`), `rounds`, `reps`,
 `warmup`, `processes_per_bundle`, `actions` and a `claim`, its `needs` (the measurements' rule: a timing session and a memory pass
 `[arch, "gpu_exclusive"]`, an ncu count `gpu_counters` beside them, a clock-locked session `gpu_clock_lock`, at the
-card's default level or the one `clock_mhz` states), and is stored at its own label (`@<workspace>//<package>:<name>`)
+card's default level or the one `clock_mhz` states), a session whose entries JIT (Triton) names the interpreter's headers (`python_headers`) and is handed the graph's compiler (`CC`), their directory (`CPATH`) and a JIT cache of its own, as a device test is (`device.bzl`'s `device_jit`), and is stored at its own label (`@<workspace>//<package>:<name>`)
 by the [store step](instruments.md#the-store-step):
 
 ```bash

@@ -5,8 +5,10 @@ stored by the store step (store.bzl).
 """
 
 load("@bazel_skylib//lib:shell.bzl", "shell")
+load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":common.bzl", "VENV_ATTR", "WORKSPACE_ATTR", "environment", "label_owner", "rlocation")
-load(":device.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "device_backend", "device_routing")
+load(":device.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "device_backend", "device_jit", "device_routing")
 load(":store.bzl", "STORE_ATTRS", "STORE_EXEC_GROUPS", "store_action", "store_routing")
 load(":timing.bzl", "TimingEntryInfo")
 
@@ -118,13 +120,27 @@ def _epoch(ctx):
 #: still runs on the platform its `device` group resolves (docs/specs/measurement/timing.md#timing)
 _PROGRAM = "target"
 
+#: A SESSION THAT JITS names the interpreter's headers (`python_headers`) and is handed the graph's compiler and them as a
+#: device test is (device.bzl's `device_jit`, one body): the entries' workers (Triton compiles its driver's C when a kernel first
+#: runs) see `CC`, `CPATH` and a JIT cache of their own, never a compiler or a header of the machine's
+_JIT_ATTRS = {
+    "python_headers": attr.label(providers = [CcInfo], doc = "the pinned interpreter's headers (a `cc_library`), which the " +
+                                                              "entries' JIT compiles against (`CPATH`), with the graph's C " +
+                                                              "compiler (`CC`)"),
+    "_cc_toolchain": attr.label(default = "@rules_cc//cc:current_cc_toolchain"),
+}
+
 def _run_session(ctx, measured, epoch = 0):
     """The session program on the device, writing `measured`: one device action."""
     own = device_backend(ctx)
+    jit = device_jit(ctx)
+    arguments = ["--action", measured.path]
+    if jit:
+        arguments += ["--cc", jit.cc.path, "--python-include", jit.include.dirname]
     ctx.actions.run(
         executable = ctx.attr.session[DefaultInfo].files_to_run,
-        arguments = ["--action", measured.path],
-        inputs = own.inputs,
+        arguments = arguments,
+        inputs = depset(own.inputs, transitive = jit.files if jit else []),
         outputs = [measured],
         exec_group = DEVICE,
         env = own.env | ({_ROUND_ENV: str(epoch)} if epoch else {}),
@@ -140,7 +156,8 @@ def _device_session_impl(ctx):
 _device_session = rule(
     implementation = _device_session_impl,
     exec_groups = DEVICE_EXEC_GROUPS | STORE_EXEC_GROUPS,
-    attrs = STORE_ATTRS | {
+    toolchains = use_cc_toolchain(),
+    attrs = STORE_ATTRS | _JIT_ATTRS | {
         "session": attr.label(mandatory = True, executable = True, cfg = _PROGRAM,
                               doc = "the session program the action runs (`_session_program`)"),
         "venv": VENV_ATTR,
@@ -158,7 +175,8 @@ def _device_action_impl(ctx):
 _device_action = rule(
     implementation = _device_action_impl,
     exec_groups = DEVICE_EXEC_GROUPS,
-    attrs = {
+    toolchains = use_cc_toolchain(),
+    attrs = _JIT_ATTRS | {
         "session": attr.label(mandatory = True, executable = True, cfg = _PROGRAM,
                               doc = "the action's program (`_session_program` of its rounds)"),
         "affinity": attr.string(mandatory = True, doc = "the session's affinity key, whose epoch keys the round"),

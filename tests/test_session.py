@@ -480,6 +480,20 @@ class Rounds(SessionCase):
             self.assertIsNone(session.box_identity())
 
 
+class JitEnvironment(unittest.TestCase):
+    def test_a_session_that_jits_gives_its_workers_the_graphs_compiler_its_headers_and_a_cache_of_their_own(self):
+        saved = {k: os.environ.get(k) for k in ("CC", "CPATH", "TRITON_CACHE_DIR")}
+        try:
+            session.jit_environment("bin/cc", "include")
+            self.assertEqual((os.environ["CC"], os.environ["CPATH"]), (os.path.abspath("bin/cc"), os.path.abspath("include")))
+            self.assertTrue(os.path.isdir(os.environ["TRITON_CACHE_DIR"]))
+            with self.assertRaisesRegex(session.Refused, "both the compiler"):
+                session.jit_environment("bin/cc", None)
+        finally:
+            for key, value in saved.items():
+                os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
+
+
 class NoCard(unittest.TestCase):
     def test_an_action_told_it_sees_no_card_names_no_device_and_asks_nvidia_smi_nothing(self):
         """T268's CPU action on the desk's one worker (`CUDA_VISIBLE_DEVICES` empty, a sandbox with no device mounted):

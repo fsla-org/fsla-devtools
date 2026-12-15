@@ -6,7 +6,7 @@
 {"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "04ff93e812199ec5", "target": "docs/specs/machine/disk.md#the-cache-tiers"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "06fb66c4de41a699", "target": "docs/specs/machine/disk.md#the-machines-disk"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
-{"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "c4ae0f6cd00c9206", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
+{"pinned_at": "e863325eb2fb", "reviewed": true, "sha256": "d7131cbb39d1a992", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "4e8340b96b95", "reviewed": true, "sha256": "18e84eeb568799d2", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "3d0840bddd08", "reviewed": true, "sha256": "67dd4505646fe98f", "target": "docs/specs/router/router.md#configuration"}
 {"pinned_at": "bdf488027811", "reviewed": true, "sha256": "a7c41a558f40ea6f", "target": "docs/specs/router/router.md#the-router"}

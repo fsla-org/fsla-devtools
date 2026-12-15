@@ -68,6 +68,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -566,13 +567,27 @@ def memory(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_devi
     return out, semantics, provenance
 
 
+def jit_environment(cc: str | None, python_include: str | None) -> None:
+    """The graph's compiler (`CC`), the interpreter's headers (`CPATH`) and a JIT cache of its own (`TRITON_CACHE_DIR`) in
+    the process's environment, which the entries' workers inherit: paths made absolute, as a worker runs in its bundle's
+    directory."""
+    if not (cc and python_include):
+        raise Refused("a session that JITs is handed both the compiler (`--cc`) and the headers (`--python-include`)")
+    os.environ.update(CC=str(Path(cc).absolute()), CPATH=str(Path(python_include).absolute()),
+                      TRITON_CACHE_DIR=tempfile.mkdtemp(prefix="triton-cache-"))
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m fsla_devtools.timing.session")
     ap.add_argument("--runfiles", required=True, help="the session program's runfiles directory")
     ap.add_argument("--manifest", required=True, help="the session's manifest, by its path in the runfiles")
     ap.add_argument("--action", metavar="DIR", required=True, help="the device action's output: the output and its "
                     "sample directory are written into DIR, which the target's store step stores")
+    ap.add_argument("--cc", help="the compiler the entries' JIT is handed (`CC`)")
+    ap.add_argument("--python-include", help="the directory of the interpreter's headers the JIT compiles against (`CPATH`)")
     a = ap.parse_args(argv)
+    if a.cc or a.python_include:
+        jit_environment(a.cc, a.python_include)
     runfiles = Path(a.runfiles).absolute()
     manifest = _read(runfiles, a.manifest)
     run = run_id()

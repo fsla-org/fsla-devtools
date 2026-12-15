@@ -1,6 +1,7 @@
 """A TIMING SESSION OR MEMORY PASS (`device_session`), as a symbolic macro: always a device action, stored through the store
 step."""
 
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//bazel/private/build:common.bzl", "VENV_ATTR")
 load("//bazel/private/build:device.bzl", "device_routing")
 load(
@@ -22,7 +23,7 @@ def _member_targets(name, visibility, members, measured, venv, compatible):
                             tags = ["manual"], target_compatible_with = compatible)
 
 def _device_session_impl(name, visibility, entries, members, needs, venv, workspace, clock, claim, processes_per_bundle, memory, calls,
-                         rounds, reps, warmup, timeout_s, clock_mhz, actions, split_store, trace, requires, tags):
+                         rounds, reps, warmup, timeout_s, clock_mhz, actions, split_store, trace, requires, tags, python_headers):
     clock_mhz = clock_mhz or None
 
     if bool(entries) == bool(members):
@@ -38,6 +39,7 @@ def _device_session_impl(name, visibility, entries, members, needs, venv, worksp
         if len(entries) != len({str(e): 1 for e in entries}):
             fail("%s: an entry is a member of the session once" % name)
     kwargs = {"tags": tags, "requires": requires}
+    jit = {"python_headers": python_headers} if python_headers else {}
     routing = device_routing(name, needs, timeout_s, clock_mhz)
     stored = store_routing(kwargs)
     compatible = routing["target_compatible_with"] + stored["target_compatible_with"]
@@ -52,7 +54,7 @@ def _device_session_impl(name, visibility, entries, members, needs, venv, worksp
         key = "@%s//%s:%s" % (workspace or native.module_name(), native.package_name(), name)
         session_program_rule(name = name + ".program", visibility = visibility, entries = entries, rounds = rounds, **program)
         device_action_rule(name = name + ".measured", visibility = visibility, session = ":%s.program" % name, venv = venv, affinity = key,
-                       tags = ["manual"], **device_routing(name, needs, timeout_s, clock_mhz, affinity = key))
+                       tags = ["manual"], **(device_routing(name, needs, timeout_s, clock_mhz, affinity = key) | jit))
         session_show_rule(name = name, visibility = visibility, measured = ":%s.measured" % name, venv = venv, tags = ["manual"],
                       target_compatible_with = routing["target_compatible_with"])
         session_store_rule(name = name + ".store", visibility = visibility, measured = ":%s.measured" % name, venv = venv, **(stored | {
@@ -62,7 +64,7 @@ def _device_session_impl(name, visibility, entries, members, needs, venv, worksp
         return
     if memory or actions == 1:
         session_program_rule(name = name + ".program", visibility = visibility, entries = entries, rounds = rounds, **program)
-        device_session_rule(name = name, visibility = visibility, session = ":%s.program" % name, venv = venv, **(routing | stored | {
+        device_session_rule(name = name, visibility = visibility, session = ":%s.program" % name, venv = venv, **(routing | stored | jit | {
             "target_compatible_with": compatible,
         }))
         _member_targets(name, visibility, members, ":" + name, venv, compatible)
@@ -77,7 +79,7 @@ def _device_session_impl(name, visibility, entries, members, needs, venv, worksp
         part = "%s.action%d" % (name, i)
         session_program_rule(name = part + ".program", visibility = visibility, entries = entries, rounds = each, first_round = i * each,
                          stopping = "fixed", **program)
-        device_action_rule(name = part, visibility = visibility, session = ":%s.program" % part, venv = venv, affinity = key, tags = ["manual"], **routing)
+        device_action_rule(name = part, visibility = visibility, session = ":%s.program" % part, venv = venv, affinity = key, tags = ["manual"], **(routing | jit))
         parts.append(":" + part)
     session_rounds_rule(name = name, visibility = visibility, rounds = parts, venv = venv, **stored)
     _member_targets(name, visibility, members, ":" + name, venv, compatible)
@@ -149,5 +151,7 @@ device_session = macro(
         "trace": attr.string_list(default = ["cuda"], configurable = False, doc = "what each timed call traces"),
         "requires": attr.label_list(allow_files = True, doc = "files the store step requires built"),
         "tags": attr.string_list(configurable = False),
+        "python_headers": attr.label(providers = [CcInfo], doc = "the pinned interpreter's headers (a `cc_library`), for a session whose entries JIT " +
+                                                                  "(Triton): the actions are handed the graph's compiler (`CC`) and them (`CPATH`), as a device test is"),
     },
 )
