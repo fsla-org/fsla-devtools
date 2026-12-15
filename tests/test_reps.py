@@ -44,7 +44,7 @@ class Reps(unittest.TestCase):
 
     def timed(self, **hooks):
         log = self.log
-        return Timed(call=lambda: (0.0, 0.0, [], []), built={}, instrument="x", launch=lambda: log.append("launch"),
+        return Timed(launch=lambda: log.append("launch"), built={},
                      reset=lambda: log.append("reset"), **hooks)
 
     def test_a_rep_is_reset_prepared_and_flushed_outside_the_region_and_its_call_alone_is_inside(self):
@@ -58,13 +58,11 @@ class Reps(unittest.TestCase):
         self.assertEqual(self.log, ["trace", "launch", "ready 2", "reset", "prepare 0", "flush", "region", "launch", "end",
                                     "reset", "prepare 1", "flush", "region", "launch", "end", "collect dir"])
 
-    def test_a_profiled_run_is_asked_for_no_flush_and_an_entry_without_a_launch_is_refused(self):
+    def test_a_profiled_run_is_asked_for_no_flush(self):
         from fsla_devtools.timing.reps import run_reps
 
         run_reps(self.timed(), reps=1, warmup=1, probe_launch=True, trace=self.tracer([]))
         self.assertEqual(self.log, ["trace", "launch", "reset", "region", "launch", "end"])
-        with self.assertRaisesRegex(ValueError, "no launch"):
-            run_reps(Timed(call=lambda: None, built={}, instrument="x"), reps=1)
 
     def test_the_traced_warm_up_is_the_first_call_and_no_rep(self):
         from fsla_devtools.timing.reps import run_reps
@@ -126,9 +124,18 @@ class Reps(unittest.TestCase):
         def boom():
             raise OSError("launch failed")
 
-        timed = Timed(call=lambda: None, built={}, instrument="x", launch=boom)
+        timed = Timed(launch=boom, built={})
         with self.assertRaisesRegex(OSError, "launch failed"):
             run_reps(timed, reps=1, warmup=1, probe_launch=True, trace=lambda call: (call(), [])[1])
+
+    def test_an_entry_that_times_itself_is_refused_by_the_constructor(self):
+        """`Timed` takes the launch and never a `call` or an `instrument`: no entry can time itself another way."""
+        with self.assertRaisesRegex(TypeError, "call"):
+            Timed(call=lambda: (0.0, 0.0, [], []), built={}, launch=lambda: None)
+        with self.assertRaisesRegex(TypeError, "instrument"):
+            Timed(launch=lambda: None, built={}, instrument="x")
+        with self.assertRaisesRegex(TypeError, "launch"):
+            Timed(built={})
 
     def tracer(self, names):
         def trace(call):

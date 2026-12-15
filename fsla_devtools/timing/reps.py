@@ -46,8 +46,6 @@ def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: s
     from .stopwatch import flush_l2, launched_names
 
     trace = trace or launched_names
-    if timed.launch is None:
-        raise ValueError("the entry exposes no launch (`Timed.launch`): it cannot be run under an instrument")
     calls = 0
 
     def one(i: int | None) -> None:

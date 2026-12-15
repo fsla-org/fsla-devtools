@@ -17,7 +17,7 @@ workspace's stamp (the commit, branch, checkout name and uncommitted diff digest
 as `STABLE_GIT_COMMIT`, `STABLE_GIT_BRANCH`, `STABLE_GIT_DIFF_SHA256`, `STABLE_CHECKOUT`; a workspace that stamps none is
 refused), the digest of every file the bundle holds, and its environment. A `timing_entry` is one executor
 (`module:function`, called with a cell's data and the entry's `params`, returning a `fsla_devtools.timing.Timed`: set
-up, call, reset, one stopwatch) in a bundle, on cells named as targets (`cell`, which the environment extension's
+up, launch, reset, one stopwatch) in a bundle, on cells named as targets (`cell`, which the environment extension's
 `cells` tag declares one of for every central cell: its description, never its tensors; the same tag writes
 `cells.bzl`, every cell's fields, so a macro selects cells by their facts). `kind = "clock"` is the in-kernel clock read
 that proves a session's lock. A SESSION is always a [device action](../router/gpu-routing.md#device-actions) (Blake, 2026-11-29: no session runs
@@ -91,7 +91,10 @@ holds outside the allocator, stored at its own label.
 
 <a id="the-stopwatch"></a><a id="stopwatches"></a>THE STOPWATCH (`fsla_devtools/timing/stopwatch.py`; Blake, 2026-12-05: "one
 time path and accept a small us pertub in our host side time"): every entry, kernel or op, is timed one way, named
-`cuda_events+activity+l2_flush` in its `Timed`'s `instrument`. Every timed call runs against a FLUSHED L2 (Blake,
+`cuda_events+activity+l2_flush` in the session's record (`instrument`). AN ENTRY'S `Timed` takes the entry's `launch` (required: the call itself,
+untimed), its `built`, `reset`, `outside_allocator` and the reps' hooks, and never a `call` or an `instrument`: the session program's worker builds the
+timed call from `stopwatch(launch)` for every entry, so no entry can time itself another way, and a `Timed` handed a `call` or an `instrument` is
+refused by its constructor. Every timed call runs against a FLUSHED L2 (Blake,
 2026-12-06: "shouldnt a real launch of the kernel be against a flushed l2"): a buffer twice the card's L2 is written before
 the call, outside its window and its tracing, as standard benchmarking does; a warm L2 between kernels is the op's `:time`
 to show, never a kernel's. Each timed call runs under CUDA activity tracing (torch's profiler,

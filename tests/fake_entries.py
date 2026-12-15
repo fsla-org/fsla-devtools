@@ -1,12 +1,30 @@
 """Timing entry executors for the timing system's tests: fixed elapsed times, a time that names its process, a call
 that reads whether its reset ran exactly once since the call before, a set-up that cannot run (everywhere, or past the
-first process), a call that reports the SM clock it ran at, and a clock reader."""
+first process), a call that reports the SM clock it ran at, and a clock reader. An entry hands `Timed` its launch, as every
+entry does, and the worker times it by the stopwatch: here the stopwatch is replaced, in the worker that imports this module,
+by one whose timed call IS the launch (which returns the fixed times of `both`) and whose instrument is the one the entry
+being set up names (`timed`)."""
 from __future__ import annotations
 
 import os
 import time
 
-from fsla_devtools.timing import Timed
+from fsla_devtools.timing import Timed, stopwatch
+
+_instrument = ["fixed"]
+
+
+def _fake_stopwatch(launch):
+    return launch, _instrument[0]
+
+
+stopwatch.stopwatch = _fake_stopwatch
+
+
+def timed(launch, instrument: str = "fixed", **fields) -> Timed:
+    """An entry's `Timed` over `launch`, the stopwatch of the worker standing in with `instrument`."""
+    _instrument[0] = instrument
+    return Timed(launch=launch, **{"built": {}, **fields})
 
 
 def both(ms: float) -> tuple[float, float, list, list]:
@@ -17,8 +35,7 @@ def both(ms: float) -> tuple[float, float, list, list]:
 
 def fixed(cell, params) -> Timed:
     ms = params["ms"] * cell.tokens
-    return Timed(call=lambda: both(ms), built={"ms": ms, "held": os.environ.get("FSLA_GPU_LOCK_HELD"), "pid": os.getpid()},
-                 instrument="fixed")
+    return timed(lambda: both(ms), "fixed", built={"ms": ms, "held": os.environ.get("FSLA_GPU_LOCK_HELD"), "pid": os.getpid()})
 
 
 def clocked(cell, params) -> Timed:
@@ -31,7 +48,7 @@ def clocked(cell, params) -> Timed:
         state["calls"] += 1
         return (*both(params["ms"]), (ghz, 2.0))
 
-    return Timed(call=call, built={}, instrument="fixed")
+    return timed(call, "fixed", built={})
 
 
 def counted_reset(cell, params) -> Timed:
@@ -49,12 +66,12 @@ def counted_reset(cell, params) -> Timed:
         if params.get("sleep_s"):
             time.sleep(params["sleep_s"])
 
-    return Timed(call=call, built={}, instrument="fixed", reset=reset)
+    return timed(call, "fixed", built={}, reset=reset)
 
 
 def pid(cell, params) -> Timed:
     """A call whose time is its process's id: the processes of a bundle, each told apart by its median."""
-    return Timed(call=lambda: both(float(os.getpid())), built={}, instrument="fixed")
+    return timed(lambda: both(float(os.getpid())), "fixed", built={})
 
 
 def biased(cell, params) -> Timed:
@@ -65,7 +82,7 @@ def biased(cell, params) -> Timed:
             ms = 1.0
     except FileExistsError:
         ms = 2.0
-    return Timed(call=lambda: both(ms), built={"pid": os.getpid()}, instrument="fixed")
+    return timed(lambda: both(ms), "fixed", built={"pid": os.getpid()})
 
 
 def breaks(cell, params) -> Timed:
@@ -73,7 +90,7 @@ def breaks(cell, params) -> Timed:
     def call() -> tuple[float, float, list, list]:
         raise RuntimeError(f"{cell.name}: this launch cannot run here")
 
-    return Timed(call=call, built={}, instrument="fixed")
+    return timed(call, "fixed", built={})
 
 
 def unbuilt(cell, params) -> Timed:
@@ -87,19 +104,18 @@ def once(cell, params) -> Timed:
             pass
     except FileExistsError:
         raise LookupError(f"{cell.name}: built once already") from None
-    return Timed(call=lambda: both(1.0), built={}, instrument="fixed")
+    return timed(lambda: both(1.0), "fixed", built={})
 
 
 def probe(cell, params) -> Timed:
     """What a worker runs under: the locks its session holds (the markers it inherited) and its priority."""
     nice = os.nice(0)
-    return Timed(call=lambda: both(1.0), built={"gpu": os.environ.get("FSLA_GPU_LOCK_HELD"),
-                                          "host": os.environ.get("FSLA_QUIET_HELD"), "nice": nice},
-                 instrument="fixed")
+    return timed(lambda: both(1.0), "fixed", built={"gpu": os.environ.get("FSLA_GPU_LOCK_HELD"),
+                                          "host": os.environ.get("FSLA_QUIET_HELD"), "nice": nice})
 
 
 def other_clock(cell, params) -> Timed:
-    return Timed(call=lambda: both(1.0), built={}, instrument="another")
+    return timed(lambda: both(1.0), "another", built={})
 
 
 def clock() -> float:

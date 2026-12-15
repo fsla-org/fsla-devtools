@@ -44,7 +44,7 @@ environment's interpreter; nothing is timed by an action and nothing outlives th
 
 An entry is an executor (`module:function`) that, called with a cell's data and the entry's `params` in a worker running
 on the bundle's interpreter with the bundle's runfiles as its whole import path, returns a `fsla_devtools.timing.Timed`:
-set up, call, reset. A second form of an entry -- the same call captured once and replayed -- is another executor over
+set up, launch, reset (the timing system times the launch). A second form of an entry -- the same call captured once and replayed -- is another executor over
 the same bundle and cells, declared as its own target, so its label (the member's owner in the record) is never its eager
 twin's.
 """

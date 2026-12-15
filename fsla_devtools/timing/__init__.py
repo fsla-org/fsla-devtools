@@ -2,9 +2,9 @@
 `bazel/defs.bzl`'s `timing_entry` and `exported_entry` targets): a session, each entry's calls spread over the processes
 of its bundle and pooled, and the memory pass.
 
-An ENTRY EXECUTOR, in the bundle, is `executor(cell, params) -> Timed`: `call()` runs one launch and returns its host
-and GPU milliseconds and its kernels' windows, by the stopwatch `instrument` names (`stopwatch.py`); `built` describes
-what it built; `reset()`, when the launch changes
+An ENTRY EXECUTOR, in the bundle, is `executor(cell, params) -> Timed`: `launch()` runs one launch, untimed; the session
+program and the reps runner time it by the stopwatch (`stopwatch.py`), the one way every entry is timed, and no entry
+times itself; `built` describes what it built; `reset()`, when the launch changes
 what the next call reads (a carried state, a decode step), restores ONLY WHAT A CALL CHANGED -- the bytes the launch
 wrote back to what the first call saw, never a fresh draw, build or allocation of the rest -- untimed, run before every
 call that follows a call (never before the first: the set-up is what the first call sees), its time the record's
@@ -29,16 +29,19 @@ def interpreter(root: Path, venv: str) -> str:
 
 @dataclass(frozen=True)
 class Timed:
-    call: Callable[[], tuple[float, float, list, list]]
+    """An entry's set-up: the launch it hands the timing system, and what goes with it. There is no `call` and no
+    instrument to name: the session program and `reps` build the timed call from `stopwatch(launch)`, and a `call` or an
+    `instrument` handed here is refused by the constructor."""
+
+    #: the call itself, untimed: what the stopwatch times and what an instrumented run of the reps runs
+    launch: Callable[[], object]
     built: dict
-    instrument: str
     reset: Callable[[], None] | None = None
     outside_allocator: Callable[[], int] | None = None
-    #: FOR AN INSTRUMENTED RUN OF THE ENTRY'S REPS (`fsla_devtools.timing.reps`, warpline's sessions): the call itself, untimed
-    #: (`call` is the stopwatch over it); what runs once after the warm-up with the reps' count, before the profiler's region
-    #: (a stamped build's rows sized and allocated: no allocation inside the region); what runs before rep `i` (its rows
-    #: bound); what the reps wrote, collected into a directory after them (a stamped build's records)
-    launch: Callable[[], object] | None = None
+    #: FOR AN INSTRUMENTED RUN OF THE ENTRY'S REPS (`fsla_devtools.timing.reps`, warpline's sessions): what runs once after
+    #: the warm-up with the reps' count, before the profiler's region (a stamped build's rows sized and allocated: no
+    #: allocation inside the region); what runs before rep `i` (its rows bound); what the reps wrote, collected into a
+    #: directory after them (a stamped build's records)
     ready: Callable[[int], None] | None = None
     prepare: Callable[[int], None] | None = None
     collect: Callable[[str], None] | None = None

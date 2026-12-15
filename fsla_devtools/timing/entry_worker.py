@@ -70,11 +70,20 @@ def _release() -> None:
         torch.cuda.empty_cache()
 
 
+def _timer(timed):
+    """The timed call and its instrument's name, from the entry's launch by the stopwatch: the one way an entry is timed."""
+    from . import stopwatch
+
+    return stopwatch.stopwatch(timed.launch)
+
+
 def _memory(timed, calls: int, before: int) -> dict:
     import torch
 
+    call, _ = _timer(timed)
+
     #: the first call sees the set-up itself; every later call follows one, so its reset restores what that one changed
-    timed.call()
+    call()
     torch.cuda.synchronize()
     #: THE LAUNCH'S RESERVATION, NOT THE DRAW'S: the caching allocator keeps every block the entry's build touched
     #: (a cell drawn in fp64 on the device is gigabytes it never needs again), and a reset alone starts the peak at
@@ -84,7 +93,7 @@ def _memory(timed, calls: int, before: int) -> dict:
     for _ in range(calls):
         if timed.reset:
             timed.reset()
-        timed.call()
+        call()
     torch.cuda.synchronize()
     return {"peak_allocated_bytes": torch.cuda.max_memory_allocated(), "peak_reserved_bytes": torch.cuda.max_memory_reserved(),
             "allocated_after_bytes": torch.cuda.memory_allocated(), "allocated_before_build_bytes": before,
@@ -96,7 +105,7 @@ def serve() -> None:
     replies = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    live: dict[str, object] = {}
+    live: dict[str, tuple[object, object]] = {}
     #: the members a call has run on since their set-up: the ones whose next call follows a reset
     called: set[str] = set()
     for line in sys.stdin:
@@ -115,15 +124,16 @@ def serve() -> None:
                 except Exception:  # noqa: BLE001 -- the entry's domain failure
                     reply = {"failed": traceback.format_exc()[-3000:]}
                 else:
-                    live[request["id"]] = timed
+                    call, instrument = _timer(timed)
+                    live[request["id"]] = (timed, call)
                     called.discard(request["id"])
                     #: the build's own blocks back to the device (a cell drawn in fp64 is gigabytes the entry never
                     #: reads again): a session holds every member set up at once, and only what each keeps is live
                     _release()
-                    reply = {"ready": {"built": timed.built, "instrument": timed.instrument, "draw": draw_digest(),
+                    reply = {"ready": {"built": timed.built, "instrument": instrument, "draw": draw_digest(),
                                        "loaded": _loaded(request.get("binds", ()))}}
             elif op == "call":
-                timed = live[request["id"]]
+                timed, call = live[request["id"]]
                 try:
                     reset_s = 0.0
                     if timed.reset and request["id"] in called:
@@ -131,7 +141,7 @@ def serve() -> None:
                         timed.reset()
                         reset_s = time.perf_counter() - began
                     called.add(request["id"])
-                    took = timed.call()
+                    took = call()
                     host_ms, gpu_ms, ran, ops = took[:4]
                     #: the SM clock the call ran at (the stopwatch's stamps), and the card's default it is judged against
                     ghz, default_ghz = took[4] if len(took) > 4 else (None, None)
