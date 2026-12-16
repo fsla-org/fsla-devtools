@@ -18,7 +18,7 @@
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "4e5115e7cac6f3e2", "target": "docs/specs/router/router.md#the-reach-table"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "8210722c1903bc63", "target": "docs/specs/router/router.md#the-restart"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "c2b7f25be2083cba", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "a7076440cef7", "reviewed": true, "sha256": "b422db7f763bb32c", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "7c72ab658f9e", "reviewed": true, "sha256": "", "target": "fsla_devtools/agent/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/__init__.py"}
