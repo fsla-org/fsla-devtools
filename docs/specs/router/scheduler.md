@@ -43,8 +43,9 @@ the placer records the plan in its memory (`Placer.plans`), each need set with t
 of their platforms offers every need, the one capability match, `fsla_devtools.needs.unmet`), and logs a `schedule`
 row in the journal (the `plans` table of the router's database, `router/router.db`). The query is loading alone, no analysis: on fsla's `//...` (97 rows) it took 0.24 to
 0.58 s with the server warm and 3 to 4 s cold, loading the build's own then skipped (a cold query then analysis 18.9 s,
-analysis alone 23.7 s). A query past `plan.PLAN_SECS` (60 s), one that fails, a command that names no pattern it reads,
-or a placer that predates the scheduler (it answers `no op`) leaves the command with no plan, as before. A rc file's
+analysis alone 23.7 s). A query past `plan.PLAN_SECS` (60 s), one that fails, or a command that names no pattern it
+reads leaves the command with no plan, as before; a plan sent that the placer does not admit refuses the command
+([the plan checked whole](#the-whole-plan)). A rc file's
 test filters are not read, so they count more steps than run; where that is so, a box is kept to the command's end.
 THE SAME QUERY TELLS A COMMAND THAT NAMES ITS DEVICE WORK (`plan.device_work`): before a build, test or run that does not
 pass `--gpu_work`, where every positive pattern names a target (no wildcard; a run's target, its first), the front door
@@ -104,6 +105,15 @@ OWN PLAN HOLDS -- each set's laid steps are kept to its steps not done as the pl
 with its `plan_end`. Steps then place as they arrive, each priced by the increase it makes. A plan sent with no
 timeouts (a front door before them), and a command with no plan, are checked step by step, as before; a test's shards
 and reruns past its one planned step are steps beyond the plan, checked as they arrive.
+A COMMAND RUNS ONLY ON ITS PLAN'S ADMISSION (2026-12-15: the router ran an older commit than the front door -- its
+code is the machine config's `machine.devtools`, never the front door's -- recorded a command's plan of 21 oracle
+batches unchecked, started a B200 box for the first and refused the 15th for money, the box up for nothing). A plan
+checked whole that fits is answered, and logged in its `schedule` record, `admitted`; a plan recorded unchecked (sent
+with no timeouts) is not. The front door runs the command only on `admitted`: an answer with neither it nor `whole`
+-- a router whose code predates the check (it answers `planned` alone), a placer that does not know the op or does not
+answer -- refuses the command before Bazel runs it (`plan.unadmitted`, `plan.Refused`, exit 2), naming the router's
+code: "this command runs nothing, before any box starts: the router did not check its plan whole (it recorded the
+plan unchecked: its code (fsla-devtools <commit>, the machine config's `machine.devtools`) predates the check) ...".
 
 <a id="the-batch"></a>**The batch** (`Placer._batch`; Blake, 2026-12-09: "we hold gpu work until all possible cpu work is
 done, bsically batching as much gpu work as possible"). A first attempt of a planned command's GPU step that would start

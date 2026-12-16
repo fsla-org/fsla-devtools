@@ -127,7 +127,7 @@ class Begin(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.asked: list[dict] = []
-        self.answers = {"probe": {"boxes": True}, "schedule": {"planned": 3}}
+        self.answers = {"probe": {"boxes": True}, "schedule": {"planned": 3, "admitted": True}}
 
     def ask(self, request):
         self.asked.append(request)
@@ -158,18 +158,35 @@ class Begin(unittest.TestCase):
             self.begin(["//..."])
         self.assertIn("needs $13.06", str(refused.exception))
 
+    def test_a_plan_the_router_does_not_admit_refuses_the_command(self):
+        """A COMMAND RUNS ONLY ON ITS PLAN'S ADMISSION. 2026-12-15: the router ran an older commit than the front door
+        (the machine config's `machine.devtools`), recorded a command's plan of 21 oracle batches unchecked, started a
+        B200 box for its first and refused its 15th for money. Its answer -- `planned` and no `admitted` -- refuses the
+        command before Bazel runs it, naming the router's code; so does a placer that does not know the op or does not
+        answer."""
+        self.answers["schedule"] = {"planned": 21, "served": {"sm_100a": ["NEBIUS-B200_3"]}}
+        with mock.patch("fsla_devtools.services.pinned", lambda: "4a2a1076ebea5c5c1c65b966fb5e258c83daf607"), \
+                self.assertRaises(plan.Refused) as refused:
+            self.begin(["//..."])
+        self.assertIn("runs nothing, before any box starts: the router did not check its plan whole (it recorded the "
+                      "plan unchecked: its code (fsla-devtools 4a2a1076ebea, the machine config's `machine.devtools`) "
+                      "predates the check)", str(refused.exception))
+        for answer in ({"refused": "the placer has no op 'schedule'"}, {"refused": "no placer answered: timed out"}):
+            self.answers["schedule"] = answer
+            with self.assertRaises(plan.Refused) as refused:
+                self.begin(["//..."])
+            self.assertIn(f"(it answered {answer['refused']})", str(refused.exception))
+
     def test_a_command_that_names_its_own_protocol_file_has_it_read_and_kept(self):
         planned = self.begin(["//...", f"{plan.BEP_FLAG}=out/bep.json"])
         self.assertEqual((planned.flags, planned.bep), ([], Path(self.tmp.name) / "out/bep.json"))
 
-    def test_no_plan_where_no_box_serves_nor_a_step_needs_one_nor_the_router_knows_the_op(self):
+    def test_no_plan_where_no_box_serves_nor_a_step_needs_one(self):
         self.answers["probe"] = {"boxes": False}
         self.assertIsNone(self.begin(["//..."]))
         self.assertEqual(len(self.asked), 1)
         self.answers["probe"] = {"boxes": True}
         self.assertIsNone(self.begin(["//..."], rows=""))
-        self.answers["schedule"] = {"refused": "the placer has no op 'schedule'"}
-        self.assertIsNone(self.begin(["//..."]))
 
     def test_a_run_whose_target_needs_a_device_is_refused_by_the_scheduler(self):
         answers = iter([{"refused": "`bazel run` starts //x:y on the terminal, which offers no capability"},

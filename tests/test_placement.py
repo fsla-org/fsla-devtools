@@ -1606,14 +1606,15 @@ class WholePlan(_Placement):
         #: each step held to its whole timeout, the start once: what refused the 17th
         self.assertGreater(sum(self.cost(t) for t in self.BATCHES) + self.cost(start), 9.78)
         answer = self.schedule(self.BATCHES)
-        self.assertEqual(answer["planned"], 21)
+        #: admitted: its front door runs the command on nothing less (`plan.begin`)
+        self.assertEqual((answer["planned"], answer["admitted"]), (21, True))
         #: laid on the box's four slots: at most (the slot-seconds less the longest)/4 + the longest, and its start
         laid = self.pool("nebius").account.planned[self.COMMAND]
         self.assertEqual(len(laid), 21)
         self.assertAlmostEqual(self.pool("nebius").account.holding(),
                                self.cost((sum(self.BATCHES) - 780) / 4 + 780 + start), places=3)
         record = [r for r in Scheduler.log(self) if r["op"] == "schedule"][-1]
-        self.assertEqual(record["laid"]["sm_90a"]["unit"], "NEBIUS_1")
+        self.assertEqual((record["laid"]["sm_90a"]["unit"], record["admitted"]), ("NEBIUS_1", True))
         self.assertEqual(self.started, [])
         #: every step places as it arrives, none refused, the first starting the box
         for n, timeout in enumerate(self.BATCHES):
@@ -1638,7 +1639,11 @@ class WholePlan(_Placement):
 
     def test_a_plan_with_no_timeouts_is_checked_step_by_step_as_before(self):
         self.room(2.0)
-        self.assertEqual(self.schedule(None)["planned"], 21)
+        answer = self.schedule(None)
+        #: recorded unchecked: never `admitted`, in its answer nor in its record
+        self.assertEqual(answer["planned"], 21)
+        self.assertNotIn("admitted", answer)
+        self.assertNotIn("admitted", [r for r in Scheduler.log(self) if r["op"] == "schedule"][-1])
         self.assertEqual(self.pool("nebius").account.planned, {})
         placed = [self.batch(n, t) for n, t in enumerate(self.BATCHES)]
         #: each step's own increase held to the room: the first ones place, a later one is refused

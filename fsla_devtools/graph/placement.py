@@ -1103,9 +1103,12 @@ class Placer:
             return {"refused": refused, "whole": True}
         self.plans[command] = plan
         self._tell(CommandPlanned(command, plan.pid, dict(steps), {s: list(plan.served[s]) for s in steps}))
+        #: `admitted`: the plan was checked whole and fits; a front door runs its command on nothing less
+        #: (`plan.begin`). A plan with no timeouts (a front door before them) is recorded unchecked, without it
+        admitted = {"admitted": True} if isinstance(request.get("timeouts"), dict) else {}
         self._log("schedule", {"command": command, "pid": plan.pid, "jobs": plan.jobs, "batch_bound": plan.batch_bound(),
-                               "gpu": gpu, **({"laid": laid} if laid else {})})
-        return {"planned": sum(steps.values()), "served": plan.served}
+                               "gpu": gpu, **admitted, **({"laid": laid} if laid else {})})
+        return {"planned": sum(steps.values()), "served": plan.served, **admitted}
 
     def _desk_serves(self, need_set: str) -> bool:
         """Whether a card of the desk serves the need set (`router.card_serves`): its steps may run there, at no money."""

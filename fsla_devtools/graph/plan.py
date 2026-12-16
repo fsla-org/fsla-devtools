@@ -7,7 +7,10 @@ need set with their count, and how many of them are device actions (`placement.P
 each planned target done in its Build Event Protocol (a test's `testSummary`, cached runs among them; a device action's
 target's `targetCompleted`), the front door settles it with the placer (`Settler`); the placer settles a planned device
 action itself when it sees it end, a device action that is no requested target among them, which Bazel reports no
-completion of (`placement.Plan.done`); at the command's end the front door lets the plan go. Before a `bazel run` it
+completion of (`placement.Plan.done`); at the command's end the front door lets the plan go. The placer checks the plan
+whole before Bazel runs it (`placement.Placer._admit_plan`): a command runs only where it answers that the plan fits
+(`admitted`); refused whole, or not admitted -- a router whose code predates the check, or no placer answering -- the
+command runs nothing, before any box starts (`Refused`). Before a `bazel run` it
 sends the run target's own needs, which the terminal never meets (`fsla_devtools.needs.TERMINAL`): the placer refuses the
 run. A command is planned only where it asks for GPU work (the front door's `--gpu_work`, or a command naming its
 device work, `device_work`, whose rows the plan reuses): every other command serves no GPU platform, and runs no GPU
@@ -369,12 +372,28 @@ class Planned:
                 self.bep.unlink()
 
 
+def unadmitted(answer: dict) -> str:
+    """Why a command whose plan the router did not admit runs nothing: the router's answer to its plan (`answer`) says
+    neither that it checked it whole and it fits (`admitted`) nor that it does not fit (`whole`) -- the router's code
+    predates the check and recorded the plan unchecked, or no placer answered -- naming the router's code (the machine
+    config's `machine.devtools`) and what moves it."""
+    from fsla_devtools import services
+
+    owner = services.pinned()
+    code = f"fsla-devtools {owner[:12]}, the machine config's `machine.devtools`" if owner else "the code that started it"
+    got = (f"it recorded the plan unchecked: its code ({code}) predates the check" if "planned" in answer
+           else f"it answered {answer.get('refused') or answer}")
+    return (f"this command runs nothing, before any box starts: the router did not check its plan whole ({got}), and a "
+            "box it started for one step could stay up for a later step it refuses for money; the command runs once "
+            "the router checks a plan whole (`machine.devtools` naming a commit that does, which restarts it)")
+
+
 def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, workspace: Path,
           rows: list[Step] | None = None) -> Planned | None:
     """THE PLAN of a build or test that asks for GPU work (the module's docstring), recorded with the router's placer, or
     None where there is none to make: no box among the router's executors, no pattern read, a query that failed, no GPU
-    step, a router that predates the scheduler. `rows`: the query's rows where the front door has read them already
-    (`device_work`)."""
+    step. `rows`: the query's rows where the front door has read them already (`device_work`). A plan the router refuses
+    whole, or does not admit (`unadmitted`), refuses the command (`Refused`)."""
     from fsla_devtools import config
 
     if not _ask({"op": "schedule", "probe": True}).get("boxes"):
@@ -393,9 +412,12 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
                    "timeouts": timeouts(steps, rest)})
     if answer.get("whole"):
         #: THE PLAN CHECKED WHOLE (`placement.Placer._admit_plan`): the router refuses the command before any box starts
-        raise Refused(str(answer.get("refused") or "the router refused the command's plan"))
-    if "planned" not in answer:
-        return None
+        raise Refused("the router refuses this command before any box starts: "
+                      + str(answer.get("refused") or "the router refused the command's plan"))
+    if not answer.get("admitted"):
+        #: A COMMAND RUNS ONLY ON ITS PLAN'S ADMISSION: a router that did not check it whole would start a box for its
+        #: first step and could refuse a later one for money, the box up for nothing
+        raise Refused(unadmitted(answer))
     given = _value(rest, BEP_FLAG)
     if given:
         return Planned(ident, steps, Path(given) if Path(given).is_absolute() else workspace / given, False)
@@ -406,4 +428,4 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
 
 __all__ = ["BEP_FLAG", "DEFAULT_SECS", "DEVICE_GROUP", "PLAN_SECS", "SIZE_TIMEOUTS", "TEST_GROUP", "TEST_TIMEOUTS", "Planned",
            "Refused", "Settler", "Step", "begin", "check_run", "counts", "device_work", "expression", "parse", "patterns",
-           "query", "select", "step_secs", "timeouts"]
+           "query", "select", "step_secs", "timeouts", "unadmitted"]
