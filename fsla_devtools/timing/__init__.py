@@ -3,10 +3,13 @@
 of its bundle and pooled, and the memory pass.
 
 An ENTRY EXECUTOR, in the bundle, is `executor(cell, params) -> Timed`: `launch()` runs one launch, untimed; the session
-program and the reps runner time it by the stopwatch (`stopwatch.py`), the one way every entry is timed, and no entry
-times itself; `built` describes what it built; `reset()`, when the launch changes
+program times it by the stopwatch (`stopwatch.py`: the launch captured once into a CUDA graph at set-up, each timed call
+one replay), the one way every entry is timed, and no entry times itself -- so a launch must be capturable: no
+synchronize and no host read of device memory inside it, its work on the stream it is called on (or forked from it and
+joined back); `built` describes what it built; `reset()`, when the launch changes
 what the next call reads (a carried state, a decode step), restores ONLY WHAT A CALL CHANGED -- the bytes the launch
-wrote back to what the first call saw, never a fresh draw, build or allocation of the rest -- untimed, run before every
+wrote back to what the first call saw, IN PLACE (a replay reads and writes the addresses its capture saw), never a fresh
+draw, build or allocation of the rest -- untimed, run before every
 call that follows a call (never before the first: the set-up is what the first call sees), its time the record's
 `reset` share; `outside_allocator()` returns device bytes its framework's allocator does not see. Every call does the
 same work on the same data. An entry that cannot set up (a kernel this binary lacks) or that fails a call is a DOMAIN
@@ -32,7 +35,7 @@ def interpreter(root: Path, venv: str) -> str:
 @dataclass(frozen=True)
 class Timed:
     """An entry's set-up: the launch it hands the timing system, and what goes with it. There is no `call` and no
-    instrument to name: the session program and `reps` build the timed call from `stopwatch(launch)`, and a `call` or an
+    instrument to name: the session program builds the timed call from `stopwatch(launch, reset)`, and a `call` or an
     `instrument` handed here is refused by the constructor."""
 
     #: the call itself, untimed: what the stopwatch times and what an instrumented run of the reps runs

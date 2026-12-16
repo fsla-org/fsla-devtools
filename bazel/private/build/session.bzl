@@ -54,6 +54,8 @@ def _session_program_impl(ctx):
         return _session_target(ctx, fields, ctx.attr.entries, "device_session")
     if ctx.attr.processes_per_bundle < 1:
         fail("%s: processes_per_bundle is at least 1, got %d" % (session, ctx.attr.processes_per_bundle))
+    if ctx.attr.trace not in ([], ["cuda"]):
+        fail("%s: trace is [] or [\"cuda\"], got %s" % (session, ctx.attr.trace))
     if ctx.attr.clock and ctx.attr.clock[TimingEntryInfo].kind != "clock":
         fail("%s: %s is not a clock reader" % (session, ctx.attr.clock.label))
     return _session_target(ctx, {
@@ -92,8 +94,8 @@ _session_program = rule(
         "warmup": attr.int(default = 10, doc = "calls of each member discarded first; at least the program's floor"),
         "processes_per_bundle": attr.int(default = 1, doc = "the processes of each bundle an entry's calls are spread over"),
         "trace": attr.string_list(
-            default = ["cuda"],
-            doc = "what a timed call traces: nothing, the kernels, or the kernels and the host",
+            doc = "what is traced: nothing (the default), or `[\"cuda\"]`, each timed replay's kernels from a separate " +
+                  "traced replay outside its window",
         ),
         "memory": attr.bool(),
         "calls": attr.int(default = 5),

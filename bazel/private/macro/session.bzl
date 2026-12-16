@@ -124,10 +124,10 @@ device_session = macro(
     and its inputs, outputs and cache key do not move with the keys. The record and the measured sample take the macro's
     `visibility`.
 
-    `trace` (Blake, 2026-12-05): what each timed call traces (fsla_devtools/timing/stopwatch.py): `["cuda"]`, the
-    kernels' windows, by default; `["cuda", "cpu"]` adds the host's operations' windows, at more host-time overhead;
-    `[]` traces nothing, the end-to-end time alone with no tracing cost (no GPU time, no breakdown): what a comparison
-    reports.""",
+    `trace` (Blake, 2026-12-15: tracing off by default, the breakdown opt-in): every timed call is one replay of the
+    entry's captured call (fsla_devtools/timing/stopwatch.py), its GPU time the record's; `[]`, the default, traces
+    nothing; `["cuda"]` adds each member's per-kernel breakdown, from a separate replay under activity tracing after
+    each timed one and outside its window, so tracing adds nothing to the time.""",
     implementation = _device_session_impl,
     attrs = {
         "entries": attr.label_list(configurable = False, doc = "the timing entries the session measures (or `members`, one of the two)"),
@@ -148,7 +148,8 @@ device_session = macro(
         "clock_mhz": attr.int(configurable = False, doc = "the clock level its worker locks, MHz; 0 the card's default"),
         "actions": attr.int(default = 1, configurable = False, doc = "the independent actions the rounds are split over"),
         "split_store": attr.bool(configurable = False, doc = "one action that prints, the store its own target"),
-        "trace": attr.string_list(default = ["cuda"], configurable = False, doc = "what each timed call traces"),
+        "trace": attr.string_list(configurable = False, doc = "`[\"cuda\"]`: the per-kernel breakdown, from separate " +
+                                                              "traced replays; `[]`, the default, nothing"),
         "requires": attr.label_list(allow_files = True, doc = "files the store step requires built"),
         "tags": attr.string_list(configurable = False),
         "python_headers": attr.label(providers = [CcInfo], doc = "the pinned interpreter's headers (a `cc_library`), for a session whose entries JIT " +

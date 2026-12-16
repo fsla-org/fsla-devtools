@@ -1,42 +1,47 @@
-"""THE STOPWATCH a timing entry's executor times its call with (docs/specs/measurement/timing.md#the-stopwatch): one path for
-every entry, kernel or op (Blake, 2026-12-05: "one time path and accept a small us pertub in our host side time"). Each timed
-call runs under CUDA activity tracing (CUPTI, through torch's profiler) and gives two times, in milliseconds:
+"""THE STOPWATCH a timing entry's call is timed with (docs/specs/measurement/timing.md#the-stopwatch): one path for every
+entry, kernel or op, and no parameter (Blake, 2026-12-15: "We should be using gpu time obviously, graph capture is the
+standard"). Its time is the GPU TIME of one replay of the call captured into a CUDA graph, in milliseconds.
 
-- HOST: two CUDA events around the call on the current stream. Where the host issues the call slower than the device runs
-  it, the device waits inside the span and the time holds that wait: the call as a caller pays it, plus what the tracing
-  adds to each of the call's runtime calls (about 32 us on the planning launch's call, half of its own host work;
-  accepted, Blake 2026-12-05: "dont we only care about gpu time anyway").
-- GPU: the time the device ran the call's kernels, from the activity records' device timestamps: the union of the kernels'
-  spans, so overlapping kernels count once and the device's idle time between them, waiting on the host, not at all.
-- THE WARM LAUNCH: the tracer sets itself up at a session's first launch, a few hundred microseconds; one launch inside the
-  tracing, finished before the window opens, takes it out of the host time, and is dropped from the records.
-- THE BREAKDOWN: the call's host window is [0, host]; the end event fires as the last kernel ends, so each kernel's
-  window, from its device timestamps, is placed in it with the latest kernel end at `host`. Where no kernel runs inside the
-  window, the device waits on the host; where two run at once, they overlap.
-
-WHAT IS TRACED is the session's choice (`TRACE`, from `device_session(trace = ...)`; Blake, 2026-12-05): the kernels only, by
-default; or the kernels and the host's operations (`cpu`): each top-level host operation's window (an operator, a runtime
-call) placed in the same window, which says what the host did while the device waited, at more host-time overhead; or
-NOTHING (`[]`): the two events alone, the end-to-end time with no tracing cost and no GPU time or breakdown -- what a
-comparison against another kernel or library reports.
-
-Every timed call runs against a FLUSHED L2 (`flush_l2`, before the call, outside its window and its tracing), and after its
-end event the device is drained and timed (`drained`): work the call left running on another stream is the session's to judge
-(docs/specs/measurement/timing.md#isolation).
-
-A call that launches no kernel has no GPU time, refused named.
+- SET-UP, untimed (`Replay`): the entry's launch is called `WARMUP_FLOOR` times eagerly on the current stream, each after
+  the entry's reset where a call ran before it (each wrapped by the worker's `around`, which reads what the eager call
+  did to the process: the members kept apart), so every library's first-call work (a JIT, an autotune, a lazy
+  allocation) is done; the reset then puts the set-up back; and the launch is CAPTURED once into one `torch.cuda.CUDAGraph`
+  (its own memory pool, torch's default). A call the capture refuses -- a synchronize, a host read of device memory, a
+  copy from pageable host memory, work forked to another stream and never joined, any other capture error -- fails, its
+  reason named (`uncapturable`); so does a capture that holds no work. Nothing is ever timed another way. Programmatic
+  dependent launch edges are kept by the capture (CUDA 12.3 and later).
+- THE TIMED CALL (`Replay.__call__`): the card's L2 flushed (`flush_l2`), the SM clock's first stamp, a CUDA event, ONE
+  `graph.replay()`, a CUDA event, the second stamp, all on the current stream -- the flush and the stamps outside the two
+  events. The call's time is the events' span: the device's from the replay's start to its end, the gaps between its
+  kernels included. After the window the device is drained and timed (`drained`): work left running elsewhere is the
+  session's to judge (docs/specs/measurement/timing.md#isolation).
+- THE BREAKDOWN, only where the session traces (`Replay.traced`): ANOTHER replay, after the timed one and outside its
+  window, under CUDA activity tracing (CUPTI through torch's profiler): each kernel's device window placed in that replay's
+  own event span [0, span], its latest kernel end at the span's end. The tracing never touches a timed replay, so it adds
+  nothing to the time.
 """
 from __future__ import annotations
 
+import ctypes
 from collections.abc import Callable
 
-#: the stopwatch's instrument, as the session records it: every timed call against a flushed L2
-INSTRUMENT = "cuda_events+activity+l2_flush"
+#: the stopwatch's instrument, as the session records it: every timed call one replay of the captured call, against a
+#: flushed L2
+INSTRUMENT = "cuda_graph_replay+l2_flush"
+#: the eager calls of each entry before its capture (the first builds' schedules, a JIT, an autotune and the caches done
+#: outside the graph), and the floor of a session's warm-up replays (`fsla_devtools.timing.session.check_shape`)
+WARMUP_FLOOR = 10
 #: THE L2 FLUSH (Blake, 2026-12-06: "shouldnt a real launch of the kernel be against a flushed l2"): a buffer this many times
-#: the card's L2 is written before every timed call, outside its window and its tracing, so no call reads what the one before
-#: it left in L2 -- as standard benchmarking does
+#: the card's L2 is written before every timed call, outside its window, so no call reads what the one before it left in L2
+#: -- as standard benchmarking does
 FLUSH_TIMES_L2 = 2
+#: what a session may trace (`device_session(trace = ...)`): nothing (`[]`, the default) or the kernels of a separate replay
+TRACES = ("cuda",)
 _scrub = {}
+
+
+class StopwatchError(RuntimeError):
+    """A call the stopwatch cannot time, in words."""
 
 
 def flush_l2() -> None:
@@ -51,41 +56,49 @@ def flush_l2() -> None:
     torch.cuda.synchronize()
 
 
-#: THE WARM LAUNCH'S KERNEL by its name (torch's `_sleep`): dropped by name, never by position -- the tracer's set-up can miss
-#: the session's first launch, and then the first kernel it records is the call's own
+#: WHY A CAPTURE FAILS, by what the first error of the capture says (CUDA's error and torch's own refusals)
+_WHY = (
+    (("operation not permitted when stream is capturing", "cudaErrorStreamCaptureUnsupported"),
+     "a synchronize or a host read of device memory (`.item()`, `.tolist()`, `.cpu()`, a data-dependent shape) during the "
+     "call"),
+    (("Cannot copy between CPU and CUDA tensors during CUDA graph capture",),
+     "a copy from pageable host memory during the call"),
+    (("cudaErrorStreamCaptureImplicit", "dependency created on uncaptured work in another stream"),
+     "a launch on the legacy default stream, or a wait on work outside the capture, during the call"),
+    (("cudaErrorStreamCaptureUnjoined", "capture sequence contains a fork that was not joined"),
+     "work forked to another stream during the call and never joined back"),
+    (("out of memory", "cudaMalloc"), "an allocation during the call the capture's memory pool cannot serve"),
+)
+
+
+def uncapturable(error: BaseException) -> str:
+    """Why a call could not be captured, in words: the first error of the capture (a failed capture raises again at its end;
+    the error it raised during the call is the cause) and where the call raised it."""
+    import traceback
+
+    first = error
+    while first.__context__ is not None:
+        first = first.__context__
+    text = " ".join(str(first).split())
+    why = next((reason for marks, reason in _WHY if any(mark in text for mark in marks)), "a capture error")
+    frames = [f for f in traceback.extract_tb(first.__traceback__) if "/torch/" not in f.filename]
+    at = f" at {frames[-1].filename}:{frames[-1].lineno} ({frames[-1].name})" if frames else ""
+    return f"the call cannot be captured into a CUDA graph -- {why}: {type(first).__name__}: {text[:600]}{at}"
+
+
+def _nodes(graph) -> int:
+    """The nodes of a captured graph (its kernels, copies and fills), through the driver: none is a capture of no work."""
+    cuda = ctypes.CDLL("libcuda.so.1")
+    count = ctypes.c_size_t(0)
+    status = cuda.cuGraphGetNodes(ctypes.c_void_p(graph.raw_cuda_graph()), None, ctypes.byref(count))
+    if status:
+        raise StopwatchError(f"the captured graph's nodes cannot be read (cuGraphGetNodes: CUresult {status})")
+    return count.value
+
+
+#: THE WARM LAUNCH'S KERNEL by its name (torch's `_sleep`): the tracer sets itself up at its first launch, and one launch of
+#: it, finished before the traced window, takes that set-up out of the window; dropped by name, never by position
 WARM = "spin_kernel"
-#: the variable the session tells its workers what to trace in (`cuda`, or `cuda,cpu`)
-TRACE = "FSLA_TIMING_TRACE"
-#: what may be traced: the kernels always, the host's operations by choice
-TRACES = ("cuda", "cpu")
-
-
-def traced() -> tuple[str, ...]:
-    """What the session asked to trace (`TRACE`): the kernels where it is unset, nothing where it is empty; refused where it
-    names another, or the host without the kernels."""
-    import os
-
-    asked = tuple(t for t in os.environ.get(TRACE, "cuda").split(",") if t)
-    if (asked and "cuda" not in asked) or set(asked) - set(TRACES):
-        raise StopwatchError(f"{TRACE}={','.join(asked)!r}: a session traces nothing, `cuda`, or `cuda` and `cpu`")
-    return asked
-
-
-class StopwatchError(RuntimeError):
-    """A call the stopwatch cannot time, in words."""
-
-
-def busy(spans: list[tuple[float, float]]) -> float:
-    """The union of `spans` (start, end), its length: the time something in them ran."""
-    total, reach = 0.0, None
-    for start, end in sorted(spans):
-        if reach is None or start > reach:
-            total += end - start
-            reach = end
-        elif end > reach:
-            total += end - reach
-            reach = end
-    return total
 
 
 def kernels(events) -> list[tuple[str, float, float]]:
@@ -104,19 +117,19 @@ def launched(events) -> list[tuple[str, float, float]]:
     return [k for k in kernels(events) if WARM not in k[0] and sm_clock.KERNEL not in k[0]]
 
 
-def profiling(trace: tuple[str, ...]):
-    """The activity tracer a session's call runs under: the kernels and, where `trace` holds `cpu`, the host's operations."""
+def profiling():
+    """The activity tracer: the device's kernels."""
     from torch.profiler import ProfilerActivity, profile
 
-    return profile(activities=[ProfilerActivity.CUDA] + ([ProfilerActivity.CPU] if "cpu" in trace else []))
+    return profile(activities=[ProfilerActivity.CUDA])
 
 
 def launched_names(call: Callable[[], object]) -> list[str]:
     """The names of the kernels one `call` launches, in the order they start, under the same activity tracing and warm launch
-    as `Traced` (the name as torch's tracing gives it: the demangled one, `void ns::k<Build{900}, 2>(Args)`)."""
+    as the breakdown's (the name as torch's tracing gives it: the demangled one, `void ns::k<Build{900}, 2>(Args)`)."""
     import torch
 
-    with profiling(()) as prof:
+    with profiling() as prof:
         torch.cuda._sleep(1)
         torch.cuda.synchronize()
         call()
@@ -124,24 +137,28 @@ def launched_names(call: Callable[[], object]) -> list[str]:
     return [name for name, _, _ in launched(prof.events())]
 
 
-def host_ops(events) -> list[tuple[str, float, float]]:
-    """The host's top-level operations among a profile's events (an operator or a runtime call no other contains): (name,
-    start, end, microseconds), in the order they start."""
-    from torch.autograd import DeviceType
-
-    return sorted(((e.name, e.time_range.start, e.time_range.end) for e in events
-                   if e.device_type == DeviceType.CPU and getattr(e, "cpu_parent", None) is None), key=lambda k: k[1])
+def busy(spans: list[tuple[float, float]]) -> float:
+    """The union of `spans` (start, end), its length: the time something in them ran."""
+    total, reach = 0.0, None
+    for start, end in sorted(spans):
+        if reach is None or start > reach:
+            total += end - start
+            reach = end
+        elif end > reach:
+            total += end - reach
+            reach = end
+    return total
 
 
 def placed(windows: list[tuple[str, float, float]], shift: float) -> list[tuple[str, float, float]]:
-    """`windows` moved by `shift` microseconds into the call's host window."""
+    """`windows` moved by `shift` microseconds into the replay's span."""
     return [(name, start + shift, end + shift) for name, start, end in windows]
 
 
 def drained() -> float:
-    """WORK AFTER RETURN: once the current stream has run all that was issued to it (the call, its end event, the clock's
-    stamp: an event recorded after them and waited for), the seconds a device synchronize still takes -- the time work on
-    another stream ran past the call's end, an idle device's synchronize beside it."""
+    """WORK AFTER RETURN: once the current stream has run all that was issued to it (an event recorded after it and waited
+    for), the seconds a device synchronize still takes -- the time work on another stream ran past the call's end, an idle
+    device's synchronize beside it."""
     import time
 
     import torch
@@ -154,16 +171,43 @@ def drained() -> float:
     return time.perf_counter() - began
 
 
-class Traced:
-    """`call` timed under activity tracing: each timed call returns (host ms, GPU ms, its kernels' windows and, where the
-    session traces the host, its host operations' windows, both in [0, host] microseconds, the SM clock it ran at
-    beside the card's default, GHz: `sm_clock`'s stamps launched before and after the window, outside it, as NVBench
-    measures a trial's clock, and the seconds the device ran past the call's end, `drained`, after the window)."""
+class Replay:
+    """An entry's call, warmed and captured at construction (the module's SET-UP), each call one timed replay.
 
-    def __init__(self, call: Callable[[], object]):
-        self.call, self.trace = call, traced()
+    `around(launch)` runs each eager warm-up call (the worker's reads of what it did to the process); the capture itself
+    runs `launch` bare. A CUDA graph holds raw device addresses, never the tensors behind them: the replay holds `launch`,
+    and so everything the call holds, for as long as the graph can run; a reset that restores what a call changed writes
+    those same tensors in place."""
 
-    def __call__(self) -> tuple[float, float | None, list, list, tuple[float | None, float], float]:
+    def __init__(self, launch: Callable[[], object], reset: Callable[[], None] | None = None,
+                 around: Callable[[Callable[[], object]], object] | None = None):
+        import torch
+
+        self.launch = launch
+        for i in range(WARMUP_FLOOR):
+            if reset and i:
+                reset()
+            (around or (lambda f: f()))(launch)
+        if reset:
+            reset()
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph(keep_graph=True)
+        try:
+            with torch.cuda.graph(graph):
+                launch()
+        except Exception as e:  # noqa: BLE001 -- every capture error is the call's, named
+            raise StopwatchError(uncapturable(e)) from e
+        if not _nodes(graph):
+            raise StopwatchError("the call captured no work: it launched nothing on the stream it was called on, so its "
+                                 "replay runs nothing")
+        graph.instantiate()
+        torch.cuda.synchronize()
+        self.graph = graph
+
+    def __call__(self) -> tuple[float, tuple[float | None, float], float]:
+        """One timed replay: (its GPU time, ms; the SM clock it ran at and the card's default, GHz, from `sm_clock`'s stamps
+        just outside the window, as NVBench measures a trial's clock; the seconds the device ran past the window,
+        `drained`)."""
         import torch
 
         from . import sm_clock
@@ -172,36 +216,39 @@ class Traced:
         start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
         torch.cuda.synchronize()
         flush_l2()
-        if not self.trace:
-            stamps.stamp(0)
-            start.record()
-            self.call()
-            end.record()
-            stamps.stamp(1)
-            after_s = drained()
-            return start.elapsed_time(end), None, [], [], stamps.clock(), after_s
-        with profiling(self.trace) as prof:
-            #: THE WARM LAUNCH: the tracer sets itself up at a session's first launch; one launch, finished before the window
-            #: opens, takes that set-up out of the call's host time (its kernel is the first the records hold, dropped below)
+        stamps.stamp(0)
+        start.record()
+        self.graph.replay()
+        end.record()
+        stamps.stamp(1)
+        after_s = drained()
+        return start.elapsed_time(end), stamps.clock(), after_s
+
+    def traced(self) -> tuple[float, list[tuple[str, float, float]]]:
+        """THE BREAKDOWN'S REPLAY, never a timed one: one replay against a flushed L2 under activity tracing, between two
+        events -- (its span, ms; its kernels' windows placed in [0, span] microseconds, the latest kernel end at the span's
+        end)."""
+        import torch
+
+        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        torch.cuda.synchronize()
+        flush_l2()
+        with profiling() as prof:
             torch.cuda._sleep(1)
             torch.cuda.synchronize()
-            stamps.stamp(0)
             start.record()
-            self.call()
+            self.graph.replay()
             end.record()
-            stamps.stamp(1)
-            after_s = drained()
-        events = prof.events()
-        ran = launched(events)
+            end.synchronize()
+        ran = launched(prof.events())
         if not ran:
-            raise StopwatchError("the call launched no kernel the activity records saw: it has no GPU time")
-        host_ms = start.elapsed_time(end)
-        #: the end event fires as the last kernel ends: the latest kernel end is the host window's end
-        shift = host_ms * 1000.0 - max(end_us for _, _, end_us in ran)
-        ops = placed(host_ops(events), shift) if "cpu" in self.trace else []
-        return host_ms, busy([(a, b) for _, a, b in ran]) / 1000.0, placed(ran, shift), ops, stamps.clock(), after_s
+            raise StopwatchError("the traced replay ran no kernel the activity records saw: it has no breakdown")
+        span_ms = start.elapsed_time(end)
+        return span_ms, placed(ran, span_ms * 1000.0 - max(end_us for _, _, end_us in ran))
 
 
-def stopwatch(call: Callable[[], object]) -> tuple[Traced, str]:
-    """The timed callable of `call` and its instrument's name."""
-    return Traced(call), INSTRUMENT
+def stopwatch(launch: Callable[[], object], reset: Callable[[], None] | None = None,
+              around: Callable[[Callable[[], object]], object] | None = None) -> tuple[Replay, str]:
+    """The timed callable of an entry's `launch` (its `reset` between the eager warm-up calls; `around` each of them) and
+    its instrument's name."""
+    return Replay(launch, reset, around), INSTRUMENT

@@ -7,7 +7,8 @@
 -- are the owner's checkout (the sample's provenance); `device` and `torch` are what the entry built, and `level` is what
 -- it prices -- `kernel`, `op` or `layer` (Blake, 2026-09-15) -- so a reading pairs members of ONE level: a library's
 -- layer against another library's layer, never a layer against a kernel. `processes` is the session's processes per
--- bundle; `pooled_ms` the member's median over its timed calls in every process, and `spread_ms` the largest of its
+-- bundle; `pooled_ms` the member's median over its timed calls in every process (its `pooled` `gpu_ms`, a replay's GPU
+-- time; in a sample stored before the stopwatch replayed, its `pooled` `ms`), and `spread_ms` the largest of its
 -- processes' medians less the smallest (null at one process, and in a sample older than the pooling); the session's
 -- `split` is where its wall seconds went (`start_s`, `cell_s`, `warmup_s`, `timed_s`, `reset_s`, `other_s`, `wall_s`).
 -- The session's samples are `timing_samples`; no
@@ -43,7 +44,7 @@ FROM (SELECT s.label AS target, s.key, s.utc, s.provenance,
              json_extract(m.value, '$.built.level') AS level,
              json_extract(m.value, '$.built.device') AS device,
              json_extract(m.value, '$.built.torch') AS torch,
-             json_extract(m.value, '$.pooled.ms') AS pooled_ms,
+             COALESCE(json_extract(m.value, '$.pooled.ms'), json_extract(m.value, '$.pooled.gpu_ms')) AS pooled_ms,
              json_extract(m.value, '$.pooled.spread_ms') AS spread_ms
       FROM samples s, json_each(s.output, '$.members') m
       WHERE s.ok AND json_type(s.output, '$.members') = 'array' AND json_type(s.output, '$.samples') = 'array');

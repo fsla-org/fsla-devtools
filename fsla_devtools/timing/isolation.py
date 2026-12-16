@@ -12,7 +12,8 @@ window. The session program (`session.py`) judges what they read.
   stream's access policy window (`cuStreamGetAttribute`) where the driver reads it back. A setting a reader cannot read
   is left out of the snapshot and so never compared.
 - THE ALLOCATOR'S FOOTPRINT (`footprint`): the caching allocator's allocated and reserved bytes on the current device,
-  where the process holds a device context.
+  where the process holds a device context; and the time the device ran past an eager call's stream (`late`, the
+  stopwatch's drain), where it holds one.
 - A MEMBER'S INPUTS (`Inputs`): every torch tensor reachable from its `launch` and its `reset` (their closures, bound
   objects, partials, containers and objects' attributes), each tensor's whole storage digested where it lives -- on the
   device for a device tensor, by a position-weighted sum of its 64-bit words in chunks, never copied to the host -- with
@@ -206,6 +207,17 @@ def footprint() -> tuple[int, int] | None:
     if torch is None or not torch.cuda.is_initialized():
         return None
     return torch.cuda.memory_allocated(), torch.cuda.memory_reserved()
+
+
+def late() -> float | None:
+    """WORK AFTER RETURN around an eager call (a set-up's warm-up call): the stopwatch's drain (`stopwatch.drained`), the
+    seconds the device ran past the call's stream; None where the process holds no device context."""
+    torch = sys.modules.get("torch")
+    if torch is None or not torch.cuda.is_initialized():
+        return None
+    from .stopwatch import drained
+
+    return drained()
 
 
 # --------------------------------------------------------------------------------------------------------------- the inputs

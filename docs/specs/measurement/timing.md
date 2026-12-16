@@ -49,9 +49,11 @@ each a process on the bundle's interpreter with the bundle's runfiles as its who
 each of its cells in each of them behind a barrier, each worker reporting the digest of the code it draws cells with
 and the file each module the entry `binds` was loaded from -- a foreign draw or a module loaded from outside the
 bundle, in any of its processes, is that member's failure; refuses two stopwatches; proves the clock where it is
-locked; warms each member in each process past `WARMUP_FLOOR` calls and times rounds x reps in a fresh order each rep,
+locked; warms each member in each process past `WARMUP_FLOOR` replays (its set-up called it eagerly as many times and
+captured it: [the stopwatch](#the-stopwatch)) and times rounds x reps in a fresh order each rep,
 seeded from the run's identity (the seed is stored); reads the clock again. <a id="nvbench"></a>ITS METHODOLOGY IS
-NVBENCH'S (Blake, 2026-12-06): each call against a flushed L2, its GPU time the device's own; each call's SM CLOCK measured
+NVBENCH'S (Blake, 2026-12-06): each call against a flushed L2, its GPU time the device's own (a replay's span: [the
+stopwatch](#the-stopwatch)); each call's SM CLOCK measured
 as NVBench measures a trial's (`fsla_devtools/timing/sm_clock.py`: a kernel of one block an SM before and after the call,
 outside its window, whose SM 0 block reads the device's nanosecond timer and its cycle counter), and a call whose clock
 fell under three quarters of the card's default discarded as THROTTLED, counted on its member (`throttled`), the session
@@ -60,7 +62,7 @@ ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds
 settled -- 10 calls and 0.5 s of measured time, and its noise (the relative standard deviation, Bessel-corrected) at most
 0.5% or its noise estimate stable over its last 8 rounds -- or until 15 s of timed calls a member have passed; a split
 session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran. The headline stays
-the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of both times and the median SM clock beside it in each
+the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of the GPU time and the median SM clock beside it in each
 member's pooled record. A session in which no member timed (every member failed, at set up or in a timed call)
 fails, naming the first refusal: its sample is a failure with that refusal as its error. A session in which some members failed stores ok, each failed member with its failure. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
 output: the semantics are what ran (each entry's executor, parameters, cells, bundle digest and environment, the timing
@@ -86,29 +88,51 @@ session it guards. The bench compares at 2 and more; a session whose rows are on
 default 1. The record also splits its own wall time (`split`: the workers' starts, the set-ups, the warm-up, the timed
 calls, the resets, the [checks of the members kept apart](#isolation)), so a session's cost is read from the record, and a reset restores only what a call changed
 (`fsla_devtools.timing.Timed`). THE MEMORY PASS is `device_session(memory = True, calls = N)`: each member alone, the
-caching allocator's peak over its calls (each after the reset of the call before), what stayed allocated and what it
+caching allocator's peak over its calls (each after the reset of the call before; the launch itself, eager, never a
+graph's pool), what stayed allocated and what it
 holds outside the allocator, stored at its own label.
 
-<a id="the-stopwatch"></a><a id="stopwatches"></a>THE STOPWATCH (`fsla_devtools/timing/stopwatch.py`; Blake, 2026-12-05: "one
-time path and accept a small us pertub in our host side time"): every entry, kernel or op, is timed one way, named
-`cuda_events+activity+l2_flush` in the session's record (`instrument`). AN ENTRY'S `Timed` takes the entry's `launch` (required: the call itself,
-untimed), its `built`, `reset`, `outside_allocator` and the reps' hooks, and never a `call` or an `instrument`: the session program's worker builds the
-timed call from `stopwatch(launch)` for every entry, so no entry can time itself another way, and a `Timed` handed a `call` or an `instrument` is
-refused by its constructor. Every timed call runs against a FLUSHED L2 (Blake,
-2026-12-06: "shouldnt a real launch of the kernel be against a flushed l2"): a buffer twice the card's L2 is written before
-the call, outside its window and its tracing, as standard benchmarking does; a warm L2 between kernels is the op's `:time`
-to show, never a kernel's. Each timed call runs, as the session's `trace` says (`device_session(trace = ...)`), under CUDA activity tracing (torch's profiler,
-`ProfilerActivity.CUDA`: the device's own start and end of each kernel, its name with it; the host's operations are traced only where `trace` holds `cpu`, and a comparison's session traces nothing, `trace = []`, its host time alone with no GPU time and no breakdown)
-between two CUDA events, and gives three things: its HOST time, the events' span (the call as a caller pays it, the device's
-waits on the host's issuing included, plus the few microseconds the tracing adds to each launch's issue); its GPU time, the
-union of its kernels' device spans (overlapping kernels counted once, the device's idle time not at all); and its
-BREAKDOWN, each kernel's window placed in the call's host window [0, host] -- the end event fires as the last kernel ends,
-so the latest kernel end is placed at the window's end -- where no kernel runs inside the window being the device waiting on
-the host. A member's pooled record holds the medians of both times and the median call's breakdown (each kernel's median
-start and end, over the calls that ran the most common number of kernels; the time two or more ran at once; the device's
-idle time). A call that launches no kernel is refused by name. After the end event and the clock's stamp have run, the device
-is synchronized and the synchronize timed, outside the window: work the call left running elsewhere ([work after
-return](#isolation)).
+<a id="the-stopwatch"></a><a id="stopwatches"></a>THE STOPWATCH (`fsla_devtools/timing/stopwatch.py`; Blake, 2026-12-15:
+"We should be using gpu time obviously, graph capture is the standard"): every entry, kernel or op, is timed one way, with
+no parameter, named `cuda_graph_replay+l2_flush` in the session's record (`instrument`): EVERY TIMED CALL IS ONE REPLAY OF
+THE ENTRY'S CALL CAPTURED INTO A CUDA GRAPH. AN ENTRY'S `Timed` takes the entry's `launch` (required: the call itself,
+untimed), its `built`, `reset`, `outside_allocator` and the reps' hooks, and never a `call` or an `instrument`: the
+session program's worker builds the timed call from `stopwatch(launch, reset)` for every entry, so no entry can time
+itself another way, and a `Timed` handed a `call` or an `instrument` is refused by its constructor.
+
+- SET-UP, untimed, in each process: the entry's `Timed` builds its inputs and outputs once; its launch is called eagerly
+  `WARMUP_FLOOR` (10) times on the current stream, each after its reset where a call ran before it, so a JIT, an autotune
+  and every library's first-call work are done outside the graph; the reset puts the set-up back; and the launch is
+  CAPTURED once into one `torch.cuda.CUDAGraph`, in its own memory pool. Its reset restores what a call changed, in place,
+  between replays, as between calls. Programmatic dependent launch edges are kept by the capture (CUDA 12.3 and later).
+- A CALL THAT CANNOT BE CAPTURED FAILS ITS MEMBER at set-up, naming why -- a synchronize or a host read of device memory
+  during the call, a copy from pageable host memory, a launch on the legacy default stream, work forked to another stream
+  and never joined, an allocation the capture's pool cannot serve, any other capture error (`stopwatch.uncapturable`: the
+  capture's first error, and where the call raised it) -- as does a capture that holds no work (the graph's nodes counted
+  through the driver). It is never timed another way.
+- THE TIMED CALL: the card's L2 flushed (Blake, 2026-12-06: "shouldnt a real launch of the kernel be against a flushed
+  l2": a buffer twice the card's L2 written, as standard benchmarking does; a warm L2 between kernels is the op's `:time`
+  to show, never a kernel's), the SM clock's first stamp, then `graph.replay()` between two CUDA events on the call's
+  stream, then the second stamp -- the flush and the stamps outside the events' window. ITS GPU TIME IS THE EVENTS' SPAN:
+  the device's time from the replay's start to its end, the gaps between its kernels included, and the host's issuing of
+  the call's work none of it (done once, at capture). That is the record's ONE TIME: a sample's `gpu_ms`, and a member's
+  `pooled` `gpu_ms` its median (no other time is recorded: no host time and no union of kernel spans). After the end
+  event and the clock's stamp have run, the device is synchronized and the synchronize timed, outside the window: work
+  the call left running elsewhere ([work after return](#isolation)).
+- TRACING IS OFF BY DEFAULT (`device_session(trace = [])`; Blake, 2026-12-15: the breakdown opt-in): `trace = ["cuda"]`
+  adds each member's per-kernel BREAKDOWN from SEPARATELY TRACED REPLAYS -- after each timed call and outside its window,
+  the member's reset, the L2 flushed and one more replay under CUDA activity tracing (torch's profiler,
+  `ProfilerActivity.CUDA`: the device's own start and end of each kernel, its name with it) between two events -- never
+  the timed ones, so tracing adds nothing to the time. A traced sample holds that replay's span (`traced_ms`) and its
+  kernels' windows placed in it, [0, span], the latest kernel end at the span's end; a member's `pooled` `breakdown` is
+  the median traced replay (each kernel's median start and end, over the replays that ran the most common number of
+  kernels; the time two or more ran at once, `overlap_us`; the time none ran, `idle_us`: the replay's start and the gaps
+  between its kernels), `null` in an untraced session. The record's `trace` says which it is.
+
+A MEMBER'S POOLED RECORD holds, over its timed calls in every process: `gpu_ms` (the median), `processes` (each process's
+median), `calls` (each process's count), `spread_ms` (the largest process median less the smallest, `null` at one
+process), `gpu_mean_ms`, `gpu_noise` and `gpu_iqr_ms` beside the median, `sm_ghz` (the median SM clock), `breakdown` and
+`generations` (below).
 
 <a id="reps"></a>AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools/timing/reps.py`; Blake, 2026-12-06: warpline's sessions on devtools'
 harness): `python -m fsla_devtools.timing.reps` runs a timing entry's call `reps` times by the harness's rules in the entry's
@@ -117,7 +141,7 @@ build's rows allocated before any region), before each rep its reset, its `prepa
 flush (a profiler that flushes its own caches is asked for none), then THE CALL ALONE inside the profiler's region
 (`cudaProfilerStart` / `Stop`, a range a rep: a reset's fills and a flush's kernel are no part of what an instrument
 profiles, so a kernel's session profiles that kernel's launch and no other), then its
-`collect(dir)` -- and prints the run's conditions. THE LAUNCH PROBE (`--probe-launch`, off by default: without it nothing is traced): the first warm-up call (one is traced even where none is asked for) runs under the stopwatch's own activity tracing (`stopwatch.launched_names`: the tracer, its warm launch and the filter of `Traced`), outside the profiler's region and no rep, and the conditions report what it launched: `"kernels": [NAMES]`, every kernel in launch order, and `"kernel": NAME` where exactly one launched. A tracer that cannot start (any exception) never fails the run: no `kernels`, no `kernel`, and `"launch_probe": "failed: WHY"`; a failure of the entry's own call is the run's. The harness detects no profiler: whoever runs a stamped-only session passes the flag, and a profiled session (torch's tracing and a profiler both subscribe to CUPTI) does not. A name is torch's tracing's, the demangled form CUPTI gives (`void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{900}>, 2>(fsla::carry_plan::detail::Args, unsigned char const*, unsigned char*)`: a `void ` before a template's instance, `Build{900}` without a cast, `unsigned char const*`), which is warpline's `ncu.static_place` form already (`static_place` leaves that name as it is, and `same_kernel` takes it as given), so it is written as torch gives it. Where the environment's `WARPLINE_CONDITIONS` names a file, the conditions are also written to it as JSON (never a path not given), so warpline takes a stamped-only run's place from `kernel`. An entry run so exposes its call untimed (`Timed.launch`); a stamped
+`collect(dir)` -- and prints the run's conditions. THE LAUNCH PROBE (`--probe-launch`, off by default: without it nothing is traced): the first warm-up call (one is traced even where none is asked for) runs under the stopwatch's own activity tracing (`stopwatch.launched_names`: the tracer, its warm launch and the filter of the breakdown's traced replay), outside the profiler's region and no rep, and the conditions report what it launched: `"kernels": [NAMES]`, every kernel in launch order, and `"kernel": NAME` where exactly one launched. A tracer that cannot start (any exception) never fails the run: no `kernels`, no `kernel`, and `"launch_probe": "failed: WHY"`; a failure of the entry's own call is the run's. The harness detects no profiler: whoever runs a stamped-only session passes the flag, and a profiled session (torch's tracing and a profiler both subscribe to CUPTI) does not. A name is torch's tracing's, the demangled form CUPTI gives (`void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{900}>, 2>(fsla::carry_plan::detail::Args, unsigned char const*, unsigned char*)`: a `void ` before a template's instance, `Build{900}` without a cast, `unsigned char const*`), which is warpline's `ncu.static_place` form already (`static_place` leaves that name as it is, and `same_kernel` takes it as given), so it is written as torch gives it. Where the environment's `WARPLINE_CONDITIONS` names a file, the conditions are also written to it as JSON (never a path not given), so warpline takes a stamped-only run's place from `kernel`. An entry run so exposes its call untimed (`Timed.launch`); a stamped
 build's entry binds its rows in `prepare` and writes its records in `collect`. warpline's session runs it under its
 instruments, so an inspected rep is a timed rep's.
 
@@ -166,11 +190,15 @@ bound.
   policy window where the driver reads it back. A member whose call moves one fails, the setting named with both values,
   and the worker writes it back at once, so the others run on the process as it was; where it cannot, the process is
   restarted as above. A setting a member's reset moves is the member's own (FA's implementation switch is in its reset):
-  the reads are around the call.
+  the reads are around the call. Its set-up's eager warm-up calls are read the same way, each one's moved setting written
+  back, and a member whose eager call moved one fails at set-up: a replay runs no host code, so the eager calls are where
+  a member's code can move a setting.
 - WORK AFTER RETURN. After the stopwatch's end event and its clock stamp have run on the call's stream, a device
   synchronize is timed: the time work the call left on another stream ran past its end. A member whose calls ran the
   device more than `LATE_S` (0.2 ms) past their end on `LATE_CALLS` (3) calls in a row fails with "work running after its
-  call returned" -- three in a row, so one call's host stall is no member's failure.
+  call returned" -- three in a row, so one call's host stall is no member's failure. Its set-up's eager warm-up calls are
+  drained and timed the same way, and three in a row past the bound fail it at set-up: work issued to a stream of its own
+  that the call never joins runs at capture, outside the graph, and would be missing from every replay.
 - MEMORY DRIFT. The caching allocator's allocated and reserved bytes before each timed call's reset and after its call
   are that member's growth, and its record's `footprint` holds its growth by each round's end. A member whose allocated
   footprint grew in each of its last `LEAK_ROUNDS` (3) rounds is flagged (`leak`: its growth a round, its bytes, its
@@ -198,6 +226,10 @@ Blake (2026-11-30): "so its not really a null gate, its a count of processes per
 Blake (2026-12-10), after a timing session compiled every arm of fsla's library a second time, "[for tool]" in the device
 platform's execution configuration, for 13 minutes without reaching the GPU: "This an unacceptable devloop. We need to stop
 until we know what the hell is going in"; then "Fix the compile slowness".
+
+Blake (2026-12-15), on what a timed call is: "We should be using gpu time obviously, graph capture is the standard"; on
+whether it would be a parameter, one timing path and none (Blake, 2026-12-05: "one time path"); on tracing, off by
+default and the breakdown opt-in; then "Graph capture ok".
 
 Blake (2026-12-15), after the bench's FLA session failed whole -- one member's "CUDA error: an illegal memory access"
 left the processes every member shared unusable, so nothing was timed: "Ok", to containing a member's GPU fault by

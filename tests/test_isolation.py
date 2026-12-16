@@ -7,7 +7,8 @@ it catches beside one that does not.
   kept, the restart recorded and each sample's generation named. A fresh process unusable with no member in it, or a
   restart past the bound, fails the session.
 - Process-wide settings: a member whose call changes one fails, the setting named, and the worker writes it back (a
-  member reading it sees it unchanged); one no writer can set back restarts the process.
+  member reading it sees it unchanged); one no writer can set back restarts the process. The set-up's eager warm-up calls
+  (before the capture) are read so too, a moved setting failing the set-up, and their drains: three late in a row fail it.
 - Work after return: a member whose calls leave the device running past their end, three in a row, fails; one late once
   does not.
 - Memory drift: a member whose footprint grows every round is flagged with its growth a round, and fails past the bound.
@@ -72,8 +73,8 @@ class Containment(Isolation):
         # the rounds timed before the restart are kept, each sample names its process's generation, and the fresh process
         # is another process (the bystander's time is its process's id)
         samples = self.mine(doc, bystander)
-        before = {s["ms"] for s in samples if s["generation"] == 0}
-        after = {s["ms"] for s in samples if s["generation"] == 1}
+        before = {s["gpu_ms"] for s in samples if s["generation"] == 0}
+        after = {s["gpu_ms"] for s in samples if s["generation"] == 1}
         self.assertEqual(({s["round"] for s in samples if s["generation"] == 0} >= {0}, len(before), len(after)),
                          (True, 1, 1))
         self.assertNotEqual(before, after)
@@ -122,7 +123,7 @@ class GlobalState(Isolation):
         self.assertEqual(flips["status"], "failed")
         self.assertIn("its call changed process-wide state: torch.backends.cudnn.benchmark False -> True", flips["error"])
         # the member beside it never saw the flag set: every one of its calls ran with it as it was
-        self.assertEqual((reads["status"], {s["ms"] for s in self.mine(doc, reads)}), ("ok", {1.0}))
+        self.assertEqual((reads["status"], {s["gpu_ms"] for s in self.mine(doc, reads)}), ("ok", {1.0}))
         self.assertEqual(doc["restarts"], [])
 
     def test_a_setting_no_writer_can_set_back_restarts_the_process(self):
@@ -132,6 +133,38 @@ class GlobalState(Isolation):
         (restart,) = doc["restarts"]
         self.assertIn("could not be written back: fake sticky setting", restart["why"])
         self.assertEqual(members["//measure:fast"]["status"], "ok")
+
+
+class EagerWarmUp(Isolation):
+    """The set-up's eager warm-up calls, before the capture, read as a call is: a replay runs no host code, so they are where
+    a member's code moves a setting or leaves work outside its stream."""
+
+    def test_an_eager_call_that_changes_a_process_wide_setting_fails_its_set_up_and_the_setting_is_written_back(self):
+        doc, members = self.run_session([self.entry("flips", "flips_eagerly"), self.entry("reads", "reads_flag")])
+        flips, reads = members["//measure:flips"], members["//measure:reads"]
+        self.assertEqual(flips["status"], "failed")
+        self.assertIn("its call changed process-wide state: torch.backends.cudnn.benchmark False -> True", flips["error"])
+        self.assertEqual(self.mine(doc, flips), [])
+        self.assertEqual((reads["status"], {s["gpu_ms"] for s in self.mine(doc, reads)}), ("ok", {1.0}))
+        self.assertEqual(doc["restarts"], [])
+
+    def test_an_eager_call_that_moves_a_setting_no_writer_can_set_back_restarts_the_process(self):
+        doc, members = self.run_session([self.entry("sticks", "sticks_eagerly"),
+                                         self.entry("fast", "fixed", params={"ms": 0.125})])
+        self.assertIn("fake sticky setting 0 -> 1", members["//measure:sticks"]["error"])
+        (restart,) = doc["restarts"]
+        self.assertEqual((restart["phase"], members["//measure:fast"]["status"]), ("setup", "ok"))
+
+    def test_eager_calls_that_leave_the_device_running_fail_the_set_up_and_one_late_once_does_not(self):
+        doc, members = self.run_session([
+            self.entry("lingers", "lingers_eagerly", params={"after_s": [0.002] * 3}),
+            self.entry("jitter", "lingers_eagerly", cells=("t16",), params={"after_s": [0.002, 0.00001, 0.002, 0.002]})])
+        lingers, jitter = members["//measure:lingers"], members["//measure:jitter"]
+        self.assertEqual((lingers["status"], self.mine(doc, lingers)), ("failed", []))
+        self.assertIn("work running after its call returned: the device ran 2.000 ms past the call's end (the bound 0.2 ms) "
+                      "on 3 of its set-up's eager calls in a row: work on a stream of its own, outside the call's capture",
+                      lingers["error"])
+        self.assertEqual(jitter["status"], "ok")
 
 
 class WorkAfterReturn(Isolation):

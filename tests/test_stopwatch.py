@@ -1,18 +1,18 @@
-"""THE STOPWATCH (`fsla_devtools.timing.stopwatch`, docs/specs/measurement/timing.md#the-stopwatch): each timed call runs under
-activity tracing between two events and gives its host time (the events) and its GPU time (the union of its kernels' device
-spans), and after its end event the device is drained and the drain timed (work after return); a call that launches no
-kernel is refused by name. `torch` is a stand-in that logs what is done, so no test needs a
-GPU."""
-import os
+"""THE STOPWATCH (`fsla_devtools.timing.stopwatch`, docs/specs/measurement/timing.md#the-stopwatch): an entry's call warmed
+eagerly and captured once into a CUDA graph at set-up, each timed call one replay between two events after the L2 flush
+and the SM clock's stamp, its GPU time the events' span; after its end event the device is drained and the drain timed
+(work after return); a call the capture refuses fails, its reason named, as does a capture of no work; the breakdown comes
+from a separate replay under activity tracing, never a timed one. `torch` is a stand-in that logs what is done, so no test
+needs a GPU."""
 import sys
 import types
 import unittest
 from contextlib import contextmanager
-from unittest import mock
 
 
 def fake_torch(log, spans, with_warm=True):
-    """A torch whose profiler's events are CUDA kernels over `spans` (microseconds) and one host event."""
+    """A torch whose graph logs its capture and replays, and whose profiler's events are CUDA kernels over `spans`
+    (microseconds) and one host event."""
     cuda = types.SimpleNamespace(synchronize=lambda: None, _sleep=lambda cycles: log.append("warm"), current_device=lambda: 0,
                                  get_device_properties=lambda d: types.SimpleNamespace(L2_cache_size=50 << 20))
 
@@ -36,22 +36,37 @@ def fake_torch(log, spans, with_warm=True):
         def elapsed_time(self, end):
             return 0.25
 
-    cuda.Event = Event
+    class CUDAGraph:
+        def __init__(self, keep_graph=False):
+            log.append(f"graph keep={keep_graph}")
+
+        def instantiate(self):
+            log.append("instantiate")
+
+        def replay(self):
+            log.append("replay")
+
+    @contextmanager
+    def graph(g):
+        log.append("capture")
+        try:
+            yield
+        except Exception:
+            #: torch's capture ends after an error in it, and the end raises again: the call's error is its context
+            raise RuntimeError("CUDA error: operation failed due to a previous error during capture") from None
+        log.append("captured")
+
+    cuda.Event, cuda.CUDAGraph, cuda.graph = Event, CUDAGraph, graph
     device = types.SimpleNamespace(CUDA="cuda", CPU="cpu")
 
-    def event(kind, a, b, parent=None):
-        device = "cuda" if kind not in ("cpu",) else "cpu"
-        return types.SimpleNamespace(name=kind, device_type=device, time_range=types.SimpleNamespace(start=a, end=b),
-                                     cpu_parent=parent)
+    def event(kind, a, b):
+        return types.SimpleNamespace(name=kind, device_type="cuda" if kind != "cpu" else "cpu",
+                                     time_range=types.SimpleNamespace(start=a, end=b))
 
     class Profile:
         def events(self):
-            outer = event("cpu", -40.0, 18.0)
             warm = [event("at::cuda::(anonymous namespace)::spin_kernel(long)", -100.0, -99.0)] if spans and with_warm else []
-            #: the SM clock's two stamps, before and after the window: never the call's kernels
-            stamps = [event("fsla_sm_clock_stamps", -98.0, -97.0), event("fsla_sm_clock_stamps", 30.0, 31.0)]
-            calls = [event("cuda", a, b) for a, b in spans]
-            return [outer, event("cpu", -30.0, -20.0, parent=outer)] + warm + stamps[:1] + calls + stamps[1:]
+            return [event("cpu", -40.0, 18.0)] + warm + [event("cuda", a, b) for a, b in spans]
 
     @contextmanager
     def profile(activities):
@@ -87,10 +102,14 @@ class Stamps:
 class Stopwatch(unittest.TestCase):
     def setUp(self):
         self.log = []
-        from fsla_devtools.timing import sm_clock
+        from fsla_devtools.timing import sm_clock, stopwatch
 
         sm_clock._driver = Stamps(self.log)
         self.addCleanup(setattr, sm_clock, "_driver", None)
+        #: the captured graph's nodes, which the driver counts: one, unless a test says none
+        self.nodes = 1
+        self.addCleanup(setattr, stopwatch, "_nodes", stopwatch._nodes)
+        stopwatch._nodes = lambda graph: self.nodes
         saved = {k: sys.modules.get(k) for k in ("torch", "torch.profiler", "torch.autograd")}
 
         def restore():
@@ -101,8 +120,8 @@ class Stopwatch(unittest.TestCase):
                     sys.modules[k] = v
         self.addCleanup(restore)
 
-    def use(self, spans, with_warm=True):
-        sys.modules.update(fake_torch(self.log, spans, with_warm))
+    def use(self, spans=(), with_warm=True):
+        sys.modules.update(fake_torch(self.log, list(spans), with_warm))
         from fsla_devtools.timing import stopwatch
 
         stopwatch._scrub.clear()  #: each test's own card
@@ -110,60 +129,113 @@ class Stopwatch(unittest.TestCase):
     def call(self):
         self.log.append("call")
 
-    def test_a_call_gives_its_host_time_and_its_kernels_busy_time(self):
-        # two kernels overlapping by 2 us and a third after a 10 us gap: busy 6 + 4 = 10 us, the overlap once, the gap never
+    def reset(self):
+        self.log.append("reset")
+
+    def test_the_set_up_warms_the_call_eagerly_resets_it_and_captures_it_once(self):
+        self.use()
+        from fsla_devtools.timing import stopwatch
+
+        around = []
+        timed, instrument = stopwatch.stopwatch(self.call, self.reset, lambda launch: (around.append(1), launch()))
+        self.assertEqual(instrument, stopwatch.INSTRUMENT)
+        warm = ["call"] + ["reset", "call"] * (stopwatch.WARMUP_FLOOR - 1)
+        # each eager call after a reset where one ran before it; the reset puts the set-up back before the capture, which
+        # runs the launch bare (never `around`), once
+        self.assertEqual(self.log, warm + ["reset", "graph keep=True", "capture", "call", "captured", "instantiate"])
+        self.assertEqual(len(around), stopwatch.WARMUP_FLOOR)
+
+    def test_a_timed_call_is_one_replay_between_two_events_its_gpu_time_their_span(self):
+        self.use()
+        from fsla_devtools.timing import stopwatch
+
+        timed, _ = stopwatch.stopwatch(self.call)
+        del self.log[:]
+        gpu, ghz, after_s = timed()
+        self.assertEqual((gpu, ghz), (0.25, (1.9, 1.98)))
+        self.assertGreaterEqual(after_s, 0.0)
+        # the L2 flushed first (its buffer twice the L2, made once) and the SM clock's stamps outside the window; the call
+        # itself never runs, its replay does; then the device drained and timed (work after return); nothing traced
+        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "stamp 0", "record", "replay", "record", "stamp 1", "drain"])
+
+    def test_a_call_that_synchronizes_cannot_be_captured_and_fails_named(self):
+        self.use()
+        from fsla_devtools.timing import stopwatch
+
+        eager = {"calls": 0}
+
+        def syncs():
+            raise RuntimeError("CUDA error: operation not permitted when stream is capturing")
+
+        def launch():
+            #: eager, the synchronize is allowed; under the capture (past the warm-up calls) it is refused
+            eager["calls"] += 1
+            if eager["calls"] > stopwatch.WARMUP_FLOOR:
+                syncs()
+
+        with self.assertRaisesRegex(stopwatch.StopwatchError, "cannot be captured into a CUDA graph -- a synchronize or a "
+                                                              "host read of device memory .*operation not permitted.* at "
+                                                              ".*test_stopwatch.py:[0-9]+ \\(syncs\\)"):
+            stopwatch.stopwatch(launch)
+
+    def test_each_capture_error_is_named_by_its_first_error(self):
+        from fsla_devtools.timing import stopwatch
+
+        def failed(message):
+            try:
+                try:
+                    raise RuntimeError(message)
+                except RuntimeError:
+                    raise RuntimeError("operation failed due to a previous error during capture") from None
+            except RuntimeError as e:
+                return stopwatch.uncapturable(e)
+
+        self.assertIn("a copy from pageable host memory", failed("Cannot copy between CPU and CUDA tensors during CUDA "
+                                                                 "graph capture unless the CPU tensor is pinned"))
+        self.assertIn("never joined back", failed("CUDA error: cudaErrorStreamCaptureUnjoined"))
+        self.assertIn("-- a capture error: RuntimeError: something else", failed("something else"))
+
+    def test_a_capture_of_no_work_fails_named(self):
+        self.use()
+        from fsla_devtools.timing import stopwatch
+
+        self.nodes = 0
+        with self.assertRaisesRegex(stopwatch.StopwatchError, "captured no work"):
+            stopwatch.stopwatch(self.call)
+
+    def test_the_breakdown_is_a_separate_traced_replay_never_a_timed_one(self):
+        # two kernels overlapping by 2 us and a third after a 10 us gap, in a replay whose span is 250 us
         self.use([(0.0, 5.0), (3.0, 6.0), (16.0, 20.0)])
         from fsla_devtools.timing import stopwatch
 
-        timed, instrument = stopwatch.stopwatch(self.call)
-        host, gpu, ran, ops, ghz, after_s = timed()
-        self.assertEqual((host, gpu, instrument, ops, ghz), (0.25, 0.010, stopwatch.INSTRUMENT, [], (1.9, 1.98)))
-        self.assertGreaterEqual(after_s, 0.0)
-        # the warm launch runs inside the tracing before the window opens, and its kernel is not the call's
-        # the L2 flushed first (its buffer twice the L2, made once), outside the tracing and the window; the SM clock's
-        # stamps just outside the window, their kernels not the call's; then the device drained and timed (work after return)
-        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "trace cuda", "warm", "stamp 0", "record", "call", "record",
-                                    "stamp 1", "drain"])
-        # the host window is [0, 250] us; the latest kernel end lands at its end, the others keep their distance from it
-        self.assertEqual(ran, [("cuda", 230.0, 235.0), ("cuda", 233.0, 236.0), ("cuda", 246.0, 250.0)])
+        timed, _ = stopwatch.stopwatch(self.call)
+        del self.log[:]
+        timed()
+        self.assertNotIn("trace cuda", self.log, "a timed replay is never traced")
+        del self.log[:]
+        span, ran = timed.traced()
+        # its own replay against a flushed L2, inside the tracing after the warm launch, between its own events, and no
+        # SM clock stamp
+        self.assertEqual(self.log, ["flush", "trace cuda", "warm", "record", "replay", "record"])
+        # its span is [0, 250] us; the latest kernel end lands at its end, the others keep their distance from it; the
+        # warm launch's kernel is not the call's
+        self.assertEqual((span, ran), (0.25, [("cuda", 230.0, 235.0), ("cuda", 233.0, 236.0), ("cuda", 246.0, 250.0)]))
 
     def test_the_warm_launch_is_dropped_by_name_even_when_the_tracer_missed_it(self):
-        # the tracer's set-up missed the warm launch: the one kernel it recorded is the call's, kept
         self.use([(16.0, 20.0)], with_warm=False)
         from fsla_devtools.timing import stopwatch
 
         timed, _ = stopwatch.stopwatch(self.call)
-        _, gpu, ran, _, _, _ = timed()
-        self.assertEqual((gpu, len(ran)), (0.004, 1))
+        _, ran = timed.traced()
+        self.assertEqual(ran, [("cuda", 246.0, 250.0)])
 
-    def test_a_call_that_launches_no_kernel_has_no_gpu_time(self):
+    def test_a_traced_replay_that_ran_no_kernel_has_no_breakdown(self):
         self.use([])
         from fsla_devtools.timing import stopwatch
 
         timed, _ = stopwatch.stopwatch(self.call)
-        with self.assertRaisesRegex(stopwatch.StopwatchError, "launched no kernel"):
-            timed()
-
-    def test_a_session_that_traces_the_host_gets_its_top_level_operations_in_the_same_window(self):
-        self.use([(0.0, 5.0), (3.0, 6.0), (16.0, 20.0)])
-        from fsla_devtools.timing import stopwatch
-
-        with mock.patch.dict(os.environ, {stopwatch.TRACE: "cuda,cpu"}):
-            timed, _ = stopwatch.stopwatch(self.call)
-        _, _, ran, ops, _, _ = timed()
-        # the host's one top-level operation (its child is not its own window), moved by the kernels' shift (230 us)
-        self.assertEqual((self.log[2], ops), ("trace cuda+cpu", [("cpu", 190.0, 248.0)]))
-        with mock.patch.dict(os.environ, {stopwatch.TRACE: "cpu"}), self.assertRaisesRegex(stopwatch.StopwatchError, "traces"):
-            stopwatch.stopwatch(self.call)
-
-    def test_a_session_that_traces_nothing_gets_the_end_to_end_time_alone(self):
-        self.use([(0.0, 5.0)])
-        from fsla_devtools.timing import stopwatch
-
-        with mock.patch.dict(os.environ, {stopwatch.TRACE: ""}):
-            timed, _ = stopwatch.stopwatch(self.call)
-        self.assertEqual(timed()[:5], (0.25, None, [], [], (1.9, 1.98)))
-        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "stamp 0", "record", "call", "record", "stamp 1", "drain"])
+        with self.assertRaisesRegex(stopwatch.StopwatchError, "ran no kernel"):
+            timed.traced()
 
     def test_busy_counts_overlap_once_and_gaps_not_at_all(self):
         from fsla_devtools.timing import stopwatch
@@ -184,4 +256,3 @@ class Throttle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

@@ -24,7 +24,7 @@ assembled record holds, against the one-action session's:
   session's `clock` is the first action's `before` and the last action's `after`, and `split` the actions' seconds summed.
 - a member's `pooled` (the median over every timed call, each process's median, their spread) is over every round's
   calls: a number to read the processes' spread by (`spread_ms`), never one round's time. A member's `by_round` holds each
-  round's own pooled time (`ms`, `processes`, `calls`, `spread_ms`).
+  round's own pooled time (`gpu_ms`, `processes`, `calls`, `spread_ms`).
 - a member that failed in any action is failed in the session, naming the action; `cell_s` and `reset_s` are summed; a
   member flagged a leak in an action is flagged in the session (`leak`, the first such action's, naming it).
 - the actions must agree on what ran: the same session, label, semantics (every entry, its bundle's digest and
@@ -142,6 +142,7 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
     shares = first["split"].keys()
     session = {key: first[key] for key in ("session", "claim", "instrument", "reps", "warmup", "processes_per_bundle",
                                            "bundles")}
+    session["trace"] = first.get("trace", [])
     session.update(run=run, rounds=n, box=boxes[0],
                    clock={**first["clock"], "before": first["clock"]["before"], "after": docs[-1]["clock"]["after"]},
                    split={share: sum(d["split"].get(share, 0.0) for d in docs) for share in shares},
