@@ -208,8 +208,9 @@ BUILDBUDDY_AC = "AC_BUILDBUDDY"
 ROUTER = "ROUTER"
 #: how long a child scheduler may take to answer the platform router (the fork's `child_timeout_s`, 1.9.0-fsla.2): past
 #: it an unreachable BuildBuddy is skipped at the router's start (else NativeLink never listens: its capabilities wait
-#: for every child) and an action for it refused UNAVAILABLE, which Bazel retries (never run here: `NO_FALLBACK`)
-CHILD_TIMEOUT_SECS = 10
+#: for every child) and an action for it refused UNAVAILABLE, which Bazel retries (never run here: `NO_FALLBACK`); 60 s,
+#: because BuildBuddy's scheduler is occasionally slow to accept a step and 10 s read that as unreachable
+CHILD_TIMEOUT_SECS = 60
 BUILDBUDDY_SCHEDULER = "BUILDBUDDY"
 #: the AC's local tier, on the slowest filesystem tier, in GiB (an action result is a few hundred bytes)
 AC_GB = 1
