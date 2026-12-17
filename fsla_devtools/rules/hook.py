@@ -45,8 +45,7 @@ KEEP_DAYS = 7
 #: hook's added context over 10,000 characters to a file and shows 2,000; every hook output is measured on its own)
 SLICE = 8000
 HEADER = 160
-#: room the first slice leaves for the context the same call's other dispatcher parts add, and for the notice of docs left out
-GUIDANCE_ROOM = 1400
+#: room the last slice leaves for the notice of docs left out
 NOTICE = 3800
 #: the piece size of a doc cut to fill the room a slice has left, and the room a slice must have left to take a doc in them
 FINE = 2000
@@ -316,8 +315,8 @@ def blocks(call: dict, root: Path, parts: int, part_room: int = SLICE) -> list[s
         brief = bool(call.get("agent_id"))
         texts = {d.id: one_line(d) if brief and d.subagent != "full" else text_of(d, by_doc[d.id] if multi else None)
                  for d in new}
-        units = [(d, chunks(d, texts[d.id], SLICE - HEADER - GUIDANCE_ROOM), chunks(d, texts[d.id], FINE)) for d in new]
-        capacities = [SLICE - HEADER - GUIDANCE_ROOM] + [SLICE - HEADER] * (parts - 1)
+        units = [(d, chunks(d, texts[d.id], SLICE - HEADER), chunks(d, texts[d.id], FINE)) for d in new]
+        capacities = [SLICE - HEADER] * parts
         placed, left = pack(units, capacities[:parts], 0)
         if left:
             placed, left = pack(units, capacities[:parts], NOTICE)

@@ -128,7 +128,7 @@ call that names its file shows it. N is not typed: `init` computes it from the d
 largest block any one tracked file gets, divided by 6,000 characters, rounded up, plus one slice), `check` has a row that
 the installed N is the one the docs need now, and each repository's rules check prints its largest block and the file that
 gets it (`rules: the largest block a file gets is ...`), so a page that makes a block jump is seen in the change that adds it.
-The first slice leaves 1,400 characters for the context the call's other hooks add (cut to whole lines past that). The shown set is one file per (session id,
+The shown set is one file per (session id,
 agent id) under `$XDG_STATE_HOME/fsla-devtools/rules/` (`~/.local/state` without it; `FSLA_RULES_STATE` names another
 folder): a subagent's call carries its parent's session id and its own `agent_id`, the main thread's none, so whichever
 tool or repository first references a path, the docs are shown once to each agent until its compaction. A doc is
