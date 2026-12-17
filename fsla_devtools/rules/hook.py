@@ -45,7 +45,7 @@ KEEP_DAYS = 7
 #: hook's added context over 10,000 characters to a file and shows 2,000; every hook output is measured on its own)
 SLICE = 8000
 HEADER = 160
-#: room the first slice leaves for the guidance notes the same call's dispatcher part adds, and for the notice of docs left out
+#: room the first slice leaves for the context the same call's other dispatcher parts add, and for the notice of docs left out
 GUIDANCE_ROOM = 1400
 NOTICE = 3800
 #: the piece size of a doc cut to fill the room a slice has left, and the room a slice must have left to take a doc in them

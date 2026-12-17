@@ -1,5 +1,5 @@
-"""THE AGENT HOOKS (fsla_devtools.hooks): each refuses what its rule refuses and passes what the rule allows, the guidance
-hook's two keys fire where they are keyed, and the dispatcher's install is idempotent."""
+"""THE AGENT HOOKS (fsla_devtools.hooks): each refuses what its rule refuses and passes what the rule allows,
+and the dispatcher's install is idempotent."""
 from __future__ import annotations
 
 import contextlib
@@ -11,7 +11,7 @@ import unittest.mock
 from pathlib import Path
 
 from fsla_devtools import graph_policy
-from fsla_devtools.hooks import dispatcher, graph_only, guidance, install, no_polling, no_verify
+from fsla_devtools.hooks import dispatcher, graph_only, install, no_polling, no_verify
 
 REDIRECTS = {tool: f"`bazel run //:{tool}`" for tool in graph_policy.HOOK_TOOLS} | {
     "pip install": "`bazel run //:dev_env`", "git worktree": "`bazel --worktree add`",
@@ -93,107 +93,6 @@ class GraphOnly(unittest.TestCase):
             self.assertIn("`bazel run //:nvcc`", out["permissionDecisionReason"])
             (root / "e.json").write_text("{")
             self.assertIsNone(run(graph_only, bash("nvcc x.cu"), root, "e.json"))
-
-
-class Guidance(unittest.TestCase):
-    TABLE = {"checker": {"step_rolled": {"guidance": "unroll the step", "triggers": ["for \\(int r"],
-                                         "rules": ["kernels/mma"]}}}
-
-    def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
-        (self.root / "bazel").mkdir()
-        (self.root / "bazel" / "table.json").write_text(json.dumps(self.TABLE))
-        (self.root / "csrc").mkdir()
-        (self.root / "tools").mkdir()
-        (self.root / "tools" / "old.py").write_text("")
-
-    def call(self, tool: str, path: str, **args) -> dict | None:
-        return run(guidance, {"tool_name": tool, "tool_input": {"file_path": str(self.root / path), **args}}, self.root,
-                   "bazel/table.json")
-
-    def test_a_kernel_edit_whose_text_matches_a_trigger_is_given_that_rules_guidance(self) -> None:
-        out = self.call("Edit", "csrc/a.cu", new_string="for (int r = 0; r < n; ++r) {}")
-        self.assertIn("- step_rolled (kernels/mma): unroll the step", out["additionalContext"])
-        self.assertNotIn("permissionDecision", out)
-
-    def test_a_kernel_edit_that_matches_nothing_and_a_file_outside_the_kernels_say_nothing(self) -> None:
-        self.assertIsNone(self.call("Edit", "csrc/a.cu", new_string="int x;"))
-        self.assertIsNone(self.call("Edit", "docs/a.md", new_string="for (int r"))
-
-    def test_a_new_file_under_tools_bazel_or_measure_is_given_the_ownership_rule(self) -> None:
-        for path in ("tools/new.py", "bazel/new.bzl", "measure/new.py"):
-            with self.subTest(path=path):
-                out = self.call("Write", path, content="x = 1\n")
-                self.assertIn("Does this already exist in warpline", out["additionalContext"])
-                self.assertIn("docs/rules/structure/ownership.md", out["additionalContext"])
-                self.assertEqual(len(out["additionalContext"].splitlines()), 3)
-
-    def test_the_ownership_rule_is_for_a_created_file_under_those_directories_only(self) -> None:
-        self.assertIsNone(self.call("Write", "tools/old.py", content="x = 1\n"))
-        self.assertIsNone(self.call("Edit", "tools/new.py", new_string="x = 1\n"))
-        self.assertIsNone(self.call("Write", "docs/new.md", content="x = 1\n"))
-        self.assertIsNone(self.call("Write", "../elsewhere/tools/new.py", content="x = 1\n"))
-
-    def test_a_repository_with_no_table_gets_the_path_key_alone(self) -> None:
-        call = {"tool_name": "Write", "tool_input": {"file_path": str(self.root / "tools/new.py"), "content": ""}}
-        out = run(guidance, call, self.root)
-        self.assertIn("ownership", out["additionalContext"])
-
-    def bash(self, command: str, cwd: Path | None = None) -> dict | None:
-        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.root)}
-        return run(guidance, call, self.root, "bazel/table.json")
-
-    def test_a_call_whose_parameters_reference_a_kernel_source_is_given_the_guidance_its_text_fires(self) -> None:
-        rewrite = (f"python3 - {self.root}/csrc/a.cu <<'EOF'\nfrom pathlib import Path\nimport sys\np = Path(sys.argv[1])\n"
-                   "p.write_text(p.read_text().replace('int x;', 'for (int r = 0; r < n; ++r) {}'))\nEOF")
-        for name, out in {
-            "heredoc, the file an argument": self.bash(rewrite, Path("/")),
-            "sed": self.bash("sed -i 's/for (int r = 0;/for (int r = 1;/' csrc/a.cu"),
-            "relative to a cd": self.bash(f"cd {self.root}/csrc && sed -i 's/for (int r/for (int s/' a.cu", Path("/")),
-            "grep over the directory": self.bash("grep -rn 'for (int r' csrc/"),
-            "edit": run(guidance, {"tool_name": "Edit", "cwd": "/", "tool_input": {
-                "file_path": f"{self.root}/csrc/a.cu", "new_string": "for (int r = 0; r < n; ++r) {}"}},
-                self.root, "bazel/table.json"),
-        }.items():
-            with self.subTest(name):
-                self.assertIn("- step_rolled (kernels/mma): unroll the step", out["additionalContext"])
-
-    def test_a_call_that_references_no_kernel_source_or_whose_text_fires_nothing_says_nothing(self) -> None:
-        self.assertIsNone(self.bash("echo 'for (int r = 0; r < n; ++r) {}' > /tmp/x.txt"))
-        self.assertIsNone(self.bash("grep -rn 'for (int r' docs/"))
-        self.assertIsNone(self.bash("cat csrc/a.cu"))
-        #: a path only the body of an inline script or a prompt names is not a reference
-        script = f"python3 - <<'EOF'\np = '{self.root}/csrc/a.cu'\nx = 'for (int r = 0; r < n; ++r) {{}}'\nEOF"
-        self.assertIsNone(self.bash(script, Path("/")))
-        self.assertIsNone(run(guidance, {"tool_name": "Agent", "cwd": "/", "tool_input": {
-            "prompt": f"In {self.root}/csrc/a.cu make the loop `for (int r = 0; r < n; ++r)` rolled"}},
-            self.root, "bazel/table.json"))
-        self.assertIsNone(run(guidance, {"tool_name": "Read", "tool_input": {"file_path": str(self.root / "csrc/a.cu")}},
-                              self.root, "bazel/table.json"))
-
-    def test_a_command_that_creates_a_file_under_tools_bazel_or_measure_is_given_the_ownership_rule(self) -> None:
-        for command in ("cat > tools/new.py <<'EOF'\nx = 1\nEOF", "echo x >> bazel/new.bzl", "echo x>measure/new.py",
-                        "touch tools/new.py", "echo x | tee tools/new.py", "cp /tmp/a.py tools/new.py",
-                        "mv /tmp/a.py bazel/new.py", "python3 -c \"open('tools/new.py', 'w').write('x')\"",
-                        "python3 -c \"from pathlib import Path; Path('tools/new.py').write_text('x')\"",
-                        f"cd {self.root}/tools && touch new.py"):
-            with self.subTest(command):
-                out = self.bash(command, Path("/tmp") if command.startswith("cd ") else None)
-                self.assertIn("Does this already exist in warpline", out["additionalContext"])
-                self.assertIn("new.", out["additionalContext"])
-
-    def test_a_command_that_only_reads_or_writes_an_existing_or_other_file_gets_no_ownership_rule(self) -> None:
-        for command in ("cat tools/old.py", "echo x > tools/old.py", "touch docs/new.md", "cp tools/old.py /tmp/b.py",
-                        "ls tools > /tmp/list.txt", "make 2>&1 | tail -3"):
-            with self.subTest(command):
-                self.assertIsNone(self.bash(command))
-
-    def test_a_call_that_cannot_be_read_says_nothing(self) -> None:
-        for call in ({"tool_name": "Bash", "tool_input": {"command": 5}}, {"tool_name": "Bash", "tool_input": []},
-                     {"tool_name": "Grep", "tool_input": {"path": None}}):
-            self.assertIsNone(run(guidance, call, self.root, "bazel/table.json"))
 
 
 class Dispatcher(unittest.TestCase):

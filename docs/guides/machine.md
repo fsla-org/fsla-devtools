@@ -50,13 +50,13 @@ dispatcher at the user level and `check` has a row that it is current, wired and
 checkout a call merely REFERENCES -- a path the call uses as a parameter (a Read's path, a Grep's `path` or `glob`, a command's
 arguments and redirections; not the program a command runs, a subcommand, the body of a heredoc or an inline script, a message,
 a word of prose or a Bazel label) -- runs only the entries that declare `"references": true`, the hooks
-that add context (the rules hook, the guidance hook); a referenced checkout's refusing hooks never run for a call that does not
+that add context (the rules hook); a referenced checkout's refusing hooks never run for a call that does not
 work there. Claude Code saves a hook's added context over 10,000 characters to a file and shows a preview, each hook output measured on its
 own: so `init` registers the dispatcher N times in the user's settings (`--part I --parts N`), an entry marked `"parts": true`
 delivers its block in N slices (one a run; the other entries run in part 0 only), and N is computed from the docs of every
 repository of the machine (the largest block a file gets, in slices of 6,000 characters, plus one); `check` has a row for the
-installed N against the needed one. An entry that has no slice prints nothing. A worktree is a checkout: a tool call, a sub-agent's included, that references a file of one gets the rules and the
-guidance of that worktree's own tracked hooks, from the fsla-devtools commit the worktree pins.
+installed N against the needed one. An entry that has no slice prints nothing. A worktree is a checkout: a tool call, a sub-agent's included, that references a file of one gets the rules of that
+worktree's own tracked hooks, from the fsla-devtools commit the worktree pins.
 
 The roots it may run code under are `workspace.hook_roots` (null: the checkouts and linked worktrees of every FSLA repository of the
 machine, `front_door.repositories`, this repository's own, and the worktrees folder, `workspace.worktrees`);
