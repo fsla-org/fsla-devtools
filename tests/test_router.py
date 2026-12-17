@@ -16,8 +16,10 @@ import io
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -812,6 +814,25 @@ class Lifecycle(Machine):
         self.assertEqual(router.listener(0xC383, proc), 222)
         self.assertIsNone(router.listener(50052, proc))
 
+    def test_what_holds_a_port_is_found_in_any_state_a_connection_s_own_end_too(self):
+        #: a connection's own end in the ephemeral range keeps a listener from binding that port (a B200 tunnel's
+        #: `bind [127.0.0.1]:50084: Address already in use`, 2026-12-17): it is a holder though it listens to nothing
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        client = socket.create_connection(server.getsockname())
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        own_end = client.getsockname()[1]
+        self.assertIsNone(router.listener(own_end))
+        self.assertEqual(router.holder(own_end), (True, os.getpid()))
+        self.assertEqual(router.holder(server.getsockname()[1]), (True, os.getpid()))
+        free = socket.socket()
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+        free.close()
+        self.assertEqual(router.holder(port), (False, None))
+
     def test_one_router_starts_is_reused_and_restarts_on_a_changed_config(self):
         self.configure()
         self.start()
@@ -1488,3 +1509,59 @@ class StartWatch(unittest.TestCase):
         work = router._progress(os.getpid())
         self.assertEqual(len(work), 7)
         self.assertIsNone(router._progress(2 ** 22 + 7))
+
+
+class DeskWatch(unittest.TestCase):
+    """THE DESK WORKER'S WATCH (`router.DeskWorkers._watch`): a container runtime that does not answer leaves the
+    worker's state unknown for the round and never ends the watch (2026-12-17: `docker inspect` past its 30 s timeout
+    raised in the watch's thread, which died, so no crashed worker was started again)."""
+
+    def watch(self, answers: list):
+        """The watch of one desk worker whose runtime answers `running` with `answers` in turn (an exception raised),
+        run until they are spent; returns what it said and the containers it started."""
+        desk = object.__new__(router.DeskWorkers)
+        said, started, left = [], [], list(answers)
+        relay = mock.Mock()
+        relay.poll.return_value = None
+        desk.workers = [{"name": "desk", "container": "fsla-worker-50051-desk"}]
+        desk.relays = {"desk": relay}
+        desk.stopped = threading.Event()
+        desk.log = said.append
+
+        def running(name):
+            answer = left.pop(0)
+            if not left:
+                desk.stopped.set()
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        desk.runtime = mock.Mock(running=running, logs=lambda name: "its last line")
+        desk._container = started.append
+        with mock.patch.object(router, "WATCH_SECS", 0.01):
+            thread = threading.Thread(target=desk._watch, daemon=True)
+            thread.start()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        return said, started
+
+    def test_a_runtime_timeout_leaves_the_state_unknown_and_the_watch_asks_again(self):
+        timeout = subprocess.TimeoutExpired(["docker", "inspect"], 30)
+        said, started = self.watch([True, timeout, timeout, True, True])
+        #: every answer was asked for: the watch outlived both timeouts, and a worker whose state was unknown was never
+        #: started over itself
+        self.assertEqual(started, [])
+        unknown = [s for s in said if "state is unknown" in s]
+        self.assertEqual(len(unknown), 2)
+        self.assertIn("timed out after 30 seconds", unknown[0])
+
+    def test_a_worker_found_ended_after_a_timeout_is_started_again(self):
+        said, started = self.watch([subprocess.TimeoutExpired(["docker", "inspect"], 30), False, True])
+        self.assertEqual([w["name"] for w in started], ["desk"])
+        self.assertTrue(any("desk ended; its last lines:\nits last line" in s for s in said))
+
+    def test_any_other_fault_of_a_round_is_said_and_the_watch_goes_on(self):
+        said, started = self.watch([OSError("docker: no such file"), ValueError("a bad answer"), True])
+        self.assertEqual(started, [])
+        self.assertTrue(any("state is unknown" in s and "no such file" in s for s in said))
+        self.assertTrue(any("met ValueError: a bad answer" in s for s in said))

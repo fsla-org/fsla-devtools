@@ -8,7 +8,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -1146,14 +1148,22 @@ class Lifecycle(_Box):
         self.assertFalse(gpu.up())
 
 
+#: what a tunnel's ssh says as it closes, by the cause a fake ssh is given (`Tunnels.opened`); "" says nothing
+SAID = {"kex": b"kex_exchange_identification: read: Connection reset by peer\n",
+        "closed": b"kex_exchange_identification: Connection closed by remote host\n", "": b""}
+
+
 class Tunnels(unittest.TestCase):
     """The tunnels a start opens: one sshd closed at once is opened again (sshd's MaxStartups drops connections that
-    arrive together: 2026-11-29, 2 of 16 to a Modal sandbox)."""
+    arrive together: 2026-11-29, 2 of 16 to a Modal sandbox), and a box whose sshd does not answer its key exchange yet
+    is waited for within the start's budget (a B200 start, 2026-12-17: every tunnel's key exchange reset)."""
 
-    def opened(self, closes: dict[int, int]) -> tuple[list[int], list[int]]:
-        """`closes`: the box ports whose ssh exits at once, and how many times. Returns the pids and each port's
-        opens."""
+    def opened(self, closes: dict[int, list[str]], budget: float | None = None):
+        """`closes`: the box ports whose ssh exits at once, the cause it says each time (`SAID`), in order. Returns the
+        pids, each port's opens and the fake clock's time of each open."""
         opens: list[int] = []
+        times: list[float] = []
+        clock = [1000.0]
 
         class Ssh:
             count = 0
@@ -1161,9 +1171,14 @@ class Tunnels(unittest.TestCase):
             def __init__(self, argv, **kw):
                 port = int(argv[argv.index("-R") + 1].split(":")[0])
                 opens.append(port)
+                times.append(clock[0])
                 Ssh.count += 1
                 self.pid = 10_000 + Ssh.count
-                self.code = 255 if opens.count(port) <= closes.get(port, 0) else None
+                causes = closes.get(port, [])
+                n = opens.count(port)
+                closing = n <= len(causes)
+                self.code = 255 if closing else None
+                self.stderr = io.BytesIO(SAID[causes[n - 1]] if closing else b"")
 
             def poll(self):
                 return self.code
@@ -1175,22 +1190,192 @@ class Tunnels(unittest.TestCase):
             def terminate(self):
                 self.code = -15
 
+        def sleep(secs):
+            clock[0] += secs
+
         entry = {"worker_port": 50961}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gpu, "log_dir", return_value=Path(tmp)), \
-                mock.patch.object(gpu.subprocess, "Popen", Ssh), mock.patch.object(gpu.time, "sleep"):
-            return gpu.open_tunnel({"ssh_key": "/k"}, "203.0.113.9:2222", entry, "modal"), opens
+                mock.patch.object(gpu.subprocess, "Popen", Ssh), mock.patch.object(gpu.time, "sleep", sleep), \
+                mock.patch.object(gpu.time, "monotonic", lambda: clock[0]), redirect_stderr(io.StringIO()):
+            pids = gpu.open_tunnel({"ssh_key": "/k"}, "203.0.113.9:2222", entry, "modal", budget=budget)
+            self.log = (Path(tmp) / "tunnel-modal.log").read_text() if (Path(tmp) / "tunnel-modal.log").exists() else ""
+            return pids, opens, [t - 1000.0 for t in times]
 
     def test_a_tunnel_closed_at_once_is_opened_again(self):
-        pids, opens = self.opened({gpu.TUNNEL_PORT_BASE + 3: 1, gpu.TUNNEL_PORT_BASE + 7: 2})
+        pids, opens, _ = self.opened({gpu.TUNNEL_PORT_BASE + 3: [""], gpu.TUNNEL_PORT_BASE + 7: ["", ""]})
         self.assertEqual(len(pids), gpu.TUNNELS)
         self.assertEqual(opens.count(gpu.TUNNEL_PORT_BASE + 3), 2)
         self.assertEqual(opens.count(gpu.TUNNEL_PORT_BASE + 7), 3)
         self.assertEqual(opens.count(50961), 1)
 
-    def test_a_tunnel_that_keeps_closing_fails_the_start(self):
+    def test_a_tunnel_that_keeps_closing_for_no_cause_a_wait_cures_fails_the_start(self):
         with self.assertRaises(SystemExit) as raised:
-            self.opened({gpu.TUNNEL_PORT_BASE + 1: gpu.TUNNEL_TRIES})
+            self.opened({gpu.TUNNEL_PORT_BASE + 1: [""] * gpu.TUNNEL_TRIES})
         self.assertIn(f"1 of the {gpu.TUNNELS} tunnels", str(raised.exception))
+        self.assertIn(f"box port {gpu.TUNNEL_PORT_BASE + 1}: its ssh closed", str(raised.exception))
+
+    def test_a_box_whose_sshd_does_not_answer_yet_is_waited_for_within_the_budget(self):
+        #: every tunnel's key exchange reset or closed ten times -- far past `TUNNEL_TRIES` -- then answered: the tunnels
+        #: open, each try after a growing pause, and the opens never more than a wave at once
+        ports = gpu.tunnel_ports({"worker_port": 50961})
+        pids, opens, times = self.opened({p: ["kex", "closed"] * 5 for p in ports}, budget=200)
+        self.assertEqual(len(pids), gpu.TUNNELS)
+        self.assertEqual({opens.count(p) for p in ports}, {11})
+        self.assertTrue(all(times.count(t) <= gpu.TUNNEL_WAVE for t in times))
+        self.assertEqual(times[:gpu.TUNNEL_WAVE], [0.0] * gpu.TUNNEL_WAVE)
+        self.assertGreaterEqual(times[gpu.TUNNEL_WAVE], gpu.TUNNEL_WAVE_SECS)
+        #: the pauses between one tunnel's tries double to their cap, so ten closes are under two minutes
+        first = [t for p, t in zip(opens, times, strict=True) if p == ports[0]]
+        gaps = [b - a for a, b in zip(first, first[1:], strict=False)]
+        self.assertGreaterEqual(gaps[1], gaps[0])
+        self.assertLessEqual(max(gaps), gpu.TUNNEL_BACKOFF_SECS[1] + gpu.TUNNEL_WAVE_SECS + 0.5)
+        self.assertLess(times[-1], 120)
+        #: what each ssh said is in the tunnels' log, under its box port
+        self.assertIn(f"{ports[0]}: kex_exchange_identification: read: Connection reset by peer", self.log)
+
+    def test_an_sshd_that_never_answers_fails_at_the_budget_and_says_so(self):
+        ports = gpu.tunnel_ports({"worker_port": 50961})
+        with self.assertRaises(SystemExit) as raised:
+            self.opened({ports[2]: ["kex"] * 1000}, budget=60)
+        said = str(raised.exception)
+        self.assertIn("not open after 60 s", said)
+        self.assertIn(f"box port {ports[2]}: the box's sshd did not answer its key exchange", said)
+        self.assertIn("Connection reset by peer", said)
+
+
+#: A FAKE SSH for the tunnels' real processes: a local forward (`-L 127.0.0.1:P:...`) binds P as ssh does, failing with
+#: ssh's own words where P is held; the rest sleep, as an open tunnel does
+FAKE_SSH = """\
+import socket, sys, time
+argv = sys.argv[1:]
+if "-L" in argv:
+    port = int(argv[argv.index("-L") + 1].split(":")[1])
+    held = socket.socket()
+    try:
+        held.bind(("127.0.0.1", port))
+        held.listen()
+    except OSError:
+        sys.stderr.write(f"bind [127.0.0.1]:{port}: Address already in use\\n"
+                         f"channel_setup_fwd_listener_tcpip: cannot listen to port: {port}\\n"
+                         "Could not request local forwarding.\\n")
+        sys.exit(255)
+time.sleep(600)
+"""
+
+
+class TunnelPorts(unittest.TestCase):
+    """THIS MACHINE'S PORT A TUNNEL BINDS (a B200 start, 2026-12-17: `bind [127.0.0.1]:50084: Address already in use`
+    four times, and the start failed): an earlier tunnel of ours holding it is ended, and any other holder is waited out
+    within the budget, then named. Real processes: a fake ssh on PATH (`FAKE_SSH`)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        (root / "bin").mkdir()
+        (root / "bin" / "ssh").write_text(f"#!{sys.executable} -I\n{FAKE_SSH}")
+        (root / "bin" / "ssh").chmod(0o755)
+        self.fake = str(root / "bin" / "ssh")
+        #: an earlier tunnel's ssh as this machine sees it: a process whose program is named ssh (the interpreter by a
+        #: link of that name, running the fake)
+        (root / "earlier").mkdir()
+        (root / "earlier" / "ssh").symlink_to(sys.executable)
+        self.earlier = [str(root / "earlier" / "ssh"), "-I", self.fake]
+        for name, new in (("TUNNELS", 2), ("TUNNEL_SETTLE_SECS", 0.5), ("TUNNEL_BACKOFF_SECS", (0.2, 0.4)),
+                          ("log_dir", lambda: root)):
+            patcher = mock.patch.object(gpu, name, new)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        path = mock.patch.dict(os.environ, {"PATH": f"{root / 'bin'}:{os.environ['PATH']}"})
+        path.start()
+        self.addCleanup(path.stop)
+        with socket_free() as (self.worker_port, self.own_port):
+            pass
+        self.entry = {"worker_port": self.worker_port, "own_port": self.own_port}
+
+    def open(self, budget: float) -> list[int]:
+        with redirect_stderr(io.StringIO()) as said:
+            try:
+                pids = gpu.open_tunnel({"ssh_key": "/k"}, "203.0.113.9", self.entry, "nebius-b200", budget=budget)
+            finally:
+                self.said = said.getvalue()
+        for pid in pids:
+            self.addCleanup(gpu.end_process, pid)
+        return pids
+
+    def test_an_earlier_tunnel_of_ours_holding_the_port_is_ended_and_the_tunnel_binds_it(self):
+        #: an earlier box's tunnel (another address) left running, holding this machine's end of the box's own disk
+        stale = subprocess.Popen([*self.earlier, *gpu.tunnel_argv({"ssh_key": "/k"}, "198.51.100.7", self.worker_port,
+                                                                  None, self.own_port)[1:]],
+                                 stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(stale.kill)
+        deadline = time.time() + 10
+        while router.holder(self.own_port)[1] != stale.pid and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(router.holder(self.own_port), (True, stale.pid))
+        self.assertEqual(gpu.tunnels_to(self.worker_port, self.own_port), [stale.pid])
+        pids = self.open(budget=20)
+        self.assertEqual(len(pids), 2)
+        self.assertIsNotNone(stale.poll())
+        self.assertIn(f"pid {stale.pid}", self.said)
+        self.assertEqual(router.holder(self.own_port)[1], pids[0])
+
+    def test_a_port_another_process_holds_is_waited_out_never_ended(self):
+        #: a socket of this test's own process -- a connection's own end, or any process not a tunnel -- holds the port,
+        #: then lets it go: the tunnel binds it once it is free, and the holder is never signalled
+        held = socket.socket()
+        held.bind(("127.0.0.1", self.own_port))
+        held.listen()
+        threading.Timer(1.5, held.close).start()
+        pids = self.open(budget=20)
+        self.assertEqual(router.holder(self.own_port)[1], pids[0])
+        log = (Path(self.tmp.name) / "tunnel-nebius-b200.log").read_text()
+        self.assertIn(f"bind [127.0.0.1]:{self.own_port}: Address already in use", log)
+
+    def test_a_port_held_past_the_budget_fails_the_start_naming_its_holder(self):
+        held = socket.socket()
+        held.bind(("127.0.0.1", self.own_port))
+        held.listen()
+        self.addCleanup(held.close)
+        with self.assertRaises(SystemExit) as raised:
+            self.open(budget=2)
+        said = str(raised.exception)
+        self.assertIn("this machine's port of the box's own disk was held, by pid", said)
+        self.assertIn(f"pid {os.getpid()}", said)
+        self.assertIn("Could not request local forwarding", said)
+        #: the tunnels that did open are closed again: a failed start leaves no tunnel
+        deadline = time.time() + 10
+        while self.running_fakes() and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.running_fakes(), [])
+
+    def running_fakes(self) -> list[int]:
+        """The fake ssh processes forwarding this test's worker port, still running (not a zombie)."""
+        found = []
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                words = (proc / "cmdline").read_bytes().split(b"\0")
+                zombie = (proc / "stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+            except (OSError, IndexError):
+                continue
+            if self.fake.encode() in words and any(w.endswith(f":127.0.0.1:{self.worker_port}".encode())
+                                                   for w in words) and not zombie:
+                found.append(int(proc.name))
+        return found
+
+
+class socket_free:
+    """Two ports free on 127.0.0.1 now (each bound to port 0 and let go)."""
+
+    def __enter__(self):
+        self.held = [socket.socket(), socket.socket()]
+        for s in self.held:
+            s.bind(("127.0.0.1", 0))
+        return tuple(s.getsockname()[1] for s in self.held)
+
+    def __exit__(self, *_):
+        for s in self.held:
+            s.close()
 
 
 #: the provider's CLI, faked: its replies read from a script directory's state, every call appended to calls.txt

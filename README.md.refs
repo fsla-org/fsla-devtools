@@ -13,12 +13,12 @@
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "c83d5fe3e4bae8a9", "target": "docs/specs/machine/config-and-locks.md#the-machine-commands"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "228d6c32336f", "reviewed": true, "sha256": "687f1cdeed9bd6ba", "target": "docs/specs/measurement/comparison.md#the-comparison"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "5027ba54be74a6cb", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "5b34a0413079e9b4", "target": "docs/specs/router/gpu-boxes.md#the-warm-up"}
+{"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "c5208dc0eb79d916", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "cf7e146f25b5e5e3", "target": "docs/specs/router/gpu-boxes.md#the-warm-up"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "4e5115e7cac6f3e2", "target": "docs/specs/router/router.md#the-reach-table"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "8210722c1903bc63", "target": "docs/specs/router/router.md#the-restart"}
-{"pinned_at": "b6233eeddc4d", "reviewed": true, "sha256": "923849dcf8386a0a", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "6ba8b6e41fccb527", "target": "docs/specs/router/router.md#the-restart"}
+{"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "b7afae3cc2ec7a0d", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "7c72ab658f9e", "reviewed": true, "sha256": "", "target": "fsla_devtools/agent/__init__.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/__init__.py"}

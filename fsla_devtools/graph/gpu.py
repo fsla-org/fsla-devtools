@@ -114,8 +114,21 @@ WORKER_PING_SECS, WORKER_PING_TIMEOUT_SECS = 30, 60
 TUNNELS = 16
 #: the box's loopback ports of the tunnels past the first: this plus the tunnel's index
 TUNNEL_PORT_BASE = 51100
-#: the times a start opens a tunnel that sshd closed at once (`open_tunnel`)
+#: THE TUNNELS' OPEN (`open_tunnel`). A tunnel closed by a cause a wait cures -- the box's sshd not answering its key
+#: exchange yet (a box still booting, or sshd dropping connections that arrive together past its MaxStartups) or a port
+#: still held (on this machine, the router's end of the box's own disk; on the box, a forward of an earlier session) -- is
+#: opened again until the start's budget (`boxes.start_secs` of its kind; `TUNNEL_BUDGET_SECS` where none is given) is
+#: spent, each tunnel's next try `TUNNEL_BACKOFF_SECS` after its close, doubling to the second value; a close of any other
+#: cause is tried `TUNNEL_TRIES` times in all
 TUNNEL_TRIES = 4
+TUNNEL_BUDGET_SECS = 120.0
+TUNNEL_BACKOFF_SECS = (1.0, 8.0)
+#: the tunnels started together, a wave each `TUNNEL_WAVE_SECS`: fewer than sshd's MaxStartups (10 unauthenticated
+#: connections by default, past which it drops new ones at random)
+TUNNEL_WAVE = 8
+TUNNEL_WAVE_SECS = 1.0
+#: a tunnel alive this long after its start is open: one whose forward failed has exited by then (`ExitOnForwardFailure`)
+TUNNEL_SETTLE_SECS = 3.0
 GIB = 1024**3
 
 
@@ -704,32 +717,159 @@ def tunnel_argv(settings: dict, address: str, worker_port: int, box_port: int | 
             "-R", f"{box_port or worker_port}:127.0.0.1:{worker_port}", *own, f"root@{host}"]
 
 
-def open_tunnel(settings: dict, address: str, entry: dict, kind: str | None = None) -> list[int]:
-    """THE TUNNELS (`tunnel_ports`), each an ssh of its own; their pids, the worker API's first."""
+#: WHY A TUNNEL CLOSED, by its ssh's stderr (`_closed_by`): sshd not answering its key exchange yet; this machine's
+#: end of a local forward (`-L`) held; the box's end of a remote forward (`-R`) held
+_SSHD_NOT_ANSWERING = ("kex_exchange_identification", "ssh_exchange_identification", "banner exchange",
+                       "Connection refused", "Connection reset", "Connection closed by", "Connection timed out",
+                       "No route to host", "Network is unreachable")
+_LOCAL_PORT_HELD = ("Could not request local forwarding", "cannot listen to port")
+_BOX_PORT_HELD = ("remote port forwarding failed",)
+
+
+def _closed_by(said: list[str]) -> str | None:
+    """Why a tunnel's ssh closed, by what it said: `sshd` (sshd did not answer its key exchange), `local` (this
+    machine's end of its local forward was held), `box` (the box's end of its remote forward was held), or None (any
+    other cause, which no wait cures)."""
+    text = "\n".join(said)
+    for why, marks in (("local", _LOCAL_PORT_HELD), ("box", _BOX_PORT_HELD), ("sshd", _SSHD_NOT_ANSWERING)):
+        if any(mark in text for mark in marks):
+            return why
+    return None
+
+
+class _Tunnel:
+    """One tunnel's ssh: its stderr copied line by line into the tunnels' log under its box port, its last lines kept
+    for why it closed (`_closed_by`)."""
+
+    def __init__(self, argv: list[str], log: Path, box_port: int, began: float):
+        self.began, self.said = began, []
+        self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.PIPE, start_new_session=True)
+        self.copied = threading.Thread(target=self._copy, args=(log, box_port), daemon=True, name="tunnel-log")
+        self.copied.start()
+
+    def _copy(self, log: Path, box_port: int) -> None:
+        with contextlib.suppress(OSError, ValueError), self.proc.stderr:
+            for raw in self.proc.stderr:
+                line = raw.decode(errors="replace").rstrip()
+                self.said = [*self.said[-19:], line]
+                with open(log, "a") as out:
+                    out.write(f"{box_port}: {line}\n")
+
+    def ended(self) -> list[str]:
+        """What it said, once it has exited (its stderr read to its end)."""
+        self.copied.join(2)
+        return self.said
+
+
+def _tunnel_like(pid: int) -> list[str] | None:
+    """The command line of process `pid` where it is a tunnel's ssh (`tunnel_argv`), else None."""
+    try:
+        words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    argv = [w.decode(errors="replace") for w in words if w]
+    if argv and Path(argv[0]).name == "ssh" and "-N" in argv and "ExitOnForwardFailure=yes" in argv:
+        return argv
+    return None
+
+
+def tunnels_to(worker_port: int, own_port: int | None = None) -> list[int]:
+    """Every tunnel's ssh of this machine (`tunnel_argv`) that forwards the server at `worker_port` (its `-R`) or, with
+    `own_port`, this machine's `own_port` (its `-L`): the router's own, since both ports are its."""
+    mark, local = f":127.0.0.1:{worker_port}", f"127.0.0.1:{own_port}:" if own_port else None
+    found = []
+    for proc in Path("/proc").glob("[0-9]*"):
+        argv = None if int(proc.name) == os.getpid() else _tunnel_like(int(proc.name))
+        if argv and any(w.endswith(mark) or (local and w.startswith(local)) for w in argv):
+            found.append(int(proc.name))
+    return found
+
+
+def _port_held(port: int, mine: set[int]) -> str:
+    """THIS MACHINE'S PORT A LOCAL FORWARD NEEDS, HELD: a tunnel's ssh not among `mine` (an earlier tunnel of ours left
+    running) is ended, and said; any other holder -- a connection whose own end the port is (the ephemeral range is any
+    connection's to take), or another process -- is waited out. Returns what held it."""
+    from fsla_devtools.graph import router
+
+    held, pid = router.holder(port)
+    if not held:
+        return "by nothing once its ssh had closed"
+    if pid is not None and pid not in mine and _tunnel_like(pid):
+        end_process(pid)
+        print(f"gpu: this machine's port {port} was held by an earlier tunnel's ssh (pid {pid}): ended", file=sys.stderr)
+        return f"by an earlier tunnel's ssh (pid {pid}), ended"
+    return f"by {router._holder(pid)}" if pid is not None else "by a socket no process of this user holds"
+
+
+def open_tunnel(settings: dict, address: str, entry: dict, kind: str | None = None,
+                budget: float | None = None) -> list[int]:
+    """THE TUNNELS (`tunnel_ports`), each an ssh of its own; their pids, the worker API's first. An earlier tunnel of
+    ours to the same server or port still running is ended first (one left by a start that stopped short holds the
+    box's end of its forward and this machine's); they open in waves (`TUNNEL_WAVE`), and one that closes is opened
+    again as its cause allows (`_closed_by`, `TUNNEL_TRIES`), until each has stayed open `TUNNEL_SETTLE_SECS` or the
+    budget (seconds; `TUNNEL_BUDGET_SECS` where none is given) is spent."""
     log = log_dir() / f"tunnel-{_kind(kind)}.log"
     ports = tunnel_ports(entry)
-    procs: list = [None] * len(ports)
-    with open(log, "ab") as out:
-        #: sshd drops connections past its MaxStartups (10 unauthenticated, by default) that arrive together, so a
-        #: tunnel that closed at once is opened again, `TUNNEL_TRIES` times in all, before the start counts it failed
-        for _ in range(TUNNEL_TRIES):
-            for i, box_port in enumerate(ports):
-                if procs[i] is None or procs[i].poll() is not None:
-                    procs[i] = subprocess.Popen(tunnel_argv(settings, address, entry["worker_port"], box_port,
-                                                            entry.get("own_port") if i == 0 else None),
-                                                stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                                start_new_session=True)
-            time.sleep(3)
-            if all(p.poll() is None for p in procs):
-                break
-    closed = [p for p in procs if p.poll() is not None]
-    if closed:
-        for p in procs:
-            if p.poll() is None:
-                p.terminate()
-        raise SystemExit(f"{len(closed)} of the {len(procs)} tunnels to {address} closed at once (exit "
-                         f"{closed[0].returncode}); {log}")
-    return [p.pid for p in procs]
+    own_port = entry.get("own_port")
+    for pid in tunnels_to(entry["worker_port"], own_port):
+        end_process(pid)
+        print(f"gpu: an earlier tunnel's ssh (pid {pid}) to the {_kind(kind)} server still ran: ended", file=sys.stderr)
+    budget = TUNNEL_BUDGET_SECS if budget is None else budget
+    began = time.monotonic()
+    tunnels: list[_Tunnel | None] = [None] * len(ports)
+    #: each tunnel's closes, its closes of a cause no wait cures, when its next try may start, and its last close (its
+    #: exit, its cause, what it said, what held the port)
+    closes, others, due = [0] * len(ports), [0] * len(ports), [began] * len(ports)
+    last: list[tuple] = [(None, None, [], "")] * len(ports)
+    wave = None
+    try:
+        while True:
+            now = time.monotonic()
+            for i, t in enumerate(tunnels):
+                if t is None or t.proc.poll() is None:
+                    continue
+                said = t.ended()
+                why = _closed_by(said)
+                held = _port_held(own_port, {x.proc.pid for x in tunnels if x}) if why == "local" and own_port else ""
+                closes[i] += 1
+                others[i] += why is None
+                last[i] = (t.proc.returncode, why, said, held)
+                due[i] = now + min(TUNNEL_BACKOFF_SECS[0] * 2 ** (closes[i] - 1), TUNNEL_BACKOFF_SECS[1])
+                tunnels[i] = None
+                if others[i] >= TUNNEL_TRIES:
+                    raise SystemExit(_tunnels_failed(address, ports, last[i], i, sum(t is None for t in tunnels),
+                                                     now - began, log))
+            unopened = [i for i, t in enumerate(tunnels) if t is None or now - t.began < TUNNEL_SETTLE_SECS]
+            if not unopened:
+                return [t.proc.pid for t in tunnels]
+            if now - began >= budget:
+                failed = next((i for i in unopened if closes[i]), unopened[0])
+                raise SystemExit(_tunnels_failed(address, ports, last[failed], failed, len(unopened), now - began,
+                                                 log))
+            if wave is None or now - wave >= TUNNEL_WAVE_SECS:
+                starting = [i for i, t in enumerate(tunnels) if t is None and due[i] <= now][:TUNNEL_WAVE]
+                for i in starting:
+                    tunnels[i] = _Tunnel(tunnel_argv(settings, address, entry["worker_port"], ports[i],
+                                                     own_port if i == 0 else None), log, ports[i], now)
+                wave = now if starting else wave
+            time.sleep(0.25)
+    except BaseException:
+        for t in tunnels:
+            if t is not None and t.proc.poll() is None:
+                t.proc.terminate()
+        raise
+
+
+def _tunnels_failed(address: str, ports: list[int], last: tuple, i: int, unopened: int, secs: float, log: Path) -> str:
+    """Why the tunnels to `address` did not open (`unopened` of them not open): tunnel `i`'s last close (`last`), its
+    cause in words."""
+    code, why, said, held = last
+    cause = {"sshd": "the box's sshd did not answer its key exchange",
+             "local": f"this machine's port of the box's own disk was held, {held}",
+             "box": "the box's end of its forward was held (an earlier session's)"}.get(why, "its ssh closed")
+    return (f"{unopened} of the {len(ports)} tunnels to {address} not open after {secs:.0f} s; the one at box port "
+            f"{ports[i]}: {cause} (exit {code}: {said[-1] if said else 'it said nothing'}); {log}")
 
 
 def close_tunnel(state: dict) -> None:
@@ -748,23 +888,13 @@ def close_tunnel(state: dict) -> None:
 def stray_tunnels(name: str) -> list[int]:
     """THE TUNNELS AN EARLIER PROCESS OF THIS ROUTER LEFT to instance `name`'s box (a restart ends the router's process,
     never its tunnels' ssh): every ssh of this machine whose command line is a tunnel (`tunnel_argv`) to the instance's
-    worker port, which is this router's own. The boot ends them before it opens its own (`boxctl.Controller.boot`)."""
+    worker port or its own port, which are this router's own (`tunnels_to`). The boot ends them before it opens its own
+    (`boxctl.Controller.boot`), and so does every open of the tunnels (`open_tunnel`)."""
     try:
         _, _, _, entry = _served(name)
     except SystemExit:
         return []
-    mark = f":127.0.0.1:{entry['worker_port']}"
-    found = []
-    for proc in Path("/proc").glob("[0-9]*"):
-        try:
-            words = (proc / "cmdline").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        argv = [w.decode(errors="replace") for w in words if w]
-        if argv[:1] == ["ssh"] and "-N" in argv and "ExitOnForwardFailure=yes" in argv \
-                and any(w.endswith(mark) for w in argv) and int(proc.name) != os.getpid():
-            found.append(int(proc.name))
-    return found
+    return tunnels_to(entry["worker_port"], entry.get("own_port"))
 
 
 def end_process(pid: int) -> None:
@@ -1521,7 +1651,9 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
         #: NO ROUTER START HERE (T337): a start on demand is the router's own (its placer's child, the router's code), and
         #: a start by hand is the owner's code after the front door's `router.ensure` (`front_door.main`); box code that
         #: started the router would restart it from inside it, and ran the front door's hand-off under the router
-        pids = open_tunnel(settings, box.address, entry, name)
+        #: THE TUNNELS' BUDGET is the start's own (its entry's seconds of the start it made): a box whose sshd answers late
+        #: (booting, or dropping connections that arrive together) is waited for within it, never failed at once
+        pids = open_tunnel(settings, box.address, entry, name, budget=boxes.start_secs(settings, resumed)[0])
         state["tunnel"], state["tunnels"] = pids[0], pids[1:]
         write_state(state, name)
         try:

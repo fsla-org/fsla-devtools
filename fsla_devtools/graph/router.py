@@ -1525,6 +1525,25 @@ def placer_socket() -> Path:
 def listener(port: int, proc: Path = Path("/proc")) -> int | None:
     """The process listening on 127.0.0.1:`port` (or every address), by its socket's inode in `/proc/net/tcp` and the
     process holding that inode, or None where no listener is found."""
+    return _socket_owner(port, proc, listening=True)
+
+
+def holder(port: int, proc: Path = Path("/proc")) -> tuple[bool, int | None]:
+    """WHAT HOLDS 127.0.0.1:`port` (or every address) on this machine, in any state -- a listener, or a connection whose
+    own end is that port (a port of the ephemeral range is any connection's to take as its own end, and one that holds it
+    keeps a listener from binding it): whether a socket holds it, and the process holding that socket, None where no
+    process of this user is found (another user's, or a connection's closing state, which no process holds)."""
+    return bool(_socket_inodes(port, proc, listening=False)), _socket_owner(port, proc, listening=False)
+
+
+#: the local addresses a socket on 127.0.0.1 or every address is written as in `/proc/net/tcp` and `tcp6`
+_LOOPBACK_OR_ANY = ("0100007F", "00000000", "00000000000000000000000000000000", "0000000000000000FFFF00000100007F",
+                    "00000000000000000000000001000000")
+
+
+def _socket_inodes(port: int, proc: Path, listening: bool) -> set[str]:
+    """The inodes of the sockets bound to 127.0.0.1:`port` (or every address): the listeners alone, or every state (a
+    socket in TIME_WAIT is written with inode 0, which no process holds)."""
     want = f"{port:04X}"
     inodes = set()
     for table in ("net/tcp", "net/tcp6"):
@@ -1534,10 +1553,15 @@ def listener(port: int, proc: Path = Path("/proc")) -> int | None:
             continue
         for line in lines:
             parts = line.split()
-            if len(parts) > 9 and parts[3] == "0A" and parts[1].rsplit(":", 1)[1] == want and parts[1].split(":")[0] in (
-                    "0100007F", "00000000", "00000000000000000000000000000000",
-                    "0000000000000000FFFF00000100007F", "00000000000000000000000001000000"):
+            if len(parts) > 9 and (parts[3] == "0A" or not listening) and parts[1].rsplit(":", 1)[1] == want \
+                    and parts[1].rsplit(":", 1)[0] in _LOOPBACK_OR_ANY:
                 inodes.add(parts[9])
+    return inodes
+
+
+def _socket_owner(port: int, proc: Path, listening: bool) -> int | None:
+    """The process holding a socket bound to 127.0.0.1:`port` (`_socket_inodes`), or None."""
+    inodes = _socket_inodes(port, proc, listening) - {"0"}
     if not inodes:
         return None
     for fd_dir in proc.glob("[0-9]*/fd"):
@@ -1921,21 +1945,36 @@ class DeskWorkers:
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _watch(self) -> None:
+        """THE WATCH, until the router stops: each worker looked at every `WATCH_SECS` (`_look`). A container runtime
+        that does not answer (`docker inspect` past its timeout, under a loaded machine) leaves that worker's state
+        UNKNOWN for the round -- said, never taken for an ended worker, so a running one is never started again over
+        itself -- and it is asked again the next round; nothing a round meets ends the watch."""
         while not self.stopped.wait(WATCH_SECS):
             for w in self.workers:
                 if self.stopped.is_set():
                     return
-                relay = self.relays.get(w["name"])
-                if relay is None or relay.poll() is not None:
-                    self._say(f"{w['name']}'s relays ended ({relay.returncode if relay else None}): started again")
-                    self._relay(w)
-                if not self.runtime.running(w["container"]):
-                    self._say(f"{w['name']} ended; its last lines:\n{self.runtime.logs(w['container'])}\n"
-                              "started again (that worker alone)")
-                    try:
-                        self._container(w)
-                    except SystemExit as why:
-                        self._say(f"{w['name']} did not start again: {why}")
+                try:
+                    self._look(w)
+                except (subprocess.SubprocessError, OSError) as why:
+                    self._say(f"{w['name']}'s state is unknown (the container runtime did not answer: {why}): asked "
+                              f"again in {WATCH_SECS} s")
+                except Exception as why:  # noqa: BLE001 -- the watch outlives any one round's fault, which it says
+                    self._say(f"{w['name']}'s watch met {type(why).__name__}: {why}; it looks again in {WATCH_SECS} s")
+
+    def _look(self, w: dict) -> None:
+        """One worker looked at: its relays started again where they ended, its container where the runtime says it
+        is not running."""
+        relay = self.relays.get(w["name"])
+        if relay is None or relay.poll() is not None:
+            self._say(f"{w['name']}'s relays ended ({relay.returncode if relay else None}): started again")
+            self._relay(w)
+        if not self.runtime.running(w["container"]):
+            self._say(f"{w['name']} ended; its last lines:\n{self.runtime.logs(w['container'])}\n"
+                      "started again (that worker alone)")
+            try:
+                self._container(w)
+            except SystemExit as why:
+                self._say(f"{w['name']} did not start again: {why}")
 
     def stop(self) -> None:
         self.stopped.set()

@@ -77,10 +77,20 @@ BuildBuddy at its addresses in its own hosts file, no resolver asked; its entryp
 platforms asks, so a shared platform's `gpu_slots=1` runs four correctness actions at once and an exclusive one's
 `=4` runs alone). It dials its provider's server on the router (`worker_port`) through the tunnels the front door
 opens (`gpu.tunnel_argv`: ssh `-R <port>:127.0.0.1:<worker_port>`, so the box needs no port but ssh) for the worker API
-and the tiers of this machine its entry reads as its CAS, the router's AC as its AC. The tunnels are `gpu.TUNNELS` ssh connections, each one TCP flow (one sshd drops at once, as its MaxStartups drops
-connections that arrive together, is opened again, `gpu.TUNNEL_TRIES` times in all), the
+and the tiers of this machine its entry reads as its CAS, the router's AC as its AC. The tunnels are `gpu.TUNNELS` ssh connections, each one TCP flow, the
 worker's stores dialing all of them (`gpu.tunnel_ports`): one flow carried ~10 MB/s at Modal's 77 ms whatever the
-cipher, sixteen ~18 MB/s, and the line ~50 MB/s to a near edge (2026-11-29). The CAS it executes from lives on the box -- a filesystem store over the tiers its entry
+cipher, sixteen ~18 MB/s, and the line ~50 MB/s to a near edge (2026-11-29). THEIR OPEN (`gpu.open_tunnel`) first ends every tunnel of ours still running to
+the instance's worker port or its own port (`gpu.tunnels_to`: one a start that stopped short left holds the box's end of
+its forward and this machine's), then starts them in waves of `gpu.TUNNEL_WAVE`, fewer than sshd's MaxStartups (it
+drops connections past 10 unauthenticated ones at random), and reads why a tunnel that closes closed, by what its ssh
+said (each line in the tunnels' log under its box port). One closed by sshd not answering its key exchange (a box still
+booting, a MaxStartups drop), by this machine's port held or by the box's end of its forward held is opened again after a pause of
+1 s doubling to 8 s (`gpu.TUNNEL_BACKOFF_SECS`) until the start's own budget is spent (its entry's `start_secs` of the
+start it made), never failing the step at once; a close of any other cause is opened again `gpu.TUNNEL_TRIES` times in
+all. THIS MACHINE'S PORT the first tunnel binds (`own_port`; the default router port's own ports, 50081 and up, lie in
+the ephemeral range, which any connection may take as its own end) found held is looked up by its socket in any state
+(`router.holder`): a tunnel's ssh of ours is ended, any other holder waited out and named where the budget ends first.
+A tunnel alive `gpu.TUNNEL_SETTLE_SECS` after its start is open; a failed open closes the ones that opened. The CAS it executes from lives on the box -- a filesystem store over the tiers its entry
 reads ([the reach table](router.md#the-reach-table)), seeded by the prepared image -- so a blob it already holds never crosses the
 home link; what it lacks it reads from the tiers it reads, nearest first, and its outputs it writes to the tiers it
 writes, its action results to the router. A step's longest run there is the box's lifetime (the
@@ -387,8 +397,8 @@ front door makes sure the router runs before any of them. Each running box's min
 (`boxctl.arm_minder`). One instance's actions hold its lock (`boxctl.Memory.lock`), so two never interleave. AT ITS BOOT
 (`boxctl.Controller.boot`) the controller removes the box states an older router kept as files (`gpu/*.json` in its state
 directory), saying each, takes every listed box of this router into memory, and ADOPTS a running one: the tunnels an
-earlier process of this router left (`gpu.stray_tunnels`: the ssh tunnels to the instance's worker port, which is this
-router's) are ended and a start reaches the box again -- its tunnels, its worker, its agent's offer and its minder.
+earlier process of this router left (`gpu.stray_tunnels`: the ssh tunnels to the instance's worker port or its own
+port, which are this router's) are ended and a start reaches the box again -- its tunnels, its worker, its agent's offer and its minder.
 A COMMAND'S OWN IDLE HOLD: `--gpu_idle_hold_min=<minutes>` on a build or test command (0: none) is how long a box its steps ran
 on stays after its last step, carried as the `x-fsla-idle-hold` header, in seconds (no part of any action's key) and logged on the
 `place` line. The box keeps the longest hold any command asked within the last hour (its box pool's memory, `boxlog.PlanBook`, told by the router's events), else the default

@@ -103,7 +103,10 @@ a placer left draining admits again by itself after the bound and a minute), log
 in `drain.log` in the router's state directory (the count in flight, every 30 s, then `drained after N s` or `bound reached
 ... with N still in flight`). The desk worker's restart is this one: its container and relays stop with the supervisor
 (`DeskWorkers.stop`), so a change of its image or settings is a router restart and is drained; a worker that crashed
-alone is started again by the supervisor's watch with no drain (nothing it ran survives). The front door that restarts
+alone is started again by the supervisor's watch with no drain (nothing it ran survives). The watch (`DeskWorkers._watch`)
+runs until the router stops: a container runtime that does not answer (`docker inspect` past its timeout) leaves that
+worker's state unknown for the round, said and asked again the next, never taken for an ended worker, and any other fault
+of a round is said and the watch goes on. The front door that restarts
 holds the router's lock while it waits, so another front door's `ensure` waits behind it. Steps no placer places (BuildBuddy's
 default route, a cache-only router's) are not counted, and a router that predates the drain answers it as no op: the
 restart goes ahead at once and says so. `bazel --router stop` is by hand and drains nothing. Bazel's retries

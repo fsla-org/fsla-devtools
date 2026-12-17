@@ -5,7 +5,7 @@
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "201e7305fba8ee0b", "target": "docs/specs/measurement/instruments.md#the-store-step"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "536aed911c3a9819", "target": "docs/specs/router/router.md#the-desk-s-cards"}
-{"pinned_at": "b6233eeddc4d", "reviewed": true, "sha256": "923849dcf8386a0a", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "b7afae3cc2ec7a0d", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "16741a85f84e84ea", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "86e8d6be6b4b111a", "target": "fsla_devtools/graph/front_door.py::gpu_work"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "72bdf5cfbc92c25c", "target": "fsla_devtools/graph/plan.py::device_work"}
