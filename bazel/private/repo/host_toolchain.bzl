@@ -26,8 +26,9 @@ top="${BASH_SOURCE[0]%/bin/*}"
 #: command): the compiler then names the headers it read by their execroot paths, which Bazel checks against the declared ones
 top="${top#"$(pwd -P)"/}"
 #: the repository where it is, not where a sandbox links it from: the linker reads a linker script's paths in the sysroot
-#: only when the script resolves inside it
-at="$(readlink -f "${BASH_SOURCE[0]}")"
+#: only when the script resolves inside it. `command -p` finds readlink in the standard utilities' path, never the
+#: caller's PATH, which a caller (nvcc, run in an empty environment) leaves without it
+at="$(command -p readlink -f "${BASH_SOURCE[0]}")"
 at="${at%/bin/*}"
 #: the root's libraries the programs load, and the toolset's own (binutils' libbfd and libopcodes)
 export LD_LIBRARY_PATH="$at/libs:$at/root/TOOLSET/lib64"
