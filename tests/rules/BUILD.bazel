@@ -18,6 +18,7 @@ load(
     "device_session",
     "drawn",
     "instrument",
+    "pytest_tier",
     "results_store",
     "runfiles_files",
     "timing_bundle",
@@ -405,12 +406,29 @@ device_sanitize(
     venv = VENV,
 )
 
+#: A command word in braces is a tool's placeholder only where the braces hold a plain name: a JSON object (a sanitizer
+#: lane's `tool_options`) is passed as it is. A CPU tier, so the gate runs the rule's implementation, as no device lane's
+pytest_tier(
+    name = "braced_json_word",
+    size = "small",
+    tags = ["unit"],
+    cmd = [
+        "python3",
+        "-c",
+        "import json, os, sys; assert os.path.isfile(sys.argv[1]); assert json.loads(sys.argv[2]) == {'synccheck': ['--num-cuda-barriers', '512']}",
+        "{fake_instrument.py}",
+        '{"synccheck":["--num-cuda-barriers","512"]}',
+    ],
+    tools = {"//tests:fake_instrument.py": "fake_instrument.py"},
+    venv = VENV,
+)
+
 #: A lane's `tool_options` (a tool to the options its run alone is given) is analysed with the lane
 device_sanitize(
     name = "sanitize_options",
     tags = ["unit"],
     pin = "//tests:fake_entries.py",
-    sanitizer = "//tests:fake_instrument.py",
+    sanitizer = "compute-sanitizer",
     tests = ["tests/test_kernel.py::test_a"],
     tool_options = {"synccheck": ["--num-cuda-barriers", "512"]},
     needs = ["gpu_device"],

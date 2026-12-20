@@ -77,12 +77,22 @@ def _jit_env(ctx, carried):
     lines += 'export CPATH="$(dirname "$TEST_SRCDIR/%s")"\n' % _runfiles_path(jit.include)
     return lines + _JIT_CACHE
 
+_NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+"
+
+def _placeholder(word):
+    """A `cmd` word's tool name where the word is a placeholder (`{compute-sanitizer}`: a plain name in braces), else None."""
+    name = word[1:-1]
+    if len(word) > 2 and word[0] + word[-1] == "{}" and not name.strip(_NAME_CHARS):
+        return name
+    return None
+
 def _tier_impl(ctx):
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     env = environment(ctx)
     if bool(ctx.attr.cmd) == bool(ctx.attr.tests) or (ctx.attr.cmd and ctx.attr.marks):
         fail("%s: a pytest tier names its paths (`tests`, with `marks`), a lane its command (`cmd`): exactly one" % ctx.label)
-    #: a lane reaches a tool by its path alone: a `cmd` word naming it in braces (`{compute-sanitizer}`) is that path
+    #: a lane reaches a tool by its path alone: a `cmd` word naming it in braces (`{compute-sanitizer}`) is that path; a
+    #: word whose braces hold anything but a plain name (a JSON object, `{"synccheck": [...]}`) is passed as it is
     paths = {}
     for target, binary in ctx.attr.tools.items():
         found = [f for f in target.files.to_list() if f.basename == binary]
@@ -90,12 +100,12 @@ def _tier_impl(ctx):
             fail("%s carries %d files named %s" % (target.label, len(found), binary))
         paths[binary] = found[0]
     if ctx.attr.cmd:
-        braced = [w[1:-1] for w in ctx.attr.cmd if len(w) > 2 and w[0] + w[-1] == "{}"]
+        braced = [_placeholder(w) for w in ctx.attr.cmd if _placeholder(w)]
         unknown = [name for name in braced if name not in paths]
         unused = [name for name in paths if name not in braced]
         if unknown or unused:
             fail("%s: the command's braced words %s and its tools %s must name each other" % (ctx.label, braced, sorted(paths)))
-        words = [('"$TEST_SRCDIR/_main/%s"' % paths[w[1:-1]].short_path) if len(w) > 2 and w[0] + w[-1] == "{}" else shell.quote(w) for w in ctx.attr.cmd]
+        words = [('"$TEST_SRCDIR/_main/%s"' % paths[_placeholder(w)].short_path) if _placeholder(w) else shell.quote(w) for w in ctx.attr.cmd]
         run = "exec %s \"$@\"\n" % " ".join(words)
     else:
         words = list(ctx.attr.tests) + (["-m", ctx.attr.marks] if ctx.attr.marks else [])
