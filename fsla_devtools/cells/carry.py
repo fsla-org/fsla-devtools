@@ -9,6 +9,10 @@ backing (`dense` or `paged`) and whether it enters empty (`fresh`), carries a dr
 and never how a kernel runs it: a launch shape, a window grid or a stream count is the arm's, so two kernels timed on
 one cell read the same tensors.
 
+Two streams: the routing amplitudes come from a generator at ``seed``, the gain, the values and a carried cell's entry
+state from one at ``seed + VALUE_SEED_OFFSET``, so two cells of one seed that differ only in routing (a sparse draw
+consumes more random numbers than a dense one) read the same gain, values and entry state.
+
 Symbols, each at first use: ``D`` = routing depth, ``B_l`` = level ``l``'s digit count, ``N = prod_l B_l`` = leaf
 capacity, ``DV`` = the value width, ``L`` = tokens, ``BH`` = batch times heads, ``k_tok`` = a token's nonzero digits
 on a sparse level (a `k<n>` entry: a property of the draw, never told to a kernel).
@@ -33,6 +37,9 @@ TIERS = ("oracle", "probe", "both")
 #: THE ONE TOKEN a ``deposit`` draw makes live. Not the window's first: a token index a kernel's segment layout has to
 #: place correctly is what makes the cell a test of the layout rather than of its origin.
 DEPOSIT_TOKEN = 5
+#: the offset of the VALUES' generator seed from the routing's: the gain, the values and a carried cell's entry state come
+#: from their own stream, so two cells of one seed that differ only in routing (alternating and dense) draw the same ones
+VALUE_SEED_OFFSET = 500
 
 
 def check(cell) -> None:
@@ -132,7 +139,7 @@ class RealizedCell:
     v: object
     #: ``[BH, N, DV + 1]`` fp32, CANONICAL leaf order (level 0 the most significant digit): the entry state a
     #: ``carried`` cell binds (value columns ``0.1 * N(0, 1)``, the mass column their magnitudes), or None. Drawn after
-    #: every operand, so binding one moves no other tensor of the cell.
+    #: the gain and the values from their stream, so binding one moves no other tensor of the cell.
     entry: object = None
 
     def doubles(self):
@@ -140,7 +147,7 @@ class RealizedCell:
                 self.gain.double(), self.v.double())
 
 
-def _degenerate(cell, shape, gen, device):
+def _degenerate(cell, shape, values_gen, device):
     """The two draws with NO support to sample: nothing live, and exactly one deposit.
 
     ``dead`` puts zero amplitude on every digit of every level on both sides, so no token reads and no token writes --
@@ -159,8 +166,8 @@ def _degenerate(cell, shape, gen, device):
         write = tuple(torch.zeros(B, T, H, w, device=device, dtype=torch.float64) for w in widths)
         for level in write:
             level[:, DEPOSIT_TOKEN, :, 0] = 1.0
-    gain = torch.rand(B, T, H, device=device, dtype=torch.float64, generator=gen) + 0.5
-    v = torch.randn(B, T, H, cell.dv, device=device, dtype=torch.float64, generator=gen)
+    gain = torch.rand(B, T, H, device=device, dtype=torch.float64, generator=values_gen) + 0.5
+    v = torch.randn(B, T, H, cell.dv, device=device, dtype=torch.float64, generator=values_gen)
     return RealizedCell(cell=cell, read=tuple(x.to(torch.bfloat16) for x in zeros),
                         write=tuple(x.to(torch.bfloat16) for x in write), gain=gain.to(torch.bfloat16),
                         v=v.to(torch.bfloat16))
@@ -248,6 +255,7 @@ def realize(cell, B: int = 1, H: int | None = None, device: str = "cuda") -> Rea
 
     H = cell.H if H is None else H
     gen = torch.Generator(device=device).manual_seed(cell.seed)
+    values_gen = torch.Generator(device=device).manual_seed(cell.seed + VALUE_SEED_OFFSET)
     shape = (B, cell.tokens, H)
     widths = cell.routing.topology
     live = tuple(max(1, int(w * cell.support)) for w in widths)
@@ -261,7 +269,7 @@ def realize(cell, B: int = 1, H: int | None = None, device: str = "cuda") -> Rea
         return simplex(at + (width,), kt, gen, device, live=lv)
 
     if cell.draw in DEGENERATE:
-        drawn = _degenerate(cell, shape, gen, device)
+        drawn = _degenerate(cell, shape, values_gen, device)
     else:
         if cell.draw in ("iid", "cohort"):
             #: every read head of the group reads by one tuple (`check`)
@@ -275,16 +283,17 @@ def realize(cell, B: int = 1, H: int | None = None, device: str = "cuda") -> Rea
         else:
             read, write = _corner(cell, shape, gen, device)
             read, write = tuple(x.to(torch.bfloat16) for x in read), tuple(x.to(torch.bfloat16) for x in write)
-        gain = torch.rand(*shape, device=device, dtype=torch.float64, generator=gen) + 0.5
-        v = torch.randn(*shape, cell.dv, device=device, dtype=torch.float64, generator=gen)
+        gain = torch.rand(*shape, device=device, dtype=torch.float64, generator=values_gen) + 0.5
+        v = torch.randn(*shape, cell.dv, device=device, dtype=torch.float64, generator=values_gen)
         drawn = RealizedCell(cell=cell, read=read, write=write, gain=gain.to(torch.bfloat16), v=v.to(torch.bfloat16))
     if cell.state == "carried":
         entry_state = 0.1 * torch.randn(B * H, cell.routing.N, cell.dv + 1, device=device, dtype=torch.float64,
-                                        generator=gen)
+                                        generator=values_gen)
         entry_state[..., cell.dv] = entry_state[..., cell.dv].abs()
         drawn = dataclasses.replace(drawn, entry=entry_state.to(torch.float32))
     return drawn
 
 
-__all__ = ["BACKINGS", "CORNERS", "DEGENERATE", "DEPOSIT_TOKEN", "DRAWS", "STATES", "TIERS", "RealizedCell",
+__all__ = ["BACKINGS", "CORNERS", "DEGENERATE", "DEPOSIT_TOKEN", "DRAWS", "STATES", "TIERS", "VALUE_SEED_OFFSET",
+           "RealizedCell",
            "check", "clustered", "declared_sparsity", "realize", "simplex"]

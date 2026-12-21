@@ -13,7 +13,7 @@ from pathlib import Path
 
 import torch
 
-from fsla_devtools.cells import FILES, build, carry, cell, central, decode, form, producer
+from fsla_devtools.cells import FILES, build, carry, cell, central, decode, form, layer, producer
 
 #: THE CORNERS, frozen: a named region of the distribution, once a cell, never leaves the registry.
 CORNERS = ("carry-tied-k4-256x256-T1024-s35906", "carry-concentrated-256x256-T1024-s24995",
@@ -100,7 +100,7 @@ class CarriedOracleCells(unittest.TestCase):
         for name, bases in registry.derived.items():
             c = build(registry.cell(name))
             if c.kind == "carry":
-                families.setdefault((bases, c.tokens, c.seed), []).append(c)
+                families.setdefault((bases, c.tokens, c.seed, c.routing), []).append(c)
         widths = sorted(sorted(c.dv for c in family) for family in families.values() if len(family) > 1)
         self.assertEqual(widths, [[32, 40, 64], [32, 64], [32, 96]])
         for family in families.values():
@@ -310,6 +310,68 @@ class Producers(unittest.TestCase):
     def test_a_producer_cell_refuses_an_alpha_no_shipped_producer_solves(self):
         with self.assertRaisesRegex(ValueError, "shipped producer"):
             form.cell(None, kind="producer", seed=0, tokens=8, routing={"topology": [8], "write": ["entmax1.7"]})
+
+
+class PairedInputs(unittest.TestCase):
+    """The sweep's dense cell takes its alternating partner's seed: the pair draws the same hidden states, values, gains
+    and entry state and differs only in routing."""
+
+    @staticmethod
+    def pairs(kind, prefix, dense_word, alt_word):
+        """``(dense, alternating)`` cell pairs of the sweep: a dense cell whose alternating partner is of its topology,
+        read terms, write heads and seed."""
+        cells = {name: build(record) for name, record in central().cells.items()}
+        found = []
+        for name, dense in cells.items():
+            if dense.kind != kind or not name.startswith(f"{kind}-dense-{dense_word}") or dense.tokens != 65536:
+                continue
+            partner = cells.get(name.replace(f"{kind}-dense-{dense_word}", f"{kind}-alt-{alt_word}", 1))
+            if partner is not None and partner.seed == dense.seed:
+                found.append((dense, partner))
+        return found
+
+    def test_every_dense_layer_cell_of_the_sweep_has_a_partner_of_its_seed(self):
+        pairs = self.pairs("layer", "layer", "softmax-", "entmax1.5-")
+        self.assertEqual(sorted(d.seed for d, _ in pairs), [7401, 7410, 7412, 7414])
+        for dense, alt in pairs:
+            self.assertEqual((dense.routing.topology, dense.group, dense.H, dense.hidden, dense.dv, dense.gain),
+                             (alt.routing.topology, alt.group, alt.H, alt.hidden, alt.dv, alt.gain))
+            self.assertNotEqual(dense.routing, alt.routing)
+
+    def test_every_dense_carry_cell_of_the_sweep_has_a_partner_of_its_seed(self):
+        pairs = self.pairs("carry", "carry", "", "k2-")
+        self.assertEqual(sorted(d.seed for d, _ in pairs), [7510, 7512, 7514, 30518])
+        for dense, alt in pairs:
+            self.assertEqual((dense.routing.topology, dense.group, dense.H, dense.dv, dense.state),
+                             (alt.routing.topology, alt.group, alt.H, alt.dv, alt.state))
+            self.assertNotEqual(dense.routing, alt.routing)
+
+    def test_a_pair_of_layer_cells_draws_the_same_hidden_states_and_values(self):
+        for dense, alt in self.pairs("layer", "layer", "softmax-", "entmax1.5-"):
+            a, b = (layer.realize(dataclasses.replace(c, tokens=64), device="cpu") for c in (dense, alt))
+            self.assertTrue(torch.equal(a.x, b.x) and torch.equal(a.v, b.v), dense.name)
+
+    def test_a_pair_of_carry_cells_draws_the_same_values_gains_and_entry_state(self):
+        for dense, alt in self.pairs("carry", "carry", "", "k2-"):
+            small = {"tokens": 64, "H": 1, "state": "carried" if dense.routing.N <= 65536 else "fresh"}
+            a, b = (carry.realize(dataclasses.replace(c, **small), device="cpu") for c in (dense, alt))
+            self.assertTrue(torch.equal(a.v, b.v) and torch.equal(a.gain, b.gain), dense.name)
+            self.assertEqual(a.entry is None, b.entry is None)
+            if a.entry is not None:
+                self.assertTrue(torch.equal(a.entry, b.entry), dense.name)
+            #: the routing is what differs
+            self.assertFalse(all(torch.equal(x, y) for x, y in zip(a.write, b.write, strict=True)), dense.name)
+
+    def test_a_carry_cells_values_do_not_move_with_its_routing_or_its_group(self):
+        k4 = per_form([16, 16], ("k4", "dense"), ("dense", "k4"))
+        dense = per_form([16, 16], ("dense", "dense"), ("dense", "dense"))
+        a, b = (carry.realize(c, device="cpu") for c in (k4, dense))
+        self.assertTrue(torch.equal(a.v, b.v) and torch.equal(a.gain, b.gain))
+
+
+def per_form(widths, write, read):
+    routing = {"topology": widths, "write": list(write), "read": [list(read)]}
+    return form.cell(None, kind="carry", seed=3, routing=routing, tokens=64, tier="oracle")
 
 
 if __name__ == "__main__":
