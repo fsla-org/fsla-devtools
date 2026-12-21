@@ -51,6 +51,8 @@
   {"kind": "carry", "seed": 53743, "routing": {"topology": [256, 256], "write": ["k4", "dense"], "read": [["dense", "k4"]]}, "tokens": 65536, "group": 4, "tier": "probe"},
   {"kind": "carry", "seed": 41917, "routing": {"topology": [256, 256], "write": ["dense", "dense"], "read": [["dense", "dense"]]}, "tokens": 65536, "H": 4, "tier": "probe"},
   {"kind": "carry", "seed": 28843, "routing": {"topology": [256, 256], "write": ["k4", "dense"], "read": [["dense", "k4"]]}, "tokens": 65536, "H": 4, "tier": "probe"},
+  {"kind": "carry", "seed": 30517, "routing": {"topology": [16, 16, 16, 16], "write": ["k2", "dense", "k2", "dense"], "read": [["dense", "k2", "dense", "k2"]]}, "tokens": 65536, "group": 4, "tier": "probe"},
+  {"kind": "carry", "seed": 30518, "routing": {"topology": [16, 16, 16, 16], "write": ["k2", "dense", "k2", "dense"], "read": [["dense", "k2", "dense", "k2"]]}, "tokens": 65536, "H": 4, "group": 4, "tier": "probe"},
   {"kind": "carry", "seed": 35906, "routing": {"topology": [256, 256], "write": ["k4", "k4"], "read": [["tied", "tied"]]}, "tokens": 1024, "tier": "oracle"},
   {"kind": "carry", "seed": 24995, "routing": {"topology": [256, 256]}, "tokens": 1024, "draw": "concentrated", "tier": "oracle"},
   {"kind": "carry", "seed": 51937, "routing": {"topology": [256, 256]}, "tokens": 1536, "draw": "flip", "flip_period": 512, "tier": "oracle"},
