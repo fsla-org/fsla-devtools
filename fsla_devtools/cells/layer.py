@@ -2,7 +2,8 @@
 projections read and the values it mixes, drawn from a seed, and the routing and logit gain its producer is built with.
 
 A layer cell (`fsla_devtools.cells.form.Cell`, kind `layer`) is a batch of ``B`` sequences of ``tokens`` prefill tokens
-(and ``decode_steps`` more, taken one at a time after the prefill), hidden states of width ``hidden`` and values of
+(and ``decode_steps`` more, taken one at a time after the prefill; with a ``context``, the prefill of ``context`` tokens
+that comes first and leaves the state the ``tokens`` continue), hidden states of width ``hidden`` and values of
 ``H`` write heads of width ``dv``, in one dtype; its ROUTING in FSLA's own terms (the topology, a write activation a
 level, a read tuple a read head of its ``group``) and its logit ``gain``, the factor the layer's routing projection is
 scaled by. How a package's layer is constructed from that is the package's (fsla's `measure.cells.layer`). ``seed`` is
@@ -26,14 +27,15 @@ def check(cell) -> None:
             or any(len(head) != r.D for head in r.read):
         raise ValueError(f"a layer states one write activation a level and one read tuple (or one a read head of its "
                          f"group of {cell.group}) of one entry a level; got {r}")
-    if cell.gain <= 0 or cell.decode_steps < 0:
-        raise ValueError(f"a layer's gain is positive and its decode steps none or more; got {cell.gain}, "
-                         f"{cell.decode_steps}")
+    if cell.gain <= 0 or cell.decode_steps < 0 or cell.context < 0:
+        raise ValueError(f"a layer's gain is positive and its decode steps and context none or more; got "
+                         f"{cell.gain}, {cell.decode_steps}, {cell.context}")
 
 
 @dataclass(frozen=True, slots=True)
 class RealizedLayer:
-    """A drawn layer cell: ``x`` ``[B, tokens + decode_steps, hidden]`` and ``v`` ``[B, tokens + decode_steps, H, dv]``."""
+    """A drawn layer cell: ``x`` ``[B, context + tokens + decode_steps, hidden]`` and ``v`` ``[B, context + tokens +
+    decode_steps, H, dv]``, the context's tokens first, then the prefill's, then the decoded ones."""
 
     #: the drawn cell (`form.Cell`, kind layer)
     cell: object
@@ -42,16 +44,16 @@ class RealizedLayer:
 
     @property
     def prefill(self):
-        """``(x, v)`` over the prefill tokens alone, contiguous."""
-        T = self.cell.tokens
-        return self.x[:, :T].contiguous(), self.v[:, :T].contiguous()
+        """``(x, v)`` over the prefill tokens alone (after the context's), contiguous."""
+        start, end = self.cell.context, self.cell.context + self.cell.tokens
+        return self.x[:, start:end].contiguous(), self.v[:, start:end].contiguous()
 
 
 def realize(cell, device: str = "cuda") -> RealizedLayer:
     import torch
 
     gen = torch.Generator(device=device).manual_seed(cell.seed + INPUT_SEED_OFFSET)
-    total = cell.tokens + cell.decode_steps
+    total = cell.context + cell.tokens + cell.decode_steps
     x = torch.randn((cell.B, total, cell.hidden_size), device=device, dtype=cell.torch_dtype, generator=gen)
     v = torch.randn((cell.B, total, cell.H, cell.dv), device=device, dtype=cell.torch_dtype, generator=gen)
     return RealizedLayer(cell, x, v)

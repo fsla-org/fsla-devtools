@@ -35,7 +35,7 @@ does not reach (`carry.CORNERS`) -- and the two DEGENERATE draws state their top
 THE NAME is `name(cell)`:
 
     <kind>-<routing>-<widths>-T<tokens>[-q<group>][-dv<width>][-sup<support>][-<backing>][-<state>][-h<heads>]
-        [-g<gain>][-dec<steps>][-<dtype>][-s<seed>]
+        [-g<gain>][-dec<steps>][-ctx<context>][-<dtype>][-s<seed>]
 
 A DECODE cell is one step unless it states a chain of them, so its name spells its tokens only past one:
 
@@ -133,6 +133,8 @@ class Cell:
     hidden: int = 0
     #: single-token steps a layer takes after its prefill
     decode_steps: int = 0
+    #: a layer's CONTEXT: the tokens its own prefill takes first, whose state the layer's ``tokens`` then continue
+    context: int = 0
     #: the LOGIT GAIN: a layer's routing projection is scaled by it, a producer's logits are drawn at it
     gain: float = 1.0
     #: a carry draw's support structure: `iid` (each token its entries' draw), `cohort` (runs of `cohort` tokens share
@@ -176,7 +178,7 @@ class Cell:
 #: what a kind reads, beside `kind`, `seed`, `tokens` and `note`: every other field is held at its default
 READS = {
     "carry": ("routing", "H", "group", "dv", "draw", "cohort", "flip_period", "support", "backing", "state", "tier"),
-    "layer": ("routing", "B", "H", "group", "dv", "dtype", "hidden", "decode_steps", "gain"),
+    "layer": ("routing", "B", "H", "group", "dv", "dtype", "hidden", "decode_steps", "context", "gain"),
     "producer": ("routing", "gain", "masked"),
     "qkv": ("B", "H", "dv", "dtype", "causal"),
     "decode": ("routing", "B", "H", "group", "dv", "state", "order"),
@@ -279,7 +281,7 @@ def name(cell: Cell) -> str:
 _SUFFIXES = (("group", lambda v: f"q{v}"), ("dv", lambda v: f"dv{v}"), ("support", lambda v: f"sup{_g(v)}"),
              ("backing", str), ("state", str), ("order", lambda v: "o" + "".join(map(str, v))),
              ("H", lambda v: f"h{v}"), ("gain", lambda v: f"g{_g(v)}"),
-             ("decode_steps", lambda v: f"dec{v}"), ("dtype", str),
+             ("decode_steps", lambda v: f"dec{v}"), ("context", lambda v: f"ctx{v}"), ("dtype", str),
              ("seed", lambda v: f"s{v}"))
 
 

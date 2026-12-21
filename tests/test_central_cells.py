@@ -142,6 +142,8 @@ class Names(unittest.TestCase):
         self.assertEqual(cell("carry-alt-k4-256x256-T65536-h4-s28843").H, 4)
         decode = cell("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4")
         self.assertEqual((decode.H, decode.decode_steps, decode.dtype, decode.gain), (2, 8, "fp32", 1.0))
+        continued = cell("layer-alt-entmax1.5-16x16x16x16-T4096-q4-h4-g4-ctx65536-s7431")
+        self.assertEqual((continued.context, continued.tokens, continued.decode_steps), (65536, 4096, 0))
         self.assertEqual(cell("layer-dense-softmax-256-T128-h2-dec8-fp32-s10").routing.write, ("softmax",))
         self.assertEqual(cell("layer-alt-entmax1.5-8x8x8x8-T512-g8-s3").gain, 8.0)
         self.assertEqual(cell("producer-w16-s30-masked-a2").routing.write, ("entmax2",))
