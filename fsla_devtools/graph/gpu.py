@@ -189,7 +189,7 @@ def worker_config(provider: dict, volume: str | None = None) -> dict:
     lifetime = boxes.filled(boxes.schema(provider["kind"], provider["settings"]), provider["settings"])["minutes"] * 60
     direct = provider.get("buildbuddy")
     disk = {"filesystem": {"content_path": f"{BOX_ROOT}/cas", "temp_path": f"{BOX_ROOT}/tmp-cas",
-                           "eviction_policy": {"max_bytes": BOX_CAS_GB * GIB}}}
+                           "eviction_policy": {"max_bytes": one.store_bytes(BOX_CAS_GB * GIB)}}}
     own = {"disk": {"ref_store": {"name": "BOX_DISK"}}}
     #: the volume's store is a named store the chain reaches by ref_store: NativeLink's ref_store does not claim
     #: file-update optimization and a bare filesystem store does, which would have the action's output file moved into
@@ -1007,11 +1007,13 @@ def warm(kind: str, provider: object, settings: dict, address: str) -> dict | No
     `address`, and stored by digest in its own store that outlives it -- the worker's CAS on its disk (`BOX_ROOT`), or
     the provider's own (`warm_store`: Modal's Volume). Its window (`began`, `ended`) and what it did; None where nothing
     is recorded. A failed warm-up fails no start."""
+    from fsla_devtools.graph import worker
+
     held = warmup.manifest()
     if not held["archives"]:
         return None
     began = time.time()
-    cas, cap = getattr(provider, "warm_store", (f"{BOX_ROOT}/cas", BOX_CAS_GB * GIB))
+    cas, cap = getattr(provider, "warm_store", (f"{BOX_ROOT}/cas", worker.store_bytes(BOX_CAS_GB * GIB)))
     try:
         done = ssh(settings, address, "bash -s", WARM_SECS, stdin=warmup.program(held, cas, cap, WARM_AT))
         found = warmup.report(done.stdout) or {"error": f"exit {done.returncode}: {done.stderr.strip()[-300:]}"}

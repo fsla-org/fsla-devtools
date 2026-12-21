@@ -206,6 +206,14 @@ class Disk(Machine):
         self.assertNotIn("directory_cache", local)
         self.assertLess(local["max_inflight_tasks"] * 59 + 1, 65000)
 
+    def test_the_desk_worker_s_store_is_half_its_disk_bound_so_the_store_and_its_executable_copies_stay_within_work_gb(self):
+        """`router.desk.work_gb` bounds the folder: the store (`cas`) and the executable copies beside it (`cas.exec`, as large
+        as the blobs) share it (docs/specs/router/worker.md#the-input-staging)."""
+        settings = router.settings()
+        [w] = router.desk_workers(settings)
+        [disk] = [s for s in router.desk_worker_config(settings, w)["stores"] if s["name"] == "WORKER_DISK"]
+        self.assertEqual(disk["filesystem"]["eviction_policy"]["max_bytes"] * 2, settings["desk"]["work_gb"] * router.GIB)
+
     def test_the_logs_bound_is_a_setting_with_a_default_and_a_wrong_one_is_refused(self):
         self.assertEqual(router.settings()["log_mb"], router.LOG_MB)
         self.assertEqual(router.log_cap({"log_mb": 3}), 3 * 1024**2)

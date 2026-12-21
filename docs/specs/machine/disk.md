@@ -105,6 +105,11 @@ server is not running and which has gone unused for six hours (`stale.BUNDLE_IDL
 each build-cache entry no code of the four repositories reads or writes any more (`stale.RETIRED`: `keys`, the keyed
 engine's results; not `pycache`, which `bazel run //:dev_env` (`fsla_devtools/machine.py`) points `sys.pycache_prefix` at), and prints a line for each.
 
+**The machine's rc files are collected.** The machine's rc is named by its content (`machine-<hash>.bazelrc` in the build cache's Bazel folder), so each change of the machine's config or of this module leaves one behind, and one written before a cache key
+existed names that key's old default (the repository cache's `~/.cache/fsla/build/bazel/repository`) to every Bazel that reads it. Every run through the front door marks the rc it uses as used now and deletes each
+other `machine-*.bazelrc` unused for a day (`front_door.MACHINE_RC_UNUSED_SECS`), so no rc outlives the front doors that wrote it
+and an old location cannot be written back.
+
 <a id="the-cache-tiers"></a>**Where the caches live** (Blake, 2026-12-02: "the whole point of our system is NOT to couple our code to the persons
 machine, thats why we work so hard for hermetic bazel, for isolation, containers, one time small setup"; "we make our own
 unified bazelrc only we read, then its fine to have the cache settings in our global config, since we develop multiple
@@ -121,8 +126,8 @@ read (never the person's own `~/.bazelrc`):
 | `front_door.repo_contents_cache` | `~/.cache/fsla/build/bazel/repository/contents` | `--repo_contents_cache` |
 | `front_door.repo_contents_cache_gc_max_age` (days; null: never) | 3 | `--repo_contents_cache_gc_max_age` |
 
-The router's local tiers are `router.router.cache` (fastest first: name, path, size_gb) and the desk worker's store is bounded
-by `router.router.desk.work_gb`, each evicting least recently used first. Where a machine keeps a cache on a slower disk, its
+The router's local tiers are `router.router.cache` (fastest first: name, path, size_gb) and the desk worker's disk, its store and
+its executable copies together, is bounded by `router.router.desk.work_gb` ([the executable copies](../router/worker.md#the-input-staging)), each evicting least recently used first. Where a machine keeps a cache on a slower disk, its
 config says so in these paths; nothing else knows. The desk worker empties its work directory when it starts ([the
 worker](../router/worker.md#the-one-worker)): the action folders a crash left. The machine check's one row per local router tier says only
 that its directory exists and is writable (the router never makes it).

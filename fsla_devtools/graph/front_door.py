@@ -106,6 +106,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -253,7 +254,33 @@ def machine_rc() -> Path:
         + ("" if router.uploads() else "build --noremote_upload_local_results\n"))
     # named by its content: checkouts pinned to different versions of this module write different text, and each keeps its own
     # file instead of overwriting the other's mid-run (the write itself is a rename, and skipped when unchanged)
-    return _write(cache / f"machine-{hashlib.sha256(text.encode()).hexdigest()[:12]}.bazelrc", text)
+    path = _write(cache / f"machine-{hashlib.sha256(text.encode()).hexdigest()[:12]}.bazelrc", text)
+    _use_machine_rc(path)
+    return path
+
+
+#: how long a machine rc may go unused before the front door deletes it: every run through the front door touches the one it
+#: uses, so one a day old belongs to no front door that still runs
+MACHINE_RC_UNUSED_SECS = 24 * 3600
+
+
+def _use_machine_rc(current: Path, now: float | None = None) -> list[Path]:
+    """Marks `current` used now, and deletes every other `machine-*.bazelrc` beside it unused for `MACHINE_RC_UNUSED_SECS`: a
+    machine rc is named by its content, so each change of the machine's config or this module left one behind, and one
+    written before a cache key existed (`front_door.repository_cache`) kept naming the old default location to every
+    Bazel that read it. Returns the files deleted."""
+    now = time.time() if now is None else now
+    with contextlib.suppress(OSError):
+        os.utime(current, (now, now))
+    gone = []
+    for old in current.parent.glob("machine-*.bazelrc"):
+        try:
+            if old != current and now - old.stat().st_mtime > MACHINE_RC_UNUSED_SECS:
+                old.unlink()
+                gone.append(old)
+        except OSError:
+            pass
+    return gone
 
 
 #: THE MACHINE'S DEV CONFIG AS A TEST FINDS IT: a link in the checkout's output-link directory (`.bazel/`, ignored) to the

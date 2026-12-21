@@ -3,14 +3,14 @@
 {"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "1cdfa6708b49", "reviewed": true, "sha256": "621408134d623224", "target": "docs/specs/graph/build-graph.md#bazel-run"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
-{"pinned_at": "b12577c1ca25", "reviewed": true, "sha256": "04ff93e812199ec5", "target": "docs/specs/machine/disk.md#the-cache-tiers"}
-{"pinned_at": "0311e557d178", "reviewed": true, "sha256": "a20c3b41ac604dc3", "target": "docs/specs/machine/disk.md#the-machines-disk"}
+{"pinned_at": "75487287841f", "reviewed": true, "sha256": "f72699ffafd0855d", "target": "docs/specs/machine/disk.md#the-cache-tiers"}
+{"pinned_at": "75487287841f", "reviewed": true, "sha256": "21a0ce13c752bb8d", "target": "docs/specs/machine/disk.md#the-machines-disk"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "e863325eb2fb", "reviewed": true, "sha256": "d7131cbb39d1a992", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "3d0840bddd08", "reviewed": true, "sha256": "67dd4505646fe98f", "target": "docs/specs/router/router.md#configuration"}
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "b7afae3cc2ec7a0d", "target": "docs/specs/router/router.md#the-router"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
+{"pinned_at": "75487287841f", "reviewed": true, "sha256": "9ce18e3540d935b4", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "a9bf2723b87effc6", "target": "fsla_devtools/agent/server.py::REFUSED"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "101f1927b6d1caa1", "target": "fsla_devtools/config.py::MACHINE"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "6db6c0e5b7d614c8", "target": "fsla_devtools/locks/clock.py::locked"}

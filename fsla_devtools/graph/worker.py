@@ -80,6 +80,16 @@ NEEDS_ENV = {"FSLA_GPU_ARCH": {"property": "gpu_arch"}, "FSLA_GPU_EXCLUSIVE": {"
              "FSLA_MEMORY": {"property": "EstimatedMemory"}, "FSLA_GPU_CARD": {"property": "gpu_card"}}
 #: the worker's container's own ports: its own store (fsla_devtools.graph.cache_reach's live copy) and its health
 OWN_PORT = 50082
+
+
+def store_bytes(bound: int) -> int:
+    """THE STORE'S BOUND WITHIN A WORKER DISK'S: a disk bound (`router.desk.work_gb`, `gpu.BOX_CAS_GB`) holds the store AND the
+    executable copies beside it (`<cas>.exec/<digest>`, one a blob an action ran, as large as the blob), so the store's own
+    `eviction_policy.max_bytes` is half of it: store plus the copies of the blobs in it never exceed the bound, and
+    `worker_program.prune_exec` deletes the copies of the blobs the store evicted."""
+    return bound // 2
+
+
 HEALTH_PORT = 50081
 
 GROUP = r"""#!/bin/bash

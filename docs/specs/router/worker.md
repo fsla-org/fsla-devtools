@@ -52,6 +52,8 @@ under linux-sandbox in a warm worker container starts in 9-19 ms, against 0.45-0
 **The desk worker's work directory is emptied when the worker starts** (`worker_program.clear_work`, before NativeLink
 runs): a folder a killed or crashed action left is never collected otherwise, and piled up. Its store is bounded by
 `router.router.desk.work_gb` and evicts least recently used first ([where the caches live](../machine/disk.md#the-cache-tiers)).
+`work_gb` bounds the whole folder, the store and its executable copies (`<cas>.exec`, [the input
+staging](#the-input-staging)): see there.
 
 ### <a id="the-image-prune"></a>The image prune
 
@@ -81,6 +83,13 @@ only, 8.2 s, then 6.4 to 7.6 s; NO CACHE, 1.0 s, then 1.1 to 1.9 s (median 1.3),
 270-entry cache took 34.0 to 71.1 s an action (median 40.6). The cache was slower because every new action built an
 entry for each folder from its input root down to the shared environment -- nine for an oracle test, none ever reused --
 each a hard-link pass over the whole tree, before the pass into the action's own folder.
+
+**The executable copies count within the disk's bound.** An executable copy is as large as its blob, so a worker's disk bound
+(`router.router.desk.work_gb` on the desk, `gpu.BOX_CAS_GB` on a box) holds the store AND its copies: the store's own
+`eviction_policy.max_bytes` is half of it (`worker.store_bytes`), so the store and the copies of the blobs in it never
+exceed the bound. The copy of a blob the store evicted is deleted (`worker_program.prune_exec`: where a copy's `<sha256>-<size>`
+names no blob of `<cas>/d2`), before NativeLink starts and every five minutes while it runs, never one made within the last
+ten minutes; an action's tree that links the copy keeps its bytes until it ends.
 
 <a id="the-link-bound"></a>**A blob's links are its copies in the trees of the actions in flight.** ext4 gives one file at
 most 65,000 names; every name of a blob is its store file or executable copy and one link a copy in each running action's

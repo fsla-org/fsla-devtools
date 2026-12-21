@@ -1,4 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
+{"pinned_at": "75487287841f", "reviewed": true, "sha256": "7eb4fde6b6903a9e", "target": "docs/specs/router/worker.md#the-input-staging"}
+{"pinned_at": "75487287841f", "reviewed": true, "sha256": "9ce18e3540d935b4", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/disk/__init__.py"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "fsla_devtools/machine.py"}

@@ -1294,7 +1294,8 @@ def desk_worker_config(router: dict, w: dict) -> dict:
         "stores": [
             {"name": "WORKER_DISK", "filesystem": {"content_path": f"{WORKER_STATE}/cas",
                                                    "temp_path": f"{WORKER_STATE}/tmp-cas",
-                                                   "eviction_policy": {"max_bytes": router["desk"]["work_gb"] * GIB}}},
+                                                   "eviction_policy": {
+                                                       "max_bytes": worker.store_bytes(router["desk"]["work_gb"] * GIB)}}},
             {"name": "ROUTER_CAS", "grpc": {**grpc, "store_type": "cas"}},
             {"name": "ROUTER_AC", "grpc": {**grpc, "store_type": "ac"}},
             {"name": "WORKER_CAS", "fast_slow": {"fast": {"ref_store": {"name": "WORKER_DISK"}},

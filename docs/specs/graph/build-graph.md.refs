@@ -11,7 +11,7 @@
 {"pinned_at": "1cdfa6708b49", "reviewed": true, "sha256": "d4c164cae2ae187f", "target": "docs/specs/graph/build-graph.md#the-stub"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "7d341e1edc07", "reviewed": true, "sha256": "c0f4c456bf42c9c0", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
-{"pinned_at": "0311e557d178", "reviewed": true, "sha256": "a20c3b41ac604dc3", "target": "docs/specs/machine/disk.md#the-machines-disk"}
+{"pinned_at": "75487287841f", "reviewed": true, "sha256": "21a0ce13c752bb8d", "target": "docs/specs/machine/disk.md#the-machines-disk"}
 {"pinned_at": "7d341e1edc07", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "01525c527d2349fd", "target": "docs/specs/measurement/bundles.md#bundles"}
 {"pinned_at": "228d6c32336f", "reviewed": true, "sha256": "687f1cdeed9bd6ba", "target": "docs/specs/measurement/comparison.md#the-comparison"}
@@ -24,7 +24,7 @@
 {"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "efd627b6ac81fcbc", "target": "docs/specs/router/gpu-routing.md#gpu-work-is-opt-in"}
 {"pinned_at": "e863325eb2fb", "reviewed": true, "sha256": "9172462e95810d06", "target": "docs/specs/router/gpu-routing.md#the-local-sandbox"}
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "16741a85f84e84ea", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
-{"pinned_at": "f78049695d26", "reviewed": true, "sha256": "6185c1c9b83c6bce", "target": "docs/specs/router/worker.md#the-one-worker"}
+{"pinned_at": "75487287841f", "reviewed": true, "sha256": "9ce18e3540d935b4", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/docrefs.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/devices.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/elf_needs.py"}

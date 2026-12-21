@@ -34,6 +34,9 @@ the clock lock a device step takes itself. `agent LISTEN TARGET` is the same doo
 `run` first empties the work directory its config names (`clear_work`): the folders a killed or crashed action left, and, where
 the config names no `directory_cache`, the `directory_cache` folder an earlier worker left beside it.
 
+`run` also holds each filesystem store's executable copies (`<content_path>.exec/`, one `d2/<sha256>-<size>` a
+blob an action ran) to the blobs the store holds (`prune_exec`): before NativeLink starts, and then every `EXEC_EVERY` seconds.
+
 `run` ends when NativeLink does, with its exit code, and stops NativeLink on SIGTERM; `host` and `agent` serve until
 ended.
 """
@@ -48,6 +51,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 #: THE ONE REMOTE A RELAY CARRIES TO (`remote`): BuildBuddy's cache endpoint
@@ -209,10 +213,69 @@ def clear_work(config: str) -> list[str]:
     return gone
 
 
+#: how often a running worker prunes the executable copies of the blobs its store evicted, and how long a copy is left
+#: before it counts as one (a copy made just now is never deleted under the worker that is making it)
+EXEC_EVERY = 300
+EXEC_GRACE = 600
+
+
+def _blob_keys(store: str) -> set[str]:
+    """`<sha256>-<size>` of every blob the store at `store` holds (its `d2/<sha256>-<size>-<generation>` files)."""
+    try:
+        return {"-".join(name.split("-")[:2]) for name in os.listdir(os.path.join(store, "d2"))}
+    except OSError:
+        return set()
+
+
+def prune_exec(config: str, grace: float = 0.0) -> list[str]:
+    """THE EXECUTABLE COPIES WITHIN THE STORE: a filesystem store's executable copies (`<content_path>.exec/d2/<digest>`, as
+    large as the blobs, made once) are kept only for the blobs the store still holds; the copy of a blob it evicted is deleted
+    (a copy an action's tree links to stays that action's until it ends), one modified within `grace` seconds never. With the
+    store bounded at half its disk's bound (`worker.store_bytes`) the store and its copies stay within the bound. Returns the
+    copies removed."""
+    gone = []
+    try:
+        stores = json.loads(Path(config).read_text()).get("stores", [])
+    except (OSError, ValueError):
+        return gone
+    for s in stores:
+        path = s.get("filesystem", {}).get("content_path")
+        if not path:
+            continue
+        folder = os.path.join(path.rstrip("/") + ".exec", "d2")
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        held = _blob_keys(path)
+        for name in names:
+            copy = os.path.join(folder, name)
+            if "-".join(name.split("-")[:2]) in held:
+                continue
+            try:
+                if grace and time.time() - os.lstat(copy).st_mtime < grace:
+                    continue
+                os.unlink(copy)
+                gone.append(copy)
+            except OSError:
+                pass
+    return gone
+
+
+def _prune_loop(config: str) -> None:
+    while True:
+        time.sleep(EXEC_EVERY)
+        prune_exec(config, EXEC_GRACE)
+
+
 def run(nativelink: str, config: str, relay_file: str | None) -> int:
     gone = clear_work(config)
     if gone:
         print(f"fsla-worker: cleared {len(gone)} leftovers (action folders, an old directory cache)", file=sys.stderr)
+    dropped = prune_exec(config)
+    if dropped:
+        print(f"fsla-worker: removed {len(dropped)} executable copies of blobs its store no longer holds", file=sys.stderr)
+    threading.Thread(target=_prune_loop, args=(config,), daemon=True).start()
     if relay_file:
         relays(json.loads(Path(relay_file).read_text()), "run")
     env = {**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "info"), "NO_COLOR": "1"}

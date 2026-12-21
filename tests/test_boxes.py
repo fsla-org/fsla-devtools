@@ -228,6 +228,8 @@ class Configs(_Box):
                          ({"ref_store": {"name": "ROUTER_CAS"}}, "both", "both"))
         self.assertEqual(box["fast"], {"ref_store": {"name": "BOX_DISK"}})
         self.assertTrue(stores["BOX_DISK"]["filesystem"]["content_path"].startswith(gpu.BOX_ROOT))
+        #: the store is half the disk's bound: its executable copies share the other half
+        self.assertEqual(stores["BOX_DISK"]["filesystem"]["eviction_policy"]["max_bytes"] * 2, gpu.BOX_CAS_GB * gpu.GIB)
         #: THE BOX'S OWN DISK served on its loopback, read by the router through the first tunnel (`own_port`)
         [own] = [s for s in out["servers"] if s["name"] == "own"]
         self.assertEqual(own["listener"]["http"]["socket_address"], f"127.0.0.1:{gpu.BOX_OWN}")

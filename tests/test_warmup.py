@@ -323,7 +323,7 @@ class BoxWarm(_Recorded):
         self.assertGreaterEqual(got["ended"], got["began"])
         command, program = sent[0]
         self.assertEqual(command, "bash -s")
-        self.assertIn(f"python3 -I {gpu.WARM_AT}/warm_store.py {gpu.BOX_ROOT}/cas {gpu.BOX_CAS_GB * gpu.GIB}", program)
+        self.assertIn(f"python3 -I {gpu.WARM_AT}/warm_store.py {gpu.BOX_ROOT}/cas {gpu.BOX_CAS_GB * gpu.GIB // 2}", program)
         self.assertIn(D["torch"], program)
         with mock.patch.object(gpu, "ssh", side_effect=subprocess.TimeoutExpired("ssh", 1)):
             self.assertIn("error", gpu.warm("nebius", object(), {}, "203.0.113.5"))

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -121,6 +122,22 @@ class FrontDoor(unittest.TestCase):
         self.assertIn(f"--repository_cache={self.root / 'r'}", text)
         self.assertIn(f"--repo_contents_cache={self.root / 'c'}", text)
         self.assertNotIn("gc_max", text)
+
+    def test_a_machine_rc_no_front_door_uses_any_more_is_deleted_and_the_one_in_use_is_kept(self):
+        """An rc written before `front_door.repository_cache` existed names the old default location; it goes once unused."""
+        current = front_door.machine_rc()
+        stale_old = current.with_name("machine-000000000000.bazelrc")
+        stale_old.write_text(f"common --repository_cache={Path.home()}/.cache/fsla/build/bazel/repository\n")
+        recent = current.with_name("machine-111111111111.bazelrc")
+        recent.write_text("# another checkout's, in use\n")
+        now = time.time()
+        os.utime(stale_old, (now - front_door.MACHINE_RC_UNUSED_SECS - 60,) * 2)
+        os.utime(current, (now - front_door.MACHINE_RC_UNUSED_SECS - 60,) * 2)
+        self.assertEqual(front_door._use_machine_rc(current, now), [stale_old])
+        self.assertFalse(stale_old.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(current.exists())
+        self.assertAlmostEqual(current.stat().st_mtime, now, delta=1)
 
     def test_the_machine_rc_hands_the_config_s_devices_to_the_repositories(self):
         text = front_door.machine_rc().read_text()
