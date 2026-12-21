@@ -17,6 +17,18 @@
   {"kind": "qkv", "seed": 0, "tokens": 65536},
   {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 4},
   {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 16},
-  {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 64}
+  {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 64},
+  {"kind": "qkv", "seed": 0, "tokens": 4096, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 8192, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 16384, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 32768, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 131072, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 262144, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 524288, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 1048576, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 8},
+  {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 32},
+  {"kind": "qkv", "seed": 7426, "tokens": 65536, "H": 16, "B": 4},
+  {"kind": "qkv", "seed": 7427, "tokens": 65536, "H": 16, "B": 16}
  ]
 }
