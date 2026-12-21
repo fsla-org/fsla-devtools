@@ -23,7 +23,7 @@ class SessionMeasured(unittest.TestCase):
             "tests/rules/session_members.second",
             "tests/rules/session_members_actions.only",
             "tests/rules/session_members_split.first",
-            "tests/rules/session_members_split.second",
+            "tests/rules/session_members_split.second.entmax1.5",
         ])
 
 

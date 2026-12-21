@@ -33,8 +33,9 @@ def _device_session_impl(name, visibility, entries, members, needs, venv, worksp
             fail("%s: a memory pass has no per-member record (`members`)" % name)
         for key in members:
             if not key or key in ["measured", "program", "store", "txt"] or key.startswith("action") or key.endswith(".program") or \
-               [c for c in key.elems() if not (c.isalnum() or c in "_-")]:
-                fail("%s: member key %r is no target name suffix of its own (letters, digits, `_`, `-`; not `measured`, `program`, `store`, `action<i>`)" % (name, key))
+               key.startswith(".") or key.endswith(".") or ".." in key or \
+               [c for c in key.elems() if not (c.isalnum() or c in "_-.")]:
+                fail("%s: member key %r is no target name suffix of its own (letters, digits, `_`, `-` and `.` between them; not `measured`, `program`, `store`, `action<i>`)" % (name, key))
         entries = [native.package_relative_label(label) for label in members.values()]
         if len(entries) != len({str(e): 1 for e in entries}):
             fail("%s: an entry is a member of the session once" % name)
@@ -116,7 +117,7 @@ device_session = macro(
     uncommitted changes is measured; `bazel build --gpu_work :<name>.store` stores that same action's sample at the session's label,
     refusing uncommitted changes as every store does.
 
-    `members = {"<key>": "<entry label>", ...}` (in place of `entries`, one of the two; the keys unique, letters, digits, `_` and `-`)
+    `members = {"<key>": "<entry label>", ...}` (in place of `entries`, one of the two; the keys unique, letters, digits, `_`, `-` and `.` between them)
     names the members by key, in the session's order, and gives each `<name>.<key>`: THAT MEMBER'S RECORD of the one session
     (`fsla_devtools.timing.member`), a sample directory whose `session.json` is the session's own (its run, clock, box,
     rounds, reps) with `members` holding that member alone, printed as the session is. It is a CPU slice of the session's

@@ -221,7 +221,8 @@ device_session(
     clock = ":clock",
     members = {
         "first": ":fixed",
-        "second": ":fixed2",
+        #: a key may hold a dot, as a central cell's name does (`entmax1.5`)
+        "second.entmax1.5": ":fixed2",
     },
     needs = NEEDS,
     split_store = True,
