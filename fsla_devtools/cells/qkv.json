@@ -29,6 +29,8 @@
   {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 8},
   {"kind": "qkv", "seed": 0, "tokens": 65536, "H": 32},
   {"kind": "qkv", "seed": 7426, "tokens": 65536, "H": 16, "B": 4},
-  {"kind": "qkv", "seed": 7427, "tokens": 65536, "H": 16, "B": 16}
+  {"kind": "qkv", "seed": 7427, "tokens": 65536, "H": 16, "B": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 1, "H": 16},
+  {"kind": "qkv", "seed": 0, "tokens": 1024, "H": 16}
  ]
 }
