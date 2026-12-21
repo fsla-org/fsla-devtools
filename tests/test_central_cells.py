@@ -362,6 +362,27 @@ class PairedInputs(unittest.TestCase):
             #: the routing is what differs
             self.assertFalse(all(torch.equal(x, y) for x, y in zip(a.write, b.write, strict=True)), dense.name)
 
+    def test_the_sweeps_dense_decode_cell_is_its_alternating_partners_seed(self):
+        dense, alt = (build(central().cells[f"decode-{kind}-16x16x16x16-q4-carried-h4-s7433"])
+                      for kind in ("dense", "alt-k2"))
+        self.assertEqual((dense.seed, dense.H, dense.group, dense.state, dense.dv, dense.routing.topology),
+                         (alt.seed, alt.H, alt.group, alt.state, alt.dv, alt.routing.topology))
+        self.assertNotEqual(dense.routing, alt.routing)
+
+    def test_a_pair_of_decode_cells_draws_the_same_values_and_entry_state(self):
+        a, b = (decode.realize(build(central().cells[f"decode-{kind}-16x16x16x16-q4-carried-h4-s7433"]), device="cpu")
+                for kind in ("dense", "alt-k2"))
+        self.assertTrue(torch.equal(a.v, b.v) and torch.equal(a.entry, b.entry))
+        #: the routing is what differs
+        self.assertFalse(all(torch.equal(x, y) for x, y in zip(a.write, b.write, strict=True)))
+
+    def test_a_decode_cells_values_do_not_move_with_its_routing(self):
+        k4 = form.cell(None, **STEP)
+        every = {"topology": [64, 64], "write": ["dense", "dense"], "read": [["dense", "dense"]]}
+        dense = form.cell(None, **dict(STEP, routing=every))
+        a, b = (decode.realize(dataclasses.replace(c, state="carried"), device="cpu") for c in (k4, dense))
+        self.assertTrue(torch.equal(a.v, b.v) and torch.equal(a.entry, b.entry))
+
     def test_a_carry_cells_values_do_not_move_with_its_routing_or_its_group(self):
         k4 = per_form([16, 16], ("k4", "dense"), ("dense", "k4"))
         dense = per_form([16, 16], ("dense", "dense"), ("dense", "dense"))

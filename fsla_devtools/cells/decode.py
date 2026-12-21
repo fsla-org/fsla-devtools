@@ -20,7 +20,9 @@ state's leaves, ``G`` = the read heads a write head (`group`), ``dv`` = the valu
 row-normalized simplex draw of the entry's live digits, `fsla_devtools.cells.carry.simplex`; a `zero` side zeros, drawing
 nothing), ``[B, T, H, dv]`` values, in bf16, and a
 carried cell's entry state, ``[B H, N, dv + 1]`` fp32 in CANONICAL leaf order (level 0 the most significant digit; the
-value channels ``0.1 * N(0, 1)``, the mass column their magnitudes), drawn after every operand.
+value channels ``0.1 * N(0, 1)``, the mass column their magnitudes). The amplitudes come from a generator at ``seed``,
+the values and the entry state from one at ``seed + carry.VALUE_SEED_OFFSET``, so two cells of one seed that differ
+only in routing (alternating and dense) read the same values and entry state.
 
 Standard library until a draw is realized: `realize` imports torch where it is called.
 """
@@ -76,13 +78,15 @@ def realize(cell, device: str = "cuda") -> RealizedDecode:
     """Draw ``cell``: each read level, then each write level, in level order -- `dense` a dense simplex row, `k<n>`
     exactly n nonzero digits, `zero` zeros (drawing nothing) -- a read level at its ``H G`` read heads at once where every
     head reads by one tuple, else each read head of the group in turn, head ``g`` by the cycle's tuple ``g mod n``; then
-    the values, then a carried cell's entry state."""
+    the values, then a carried cell's entry state (those two from their own generator)."""
     import torch
 
-    from .carry import simplex
+    from .carry import VALUE_SEED_OFFSET, simplex
     from .form import entry
 
     gen = torch.Generator(device=device).manual_seed(cell.seed)
+    #: the values and the entry state have their own stream, so cells of one seed that differ in routing alone read them alike
+    values = torch.Generator(device=device).manual_seed(cell.seed + VALUE_SEED_OFFSET)
     B, T, H, G = cell.B, cell.tokens, cell.H, cell.group
     widths = cell.routing.topology
 
@@ -102,10 +106,10 @@ def realize(cell, device: str = "cuda") -> RealizedDecode:
 
     read = tuple(read_level(level, w) for level, w in enumerate(widths))
     write = tuple(draw(w, cell.routing.write[level], H) for level, w in enumerate(widths))
-    v = torch.randn(B, T, H, cell.dv, device=device, dtype=torch.float64, generator=gen).to(torch.bfloat16)
+    v = torch.randn(B, T, H, cell.dv, device=device, dtype=torch.float64, generator=values).to(torch.bfloat16)
     state = None
     if cell.state == "carried":
-        state = 0.1 * torch.randn(B * H, cell.routing.N, cell.dv + 1, device=device, dtype=torch.float64, generator=gen)
+        state = 0.1 * torch.randn(B * H, cell.routing.N, cell.dv + 1, device=device, dtype=torch.float64, generator=values)
         state[..., cell.dv] = state[..., cell.dv].abs()
         state = state.to(torch.float32)
     return RealizedDecode(cell=cell, read=read, write=write, v=v, entry=state)
