@@ -3,8 +3,9 @@ the repository contents' cap (`fsla_devtools.disk.contents`).
 
 - ORPHANED OUTPUT BASES: a base under a Bazel output user root (`front_door.bazel_output_roots`, by default the user's)
   whose `DO_NOT_BUILD_HERE` names a workspace folder that is gone, and whose server is not running (`server/server.pid.txt`
-  names no live process; one that cannot be read counts as running), is removed. No function of `worktrees` can: its
-  `expunge` runs Bazel in the workspace, which is not there. A base without the marker is not named, so it stays.
+  names no live process of that base, and an empty file names none; one that cannot be read counts as running), is
+  removed, its read-only folders made writable first. No function of `worktrees` can: its `expunge` runs Bazel in the
+  workspace, which is not there. A base without the marker is not named, so it stays.
 - A BUNDLE CHECKOUT'S OUTPUT BASE (2026-12-08: 71 of them, 17 GiB, and no cap counted them): the checkout of a commit a
   bundle was built from (`<build cache>/bundles/checkouts/<commit>`) stays in the cache but its server is shut down when
   the build ends, so its base is never read again; it is removed once its server is not running and it has been unused
@@ -40,15 +41,18 @@ RETIRED = ("keys",)
 
 
 def _delete(path: Path) -> None:
-    """`path` gone, a read-only tree made writable first; a link is unlinked, not followed."""
+    """`path` gone, every folder under it made writable first (Bazel leaves its repositories and outputs read-only, and a
+    file under a read-only folder cannot be unlinked, whatever its own mode); a link is unlinked, not followed."""
     if path.is_symlink() or not path.is_dir():
         path.unlink(missing_ok=True)
         return
-
-    def writable(func, target, _exc):
-        os.chmod(target, stat.S_IRWXU)
-        func(target)
-    shutil.rmtree(path, onerror=writable)
+    pending = [path]
+    while pending:
+        folder = pending.pop()
+        os.chmod(folder, stat.S_IRWXU)
+        with os.scandir(folder) as found:
+            pending.extend(Path(e.path) for e in found if e.is_dir(follow_symlinks=False))
+    shutil.rmtree(path)
 
 
 def _unused_since(base: Path) -> float:

@@ -47,17 +47,32 @@ def _running(pid: int) -> bool:
     return True
 
 
+def _names_base(pid: int, base: Path) -> bool:
+    """Whether process `pid` is `base`'s server: a Bazel server's command line carries its output base (its logging
+    configuration, its out-of-memory hook). A process whose command line cannot be read is taken to be."""
+    try:
+        line = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace")
+    except OSError:
+        return True
+    return str(base) in line or os.path.realpath(base) in line
+
+
 def server_running(base: Path) -> bool:
-    """Whether the output base `base` has a server running: its `server/server.pid.txt` names a running process; a pid file
-    that cannot be read counts as running, one that is not there as not."""
+    """Whether the output base `base` has a server running: its `server/server.pid.txt` names a running process that is
+    that base's server (a pid a later process took over is not). A pid file with nothing in it is a server that never
+    finished starting or died on its way up, and names none; one that cannot be read or holds something else counts as
+    running, one that is not there as not."""
     pid_file = base / "server" / "server.pid.txt"
     if not pid_file.exists():
         return False
     try:
-        pid = int(pid_file.read_text().strip())
+        text = pid_file.read_text().strip()
+        if not text:
+            return False
+        pid = int(text)
     except (OSError, ValueError):
         return True
-    return _running(pid)
+    return _running(pid) and _names_base(pid, base)
 
 
 def live_bases(roots: list[Path]) -> list[Path]:

@@ -9,6 +9,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -28,6 +29,14 @@ IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(cwd), *IDENTITY, *args], check=True, capture_output=True,
                           text=True).stdout.strip()
+
+
+def server_of(test: unittest.TestCase, base: Path) -> int:
+    """The pid of a process that is `base`'s server as far as its command line goes."""
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"-Dlog={base}/javalog.properties"])
+    test.addCleanup(process.wait)
+    test.addCleanup(process.kill)
+    return process.pid
 
 
 class Machine(unittest.TestCase):
@@ -628,7 +637,7 @@ class Contents(unittest.TestCase):
 
     def test_an_entry_a_live_servers_output_base_links_to_stays_and_a_dead_ones_does_not(self):
         old, mid, new = self.entry("a", 9), self.entry("b", 5), self.entry("c", 1)
-        self.base("live", [old], os.getpid())
+        self.base("live", [old], server_of(self, self.outputs / "live"))
         self.base("dead", [mid], 2**22 + 12345)
         live = contents.live_bases([self.outputs])
         self.assertEqual([b.name for b in live], ["live"])
@@ -675,7 +684,7 @@ class Contents(unittest.TestCase):
     def test_a_cache_the_live_servers_hold_over_its_cap_is_said_so_with_what_they_hold(self):
         held = [self.entry("a", 9), self.entry("b", 5)]
         self.entry("c", 1)
-        self.base("live", held, os.getpid())
+        self.base("live", held, server_of(self, self.outputs / "live"))
         self.write_host({"repo_contents_max_gb": 0})
         err = io.StringIO()
         with redirect_stderr(err):
@@ -689,7 +698,7 @@ class Contents(unittest.TestCase):
     def test_a_cap_the_running_servers_held_over_is_looked_at_again_in_minutes_not_in_an_hour(self):
         held = self.entry("a", 9)
         late = self.entry("b", 1)
-        live = self.base("live", [held], os.getpid())
+        live = self.base("live", [held], server_of(self, self.outputs / "live"))
         self.write_host({"repo_contents_max_gb": 0})
         with redirect_stderr(io.StringIO()):
             contents.trim_if_due(self.NOW)
@@ -769,15 +778,23 @@ class Stale(unittest.TestCase):
         gone = self.root / "gone"
         orphan = self.base("orphan", gone)
         dead = self.base("dead", gone, 2**22 + 12345)
-        live = self.base("live", gone, os.getpid())
+        live = self.base("live", gone, server_of(self, self.outputs / "live"))
+        empty = self.base("empty", gone)
+        (empty / "server").mkdir()
+        (empty / "server" / "server.pid.txt").write_text("")
+        taken = self.base("taken", gone, os.getpid())
+        unreadable = self.base("unreadable", gone)
+        (unreadable / "server").mkdir()
+        (unreadable / "server" / "server.pid.txt").write_text("not a pid")
         kept = self.base("kept", here)
         unmarked = self.base("unmarked", None)
-        self.assertEqual(sorted(b.name for b in stale.orphaned_bases([self.outputs])), ["dead", "orphan"])
+        self.assertEqual(sorted(b.name for b in stale.orphaned_bases([self.outputs])),
+                         ["dead", "empty", "orphan", "taken"])
         bases, size, retired, _freed = stale.trim([self.outputs], self.build)
-        self.assertEqual((bases, retired), (2, 0))
+        self.assertEqual((bases, retired), (4, 0))
         self.assertGreater(size, 0)
-        self.assertFalse(orphan.exists() or dead.exists())
-        self.assertTrue(live.exists() and kept.exists() and unmarked.exists())
+        self.assertFalse(orphan.exists() or dead.exists() or empty.exists() or taken.exists())
+        self.assertTrue(live.exists() and kept.exists() and unmarked.exists() and unreadable.exists())
 
     def test_the_output_base_of_a_bundle_checkout_goes_once_its_server_is_gone_and_it_is_idle(self):
         checkouts = self.build / "bundles" / "checkouts"
@@ -786,7 +803,7 @@ class Stale(unittest.TestCase):
             (checkouts / commit).mkdir(parents=True)
             made.append(checkouts / commit)
         idle = self.base("idle", made[0], 2**22 + 12345)
-        running = self.base("running", made[1], os.getpid())
+        running = self.base("running", made[1], server_of(self, self.outputs / "running"))
         young = self.base("young", made[2], 2**22 + 12346)
         elsewhere = self.base("elsewhere", self.root)
         for base in (idle, running, elsewhere):

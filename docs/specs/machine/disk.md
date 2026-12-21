@@ -99,7 +99,7 @@ hold, and the servers; it ends when they do.
 
 <a id="the-stale-trim"></a>**What nothing uses** (2026-12-08). At most once an hour, under a lock, the front door also removes
 (`disk.stale`) each Bazel output base under `front_door.bazel_output_roots` whose `DO_NOT_BUILD_HERE` names a workspace
-folder that is gone and whose `server/server.pid.txt` names no running process (a base without the marker is left), and
+folder that is gone and whose `server/server.pid.txt` names no running process of that base (an empty file names none, and a pid a later process took over is not the base's server; a base without the marker is left), and
 each output base of a bundle checkout (`build_cache`'s `bundles/checkouts/<commit>`, whose server is shut down when its build ends) whose
 server is not running and which has gone unused for six hours (`stale.BUNDLE_IDLE`), and
 each build-cache entry no code of the four repositories reads or writes any more (`stale.RETIRED`: `keys`, the keyed
