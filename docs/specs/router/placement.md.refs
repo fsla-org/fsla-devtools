@@ -7,9 +7,9 @@
 {"pinned_at": "e863325eb2fb", "reviewed": true, "sha256": "d7131cbb39d1a992", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "cbee95b6236ac24c", "target": "docs/specs/router/placement.md#reservation"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "82dd9e1db767b4f2", "target": "docs/specs/router/placement.md#the-steps-history"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "281dc4b0f88a9fd2", "target": "docs/specs/router/router.md#the-desk-worker"}
-{"pinned_at": "b65dd74fe7f6", "reviewed": true, "sha256": "b7513af9f966e983", "target": "docs/specs/router/router.md#the-restart"}
-{"pinned_at": "b65dd74fe7f6", "reviewed": true, "sha256": "423139d2638f2b45", "target": "docs/specs/router/router.md#the-router"}
+{"pinned_at": "2a09cefed63e", "reviewed": true, "sha256": "43074622cd1d8d1c", "target": "docs/specs/router/router.md#the-desk-worker"}
+{"pinned_at": "2a09cefed63e", "reviewed": true, "sha256": "ca099dc45963be52", "target": "docs/specs/router/router.md#the-restart"}
+{"pinned_at": "2a09cefed63e", "reviewed": true, "sha256": "1a22455b35fac82d", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "16741a85f84e84ea", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "00347c0bcddecd07", "target": "docs/specs/router/scheduler.md#the-whole-plan"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph/placement.py"}

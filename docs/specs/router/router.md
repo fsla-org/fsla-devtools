@@ -269,6 +269,11 @@ from the key file by Modal's client), filled into a copy of the config in `/dev/
 the blobs its CAS took since its worker started that neither the router's copy nor its Volume held) at `bazel --gpu
 status`, `stop` and `destroy`, appended to `gpu/<kind>-buildbuddy.log`; at a stop it runs beside the provider's stop, never
 before it, for at most `gpu.EGRESS_STOP_SECS` (60 s), and not where the provider already lists the box stopped; at a status it waits for at most `gpu.EGRESS_STATUS_SECS` (30 s).
+The box scan and the local lookup share that deadline. The lookup asks NativeLink's in-memory index about the
+box's digests in batches (`FindMissingBlobs` over loopback with HTTP/2 curl, on a worker port serving all local
+tiers). Listing the live store's directory can block uploads on the directory lock. The Bazel port also sees
+BuildBuddy's copies and would undercount. If no such worker port exists or a batch fails, the count is unavailable
+and no partial reading is logged.
 
 **No local fallback** (Blake, 2026-11-29: under the router the desk is one more provider, so a BuildBuddy outage needs no
 Bazel fallback): under a router that serves an executor (its desk's worker, the default's, or an entry) the machine rc writes

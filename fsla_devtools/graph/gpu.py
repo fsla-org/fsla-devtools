@@ -1053,14 +1053,62 @@ print(json.dumps({k: v for k, v in taken.items() if k not in held}))
 """
 
 
-def router_blobs(routing: dict) -> set[str]:
-    """The names (`<hash>-<size>`) of every blob the router's own copy holds: its tiers on this machine."""
-    out: set[str] = set()
-    for t in routing["cache"]:
-        if "path" in t:
-            with contextlib.suppress(OSError):
-                out.update(n.rsplit("-", 1)[0] for n in os.listdir(Path(t["path"]) / "cas" / "d2"))
-    return out
+#: FindMissingBlobs is a unary REAPI call. The router runs under the machine's standard-library Python. Use curl's
+#: HTTP/2 client on loopback, with one uncompressed gRPC message each way. Both messages repeat Digest in field 2.
+#: Each SHA-256 Digest fits a one-byte length. Match replies against the batch, so a bad or partial reply loses the
+#: reading instead of counting a cache hit as a BuildBuddy read.
+EGRESS_BATCH = 1024
+
+
+def _digest_field(key: str) -> bytes:
+    digest, size = key.split("-")
+    if len(digest) != 64 or not 0 <= int(size) < 1 << 63:
+        raise ValueError("invalid blob name")
+    data = bytearray(b"\x0a\x40" + digest.encode("ascii"))
+    n = int(size)
+    if n:
+        data.append(0x10)
+        while n >= 128:
+            data.append(128 | (n & 127))
+            n >>= 7
+        data.append(n)
+    return bytes((0x12, len(data))) + data
+
+
+def _missing(port: int, keys: list[str], deadline: float) -> list[str]:
+    """The worker port serves just this machine's tiers. The Bazel port would also find BuildBuddy's own copies."""
+    fields = {_digest_field(key): key for key in keys}
+    body = b"".join(fields)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    reply = subprocess.run(
+        ["curl", "-q", "-fsSi", "--noproxy", "*", "--http2-prior-knowledge", "-H", "content-type: application/grpc",
+         "-H", "te: trailers", "--data-binary", "@-",
+         f"http://127.0.0.1:{port}/build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs"],
+        input=b"\x00" + len(body).to_bytes(4, "big") + body, timeout=left, capture_output=True, check=True)
+    _, _, frame = reply.stdout.partition(b"\r\n\r\n")
+    end = 5 + int.from_bytes(frame[1:5], "big")
+    if frame[:1] != b"\x00" or b"grpc-status: 0" not in frame[end:].splitlines():
+        raise ValueError("no successful FindMissingBlobs reply")
+    missing = []
+    pos = 5
+    while pos < end:
+        following = pos + 2 + frame[pos + 1]
+        if following > end:
+            raise ValueError("truncated digest")
+        missing.append(fields.pop(frame[pos:following]))
+        pos = following
+    return missing
+
+
+def _local_port() -> int | None:
+    """Use a worker endpoint covering all local tiers or skip this reading. Never enumerate a live CAS directory."""
+    from fsla_devtools.graph import router
+
+    routing = router.settings()
+    tiers = {t["name"] for t in routing["cache"] if "path" in t}
+    return next((p["worker_port"] for p in router.providers(routing) if tiers.issubset(p["reach"]["reads"])), None)
 
 
 #: THE BUILDBUDDY COUNT'S BOUND AT A STOP (`stop`): the count scans the box's CAS over ssh (six minutes once, while the
@@ -1074,21 +1122,23 @@ EGRESS_STATUS_SECS = 30
 def buildbuddy_egress(settings: dict, address: str, provider: object | None = None, secs: int = 300) -> dict | None:
     """THE BUILDBUDDY COUNT (Blake, 2026-11-29: count and log what the providers read from BuildBuddy): what the box's
     CAS took since its worker started that neither the router's copy nor a Volume held -- read from BuildBuddy
-    directly, its egress -- `{"blobs", "bytes"}`; None where the box does not answer."""
-    from fsla_devtools.graph import router
-
+    directly, its egress -- `{"blobs", "bytes"}`; None if the box or the local index cannot answer in time."""
+    deadline = time.monotonic() + secs
     volume = getattr(provider, "volume", None) or "-"
     try:
         done = ssh(settings, address, f"python3 -I - {BOX_ROOT} {volume} {STARTED}", secs, stdin=_EGRESS)
-    except subprocess.TimeoutExpired:
-        return None
-    try:
+        if done.returncode:
+            return None
         taken = json.loads(done.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
+        port = _local_port()
+        if port is None:
+            return None
+        keys = list(taken)
+        direct = [key for i in range(0, len(keys), EGRESS_BATCH)
+                  for key in _missing(port, keys[i:i + EGRESS_BATCH], deadline)]
+        return {"blobs": len(direct), "bytes": sum(taken[k] for k in direct)}
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError):
         return None
-    held = router_blobs(router.settings())
-    direct = {k: v for k, v in taken.items() if k not in held}
-    return {"blobs": len(direct), "bytes": sum(direct.values())}
 
 
 def _log_egress(name: str, kind: str, settings: dict, state: dict, provider: object, secs: int = 300) -> None:
@@ -1101,7 +1151,7 @@ def _log_egress(name: str, kind: str, settings: dict, state: dict, provider: obj
         return
     count = buildbuddy_egress(settings, box["address"], provider, secs)
     if count is None:
-        print("gpu: the BuildBuddy count: the box did not answer", file=sys.stderr)
+        print("gpu: the BuildBuddy count is unavailable", file=sys.stderr)
         return
     print(f"gpu: read from BuildBuddy since the worker started: {count['bytes'] / 1e6:.1f} MB in {count['blobs']} "
           "blobs", file=sys.stderr)

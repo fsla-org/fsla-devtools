@@ -321,24 +321,43 @@ class Configs(_Box):
 
     def test_the_buildbuddy_count_is_what_neither_the_router_nor_a_volume_held(self):
         root, vol, started = self.root / "box", self.root / "vol", self.root / "started"
-        for d in (root / "cas" / "d2", vol / "cas" / "d2", self.root / "tier" / "cas" / "d2"):
+        for d in (root / "cas" / "d2", vol / "cas" / "d2"):
             d.mkdir(parents=True)
         started.touch()
-        then = started.stat().st_mtime
-        old = then - 3600
-        #: on the box since the worker started: A (the router has it), B (the Volume had it), C (BuildBuddy's alone);
-        #: D on the box from before
-        for name, size in (("aaaa-10-3", 10), ("bbbb-20-3", 20), ("cccc-30-3", 30), ("dddd-40-3", 40)):
-            (root / "cas" / "d2" / name).write_bytes(b"x" * size)
-        os.utime(root / "cas" / "d2" / "dddd-40-3", (old, old))
-        (vol / "cas" / "d2" / "bbbb-20-1").write_bytes(b"x" * 20)
-        os.utime(vol / "cas" / "d2" / "bbbb-20-1", (old, old))
-        (self.root / "tier" / "cas" / "d2" / "aaaa-10-9").write_bytes(b"x" * 10)
+        old = started.stat().st_mtime - 3600
+        #: A is on the router, B was on the Volume, C is BuildBuddy's alone and D predates the worker.
+        a, b, c, d = (letter * 64 + "-" + str(size) for letter, size in zip("abcd", (10, 20, 300, 40), strict=True))
+        for key in (a, b, c, d):
+            (root / "cas" / "d2" / (key + "-3")).write_bytes(b"x" * int(key.split("-")[1]))
+        os.utime(root / "cas" / "d2" / (d + "-3"), (old, old))
+        (vol / "cas" / "d2" / (b + "-1")).write_bytes(b"x" * 20)
+        os.utime(vol / "cas" / "d2" / (b + "-1"), (old, old))
         here = subprocess.run([sys.executable, "-I", "-", str(root), str(vol), str(started)], input=gpu._EGRESS,
                               capture_output=True, text=True, timeout=60)
-        self.assertEqual(json.loads(here.stdout), {"aaaa-10": 10, "cccc-30": 30})
-        with mock.patch.object(gpu, "ssh", return_value=mock.Mock(returncode=0, stdout=here.stdout, stderr="")):
-            self.assertEqual(gpu.buildbuddy_egress({}, "203.0.113.7"), {"blobs": 1, "bytes": 30})
+        self.assertEqual(json.loads(here.stdout), {a: 10, c: 300})
+        missing = b"\x12E\x0a@" + b"c" * 64 + b"\x10\xac\x02"
+        frame = b"HTTP/2 200\r\n\r\n\x00\x00\x00\x00G" + missing + b"grpc-status: 0\r\n"
+        with mock.patch.object(gpu, "ssh", return_value=here), mock.patch.object(subprocess, "run") as call, \
+                mock.patch.object(os, "listdir", side_effect=AssertionError("scanned the live cache")):
+            call.return_value.stdout = frame
+            self.assertEqual(gpu.buildbuddy_egress({}, "203.0.113.7"), {"blobs": 1, "bytes": 300})
+            self.assertIn("127.0.0.1:50161/", call.call_args.args[0][-1])
+            self.assertIn(missing, call.call_args.kwargs["input"])
+            self.assertLessEqual(call.call_args.kwargs["timeout"], 300)
+            call.return_value.stdout = frame.replace(b"status: 0", b"status: 4")
+            self.assertIsNone(gpu.buildbuddy_egress({}, "203.0.113.7"))
+            call.reset_mock()
+            self.assertIsNone(gpu.buildbuddy_egress({}, "203.0.113.7", secs=0))
+            call.assert_not_called()
+
+    def test_a_failed_batch_loses_the_whole_reading(self):
+        taken = {"a" * 64 + "-1": 1, "b" * 64 + "-2": 2}
+        here = subprocess.CompletedProcess([], 0, stdout=json.dumps(taken))
+        with mock.patch.object(gpu, "ssh", return_value=here), mock.patch.object(gpu, "EGRESS_BATCH", 1), \
+                mock.patch.object(gpu, "_missing", side_effect=[list(taken)[:1], TimeoutError]) as query:
+            self.assertIsNone(gpu.buildbuddy_egress({}, "203.0.113.7"))
+            self.assertEqual(query.call_count, 2)
+            self.assertEqual(query.call_args_list[0].args[2], query.call_args_list[1].args[2])
 
     def test_the_tunnel_forwards_the_provider_s_server_to_the_box_s_loopback(self):
         argv = gpu.tunnel_argv({"ssh_key": "/k"}, "203.0.113.7", 50161)
