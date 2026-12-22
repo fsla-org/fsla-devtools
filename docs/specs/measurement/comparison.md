@@ -91,6 +91,36 @@ same macro declares two sides' comparison -- another commit's surface, the cross
 `<name>` and its gate `<name>_test`, with per-slot `rules`: a quantity's rule (`module:RULE` of the reference's bundle),
 evaluated by the reference side on its own output.
 
+<a id="statistics"></a>**THE STATISTICS** (fsla_devtools/compare/statistics.py). Every comparison of every arm, judged or measured, carries
+`statistics` beside its per-slot numbers, and where an output has none they are the whole tensor's: `relative_l2` (the norm of the
+difference over the reference's norm, the absolute norm and `relative_l2_is_absolute` where the reference's norm is zero),
+`absolute_l2` and `reference_l2`, `nonfinite` (`subject`, `reference`: a slot not finite on either side is counted and left out
+of the norms). The cell a slot's reference states may carry a `Layout` (fsla_devtools/compare/statistics.py: the token axis, the head
+axis, the tokens a window holds, whether the slot is a total score), and then the statistics add `token_head_l2` (the L2 error of
+each token and head over every other axis: `median`, `p99` by nearest rank, `max`, `count`), `worst_positions` (the largest, with
+their token and head), `windows` (each window's `relative_l2`, `token_head_l2` and `nonfinite`, the last possibly short) and, for
+a total score, `positive_support` (per head the queries positive in the reference, those with a zero score in the subject, and
+the fraction, each also per window). A state is compared slot by slot in the logical order the reference states it, each of its tensors (the value channels,
+the normalizer) a slot of its own.
+
+<a id="paths"></a>**A COMPARISON OF PATHS** is the form of several things computed from one input and compared in pairs, in place of
+`pair`: `paths` (`{name: "module:function"}`, each `(call) -> ({slot: tensor}, {slot: Cell})`), the `prepare` that makes the call
+every path takes once a cell (`(cell, params) -> call`), the `cell_source` (`module:function`) its arms' cells are read from, and
+`relations`, each `relation(x, y, rules = ..., measure = ...)`: the path `y` compared with the path `x` as the reference, JUDGED
+under `rules` (`module:attribute`, `{slot: Rule}`) or MEASURED (`measure = True`: it reports its statistics and fails only on a
+crash, a shape mismatch, a nonfinite output or a refusal the arm does not state; a finite miss is reported, not failed). A relation names
+its `fields`, the slots it compares: a field either path lacks fails the relation, judged or measured (none named: every slot
+the two paths produce, which must be the same). A pair is the case of two paths and one judged relation. The
+comparison's batches ([the batches](#batches)) run each path ONCE an arm and evaluate every relation while the outputs are in
+memory, writing one result file a cell: per path its slots or the error it raised, per relation each slot's comparison (under
+the rules where it has them) with its statistics -- never the outputs. Each relation of each arm is a test target,
+`<name>.<x>-<y>.<cell>`, judging that file on a CPU: a judged relation as an arm is judged (`owed` applies to it), a measured one as
+above. A path that raises records where and what, by its name, and the relations that use it record that they did not run; the
+others are still evaluated. An arm states `refuses` by path (`{path: text}`): the relations of that path pass only where it
+refused by that text, and report MISSING COVERAGE, never a comparison that passed, and `paths`, the paths that take its cell (a relation of a path left out is absent from the arm). What runs
+-- the paths, the `prepare`, the cell source, the cell, the parameters and each relation's `rules` -- keys the batch; whether a
+relation is measured is its test's alone. A comparison of paths has no derived sets and no drawn arms.
+
 <a id="batches"></a>**THE BATCHES** (`bazel/private/build/comparison.bzl`, `fsla_devtools.compare.batch`). A comparison's
 fixed arms and derived sets, in declared order (the cells', then the sets' by name), are grouped `batch` to a batch (16
 unless the comparison states it), `<name>.batch<i>`: ONE ACTION -- on the device a [device
@@ -118,7 +148,7 @@ an arm's test builds it.
 
 **`<name>.results`** is one target for all of a comparison's batches (a filegroup of their output group `results`, `manual` as the batches are, taking the comparison's `visibility`): every arm's result file, `<name>.<arm>.result.json`, however many batches the arms make, so a reader of the whole comparison (a margins report) names this target and not each `<name>.batch<i>`, and a batch a new arm adds is in it. No arm is named `results`.
 
-A RESULT holds the arm's RAW OUTCOME (each slot's comparison under its rule with the numbers the rule judged, or the
+A RESULT holds the arm's RAW OUTCOME (each slot's comparison under its rule with the numbers the rule judged and its statistics, or the
 exception's type, text and traceback and where it was raised; the cell's name and the contract's text for it), its wall
 time and timeout, or how its process ended (`process`: `timeout_s`, or `died` with its signal or exit code) -- never a
 verdict. The arm's test (`python -m fsla_devtools.compare.batch verdict`, on the graph environment's interpreter, in

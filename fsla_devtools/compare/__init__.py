@@ -24,6 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
+from .statistics import Layout, error_statistics
+
 if TYPE_CHECKING:
     import torch
 
@@ -47,10 +49,12 @@ class Cell:
     """THE FACTS OF THE CELL a rule reads, that the reference's output does not carry: ``upstream_atol``, an absolute
     error the cell's own upstream declares and derives (a seam's declared error, a store's derived step allowance), a
     float or a tensor of the reference's shape, added to every clause's atol (a clause with only an rtol gains an atol
-    of it); and ``magnitudes``, the operand-side sizes a rule that derives its own clause from them reads."""
+    of it); ``magnitudes``, the operand-side sizes a rule that derives its own clause from them reads; and ``layout``, which
+    axes of the output are its tokens and heads (`fsla_devtools.compare.statistics.Layout`), which the statistics split by."""
 
     upstream_atol: float | torch.Tensor = 0.0
     magnitudes: torch.Tensor | None = None
+    layout: Layout | None = None
 
 
 @dataclass(frozen=True)
@@ -171,7 +175,8 @@ def slots_close(actual, reference, *, rule, what, cell=None) -> dict:
     allowance, binding = _smallest(r, clauses)
     judged = judge(a, r, allowance, binding)
     margins = _margins(rule, len(clauses), what, judged.err, r, judged.ratio, judged.bad, binding)
-    out = {"slots": judged.err.numel(), "failed": judged.failed, "worst": None, "message": None, "margins": margins}
+    out = {"slots": judged.err.numel(), "failed": judged.failed, "worst": None, "message": None, "margins": margins,
+           "statistics": error_statistics(a, r, cell.layout if cell is not None else None)}
     if not judged.err.numel():
         return out
     i = judged.worst
@@ -186,6 +191,16 @@ def slots_close(actual, reference, *, rule, what, cell=None) -> dict:
             f"{tuple(w['at'])}, is off by {w['error']:.4g} against an allowance of {w['allowance']:.4g} set by "
             f"{named} (kernel {w['kernel']:.6g}, oracle {w['oracle']:.6g})")
     return out
+
+
+def slots_measured(actual, reference, *, what, cell=None) -> dict:
+    """A COMPARISON THAT JUDGES NOTHING: the subject's and the reference's slots as `slots_close` returns them, with
+    the statistics alone (`fsla_devtools.compare.statistics`) and no rule -- ``failed``, ``worst``, ``message`` and ``margins``
+    are None. Two shapes are refused (`AssertionError`)."""
+    a, r = actual.double(), reference.double()
+    assert a.shape == r.shape, f"{what}: the subject's shape {tuple(a.shape)} is not the reference's {tuple(r.shape)}"
+    return {"slots": a.numel(), "failed": None, "worst": None, "message": None, "margins": None,
+            "statistics": error_statistics(a, r, cell.layout if cell is not None else None)}
 
 
 def assert_slots_close(actual, reference, *, rule, what, cell=None):
@@ -224,6 +239,6 @@ def _margins(rule, clauses, what, err, reference, ratio, bad, binding) -> dict:
     return row
 
 
-__all__ = ["FRONTIER_DECADES", "MARGINS_FILE", "Cell", "Clause", "Judged", "Rule", "allowances",
+__all__ = ["FRONTIER_DECADES", "MARGINS_FILE", "Cell", "Clause", "Judged", "Layout", "Rule", "allowances",
            "assert_slots_close", "clause_allowances", "describe", "frontier_rtols",
-           "judge", "slots_close"]
+           "judge", "slots_close", "slots_measured", "error_statistics"]

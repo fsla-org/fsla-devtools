@@ -199,6 +199,13 @@ unit_test(
         "//tests/rules:fake_arms.set",
         "//tests/rules:fake_drawn.drawn",
         "//tests/rules:fake_drawn.drawn_search",
+        "//tests/rules:fake_paths.A-B.carry-dead-16x16-T16-carried-s12256",
+        "//tests/rules:fake_paths.A-B.carry-dense-16x16-T1024-s3777",
+        "//tests/rules:fake_paths.A-C.carry-dead-16x16-T16-carried-s12256",
+        "//tests/rules:fake_paths.A-C.carry-dense-16x16-T1024-s3777",
+        "//tests/rules:fake_paths.B-C.carry-dead-16x16-T16-carried-s12256",
+        "//tests/rules:fake_paths.B-C.carry-dense-16x16-T1024-s3777",
+        "//tests/rules:fake_paths.batch0",
     ],
     git = True,
 )

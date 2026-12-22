@@ -215,19 +215,33 @@ def run_arm(pair, spec: dict, scratch: Path, *, device: bool) -> dict:
             "wall_s": round(wall, 3), "outcome": None if process else reported["outcome"], "process": process}
 
 
+def _preload(arm: dict) -> None:
+    """The modules a paths arm runs, imported once in the batch's process, as the pair's are: its paths, its `prepare`,
+    its cell source and each relation's rules."""
+    from .pair import load
+
+    refs = [*(arm.get("paths") or {}).values(), arm.get("prepare"), arm.get("cell_source"),
+            *(r.get("rules") for r in arm.get("relations") or ())]
+    for ref in refs:
+        if ref:
+            load(ref)
+
+
 def run_arms(manifest: dict, *, device: bool) -> int:
     """THE BATCH'S ONE PROCESS: the pair imported once (the environment, the subject's library), then each arm in a
     child of its own (`run_arm`), its result written. The device is never touched here, so every child makes its own
     context."""
     from .pair import load
 
-    pair = load(manifest["pair"])
+    pair = load(manifest["pair"]) if manifest.get("pair") else None
+    for spec in manifest["arms"]:
+        _preload(spec["arm"])
     if device:
         import torch
 
         if torch.cuda.is_initialized():
-            raise SystemExit(f"comparison batch: importing {manifest['pair']} initialized the device, so its arms "
-                             "cannot each have a context of their own: the pair touches the device only when it runs")
+            raise SystemExit(f"comparison batch: importing {manifest['pair'] or 'the paths'} initialized the device, so "
+                             "its arms cannot each have a context of their own: the pair touches the device only when it runs")
     with tempfile.TemporaryDirectory(prefix="arms-") as scratch:
         for spec in manifest["arms"]:
             result = run_arm(pair, spec, Path(scratch), device=device)
@@ -252,7 +266,10 @@ def verdict(runfiles: Path, spec: dict) -> int:
     judged = judge(arm, result["outcome"], result["process"])
     head = f"{spec['key']} ({result['wall_s']} s of its {result['timeout_s']} s)"
     if judged.passed:
-        print(f"XFAIL {head}: {judged.text}" if judged.owed else f"PASSED {head}")
+        if judged.missing:
+            print(f"MISSING COVERAGE {head}: {judged.text}")
+        else:
+            print(f"XFAIL {head}: {judged.text}" if judged.owed else f"PASSED {head}")
         return 0
     print(f"FAILED {head}: {judged.text}")
     if judged.detail:

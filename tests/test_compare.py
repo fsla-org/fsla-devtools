@@ -4,6 +4,7 @@ allowance and binding clause, the failure's text, the margins line -- and THE ON
 `python -m unittest tests.test_compare`"""
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -28,7 +29,8 @@ from fsla_devtools.compare import (
     assert_slots_close,
     describe,
 )
-from fsla_devtools.compare.pair import ARM_ENV, RUNS, Arm, check, judge
+from fsla_devtools.compare.pair import ARM_ENV, RUNS, Arm, check, judge, relation_name, run_paths
+from fsla_devtools.compare.statistics import Layout, error_statistics
 
 #: the pair's arms `tests/rules` declares (`comparison`), whose scripts this test reads
 ARMS = Path("tests/rules")
@@ -213,6 +215,206 @@ class TheOneTest(unittest.TestCase):
                 Arm(pair="fake_pair:PAIR", **bad)
         with self.assertRaises(ValueError):
             Arm.from_json(json.dumps({"pair": "fake_pair:PAIR", "cell": fake_pair.SERVED, "slots": ["y"]}))
+
+
+class TheStatistics(unittest.TestCase):
+    """THE STATISTICS of a comparison (fsla_devtools/compare/statistics.py) on hand tensors: the relative L2 and its
+    absolute form for a zero reference, the per-token per-head errors and their worst positions, the windows, the
+    nonfinite counts and the positive support a score loses."""
+
+    def test_the_relative_l2_is_the_norm_of_the_difference_over_the_references_and_absolute_for_a_zero_reference(self):
+        ref = slots([3.0, 4.0])
+        got = error_statistics(slots([3.0, 5.0]), ref)
+        self.assertAlmostEqual(got["relative_l2"], 1.0 / 5.0)
+        self.assertEqual((got["absolute_l2"], got["reference_l2"], got["relative_l2_is_absolute"]), (1.0, 5.0, False))
+        zero = error_statistics(slots([0.0, 2.0]), slots([0.0, 0.0]))
+        self.assertEqual((zero["relative_l2"], zero["relative_l2_is_absolute"]), (2.0, True))
+
+    def test_a_nonfinite_slot_is_counted_on_its_side_and_leaves_the_norms_of_the_rest(self):
+        got = error_statistics(slots([1.0, math.nan, 3.0]), slots([1.0, 2.0, math.inf]))
+        self.assertEqual(got["nonfinite"], {"subject": 1, "reference": 1})
+        self.assertEqual(got["absolute_l2"], 0.0)
+
+    def test_the_token_and_head_errors_their_worst_positions_and_each_window_are_read_off_the_layout(self):
+        ref = torch.zeros(6, 2, 3, dtype=torch.float64)
+        got = ref.clone()
+        got[4, 1, :] = slots([3.0, 4.0, 0.0])
+        got[1, 0, 0] = 1.0
+        got = error_statistics(got, ref + 1.0, Layout(token_axis=0, head_axis=1, window=3))
+        self.assertEqual(got["token_head_l2"]["count"], 12)
+        self.assertAlmostEqual(got["token_head_l2"]["max"], math.sqrt(14.0))
+        self.assertEqual(got["worst_positions"][0]["token"], 4)
+        self.assertEqual(got["worst_positions"][0]["head"], 1)
+        self.assertEqual([(w["start"], w["end"]) for w in got["windows"]], [(0, 3), (3, 6)])
+        self.assertAlmostEqual(got["windows"][1]["absolute_l2"] ** 2, 29.0)
+        self.assertAlmostEqual(got["windows"][0]["absolute_l2"] ** 2, 17.0)
+        self.assertEqual(got["windows"][1]["token_head_l2"]["count"], 6)
+
+    def test_the_median_and_p99_of_the_token_errors_are_a_median_and_a_nearest_rank(self):
+        ref = torch.zeros(100, dtype=torch.float64)
+        got = error_statistics(torch.arange(100, dtype=torch.float64), ref, Layout(token_axis=0))["token_head_l2"]
+        self.assertEqual((got["median"], got["p99"], got["max"]), (49.5, 98.0, 99.0))
+
+    def test_a_score_slot_counts_the_queries_positive_in_the_reference_and_zero_in_the_subject_per_head(self):
+        ref = slots([[1.0, 0.0], [2.0, 0.0], [3.0, 5.0]])
+        got = slots([[1.0, 0.0], [0.0, 0.0], [0.0, 5.0]])
+        support = error_statistics(got, ref, Layout(token_axis=0, head_axis=1, score=True))["positive_support"]
+        self.assertEqual((support["positive"], support["lost"], support["lost_fraction"]), ([3, 1], [2, 0], [2 / 3, 0.0]))
+
+    def test_a_slot_without_a_layout_has_the_whole_tensor_numbers_alone(self):
+        self.assertNotIn("windows", error_statistics(slots([1.0]), slots([1.0])))
+
+    def test_every_judged_comparison_carries_its_statistics_too(self):
+        out = compare.slots_close(slots([1.0, 2.0]), slots([1.0, 2.0]), rule=HAND, what="w")
+        self.assertEqual(out["statistics"]["relative_l2"], 0.0)
+        self.assertIsNone(compare.slots_measured(slots([1.0]), slots([2.0]), what="w")["failed"])
+
+
+def paths_arm(cell, relation, *, measure=False, refuses=None, owed=None, failing=None, nan=False):
+    rules = "tests.fake_paths:RULES" if relation == "A-B" else None
+    taking = {"A": "tests.fake_paths:path_a", "B": "tests.fake_paths:path_b", "C": "tests.fake_paths:path_c"}
+    return Arm(cell=cell, paths=taking, prepare="tests.fake_pair:prepare", cell_source="tests.fake_pair:cells",
+               relations=[{"x": r[0], "y": r[2], "rules": rules if r == "A-B" else None} for r in ("A-B", "A-C", "B-C")],
+               relation=relation, measure=measure, refuses=refuses, owed=owed, failing=failing,
+               params={"nan": True} if nan else {})
+
+
+class ThePathsForm(unittest.TestCase):
+    """A COMPARISON OF PATHS (`run_paths`, `judge`): each path run once and every relation evaluated, each relation of an arm
+    judged on its own from the one outcome -- a judged one under its rules, a measured one passing unless it crashes or
+    sees a nonfinite output, a refusal recorded by path name."""
+
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).parent))
+        self.addCleanup(sys.path.remove, str(Path(__file__).parent))
+
+    def outcome(self, cell, **kwargs):
+        return run_paths(paths_arm(cell, "A-B", **kwargs))
+
+    def test_each_path_runs_once_and_every_relation_is_evaluated_with_its_statistics(self):
+        out = self.outcome(fake_pair.SERVED)
+        self.assertEqual(sorted(out["paths"]), ["A", "B", "C"])
+        self.assertEqual(sorted(out["relations"]), ["A-B", "A-C", "B-C"])
+        judged = out["relations"]["A-B"]["slots"]
+        self.assertEqual([s["failed"] for s in judged], [0, 0])
+        self.assertIsNotNone(judged[0]["margins"])
+        measured = out["relations"]["A-C"]["slots"]
+        self.assertIsNone(measured[0]["failed"])
+        self.assertEqual(len(measured[0]["statistics"]["windows"]), 4)
+
+    def test_a_judged_relation_passes_under_its_rules_and_a_measured_one_never_judges(self):
+        out = self.outcome(fake_pair.SERVED)
+        self.assertTrue(judge(paths_arm(fake_pair.SERVED, "A-B"), out).passed)
+        for relation in ("A-C", "B-C"):
+            verdict = judge(paths_arm(fake_pair.SERVED, relation, measure=True), out)
+            self.assertTrue(verdict.passed, verdict.text)
+            self.assertIn("measured", verdict.text)
+
+    def test_a_judged_relation_off_its_rules_fails_and_is_owed_for_the_slots_it_fails(self):
+        out = self.outcome(fake_pair.SERVED)
+        off = paths_arm(fake_pair.SERVED, "A-B")
+        for slot in out["relations"]["A-B"]["slots"]:
+            if slot["slot"] == "y":
+                slot["message"], slot["failed"] = "y is off", 3
+        self.assertFalse(judge(off, out).passed)
+        owed = paths_arm(fake_pair.SERVED, "A-B", owed="the producer", failing=["y"])
+        self.assertTrue(judge(owed, out).owed)
+
+    def test_a_path_that_refuses_is_recorded_by_name_and_only_its_relations_record_it(self):
+        out = self.outcome(fake_pair.REFUSED)
+        self.assertEqual(out["paths"]["C"]["error"]["type"], "ValueError")
+        self.assertIsNone(out["paths"]["A"]["error"])
+        self.assertIsNotNone(out["relations"]["A-B"]["slots"])
+        self.assertIsNone(out["relations"]["A-C"]["slots"])
+        self.assertTrue(judge(paths_arm(fake_pair.REFUSED, "A-B", refuses={"C": "64-token"}), out).passed)
+        held = judge(paths_arm(fake_pair.REFUSED, "A-C", measure=True, refuses={"C": "64-token"}), out)
+        self.assertTrue(held.passed)
+        self.assertTrue(held.missing)
+        self.assertIn("compared nothing", held.text)
+        unstated = judge(paths_arm(fake_pair.REFUSED, "A-C", measure=True), out)
+        self.assertFalse(unstated.passed)
+        self.assertIn("ValueError", unstated.text)
+        wrong = judge(paths_arm(fake_pair.REFUSED, "A-C", measure=True, refuses={"C": "something else"}), out)
+        self.assertIn("not by 'something else'", wrong.text)
+
+    def test_a_relation_that_names_its_fields_fails_where_a_path_lacks_one_and_compares_only_those(self):
+        arm = paths_arm(fake_pair.SERVED, "A-C", measure=True)
+        only = dataclasses.replace(arm, relations=[{**r, "fields": ["y"]} for r in arm.relations])
+        out = run_paths(only)
+        self.assertEqual([s["slot"] for s in out["relations"]["A-C"]["slots"]], ["y"])
+        self.assertTrue(judge(only, out).passed)
+        asked = dataclasses.replace(arm, relations=[{**r, "fields": ["y", "mass"]} for r in arm.relations])
+        out = run_paths(asked)
+        self.assertIn("lacks", out["relations"]["A-C"]["error"]["message"])
+        for measured in (True, False):
+            verdict = judge(dataclasses.replace(asked, measure=measured), out)
+            self.assertFalse(verdict.passed)
+            self.assertIn("mass", verdict.text)
+
+    def test_a_finite_miss_fails_a_judged_relation_and_is_reported_by_a_measured_one_and_a_shape_fails_both(self):
+        out = run_paths(paths_arm(fake_pair.SERVED, "A-C"))
+        #: A against C, judged under the rules of A against B: C is off by about 1e-2, past the rule
+        judged = dataclasses.replace(paths_arm(fake_pair.SERVED, "A-C"), relations=[
+            {"x": "A", "y": "C", "rules": "tests.fake_paths:RULES", "fields": None}])
+        judged_out = run_paths(judged)
+        self.assertFalse(judge(judged, judged_out).passed)
+        self.assertTrue(judge(dataclasses.replace(judged, measure=True), judged_out).passed)
+        self.assertGreater(judged_out["relations"]["A-C"]["slots"][0]["statistics"]["relative_l2"], 1e-3)
+        for slot in out["relations"]["A-C"]["slots"]:
+            slot.update(slots=None, failed=None, worst=None, message="AssertionError: shapes differ")
+        for measured in (True, False):
+            self.assertFalse(judge(paths_arm(fake_pair.SERVED, "A-C", measure=measured), out).passed)
+
+    def test_a_refusal_the_path_does_not_make_fails_the_arm(self):
+        out = self.outcome(fake_pair.SERVED)
+        verdict = judge(paths_arm(fake_pair.SERVED, "A-C", measure=True, refuses={"C": "64-token"}), out)
+        self.assertFalse(verdict.passed)
+        self.assertIn("must refuse", verdict.text)
+
+    def test_a_measured_relation_fails_on_a_nonfinite_output_and_a_crash(self):
+        out = self.outcome(fake_pair.SERVED, nan=True)
+        verdict = judge(paths_arm(fake_pair.SERVED, "A-C", measure=True), out)
+        self.assertFalse(verdict.passed)
+        self.assertIn("NonfiniteOutput", verdict.text)
+        out["error"] = {"at": "prepare", "type": "KeyError", "message": "m", "traceback": ""}
+        self.assertIn("KeyError", judge(paths_arm(fake_pair.SERVED, "A-C", measure=True), out).text)
+
+    def test_an_arm_names_the_pair_or_the_paths_and_a_refusal_by_path_belongs_to_paths(self):
+        with self.assertRaises(ValueError):
+            Arm(cell=fake_pair.SERVED)
+        with self.assertRaises(ValueError):
+            Arm(pair="a:b", cell=fake_pair.SERVED, refuses={"C": "x"})
+        self.assertEqual(relation_name({"x": "A", "y": "B"}), "A-B")
+
+
+class ThePathsTargets(unittest.TestCase):
+    """THE DECLARATION OF PATHS (`tests/rules`' `fake_paths`): one batch for every arm, handed what runs -- the paths, the
+    `prepare`, the cell source and the relations with their rules, never whether a relation is measured -- and a test of its
+    own for each relation of each arm, every one reading its cell's one result file; and every test passing."""
+
+    def test_one_result_a_cell_and_one_test_a_relation_of_each(self):
+        manifest = json.loads((ARMS / "fake_paths.batch0.manifest.json").read_text())
+        self.assertEqual([one["key"] for one in manifest["arms"]], [fake_pair.SERVED, fake_pair.REFUSED])
+        ran = manifest["arms"][0]["arm"]
+        self.assertEqual(sorted(ran), sorted({"cell", "params", "paths", "prepare", "cell_source", "relations"}))
+        self.assertEqual(ran["relations"], [{"x": "A", "y": "B", "rules": "tests.fake_paths:RULES", "fields": None},
+                                            {"x": "A", "y": "C", "rules": None, "fields": None},
+                                            {"x": "B", "y": "C", "rules": None, "fields": None}])
+        tests = sorted(path.name[len("fake_paths."):-len(".arm.json")] for path in ARMS.glob("fake_paths.*.arm.json"))
+        cells = (fake_pair.SERVED, fake_pair.REFUSED)
+        self.assertEqual(tests, sorted(f"{r}.{c}" for r in ("A-B", "A-C", "B-C") for c in cells))
+        spec = json.loads((ARMS / f"fake_paths.A-C.{fake_pair.REFUSED}.arm.json").read_text())
+        self.assertTrue(spec["result"].endswith(f"fake_paths.{fake_pair.REFUSED}.result.json"))
+        got = (spec["arm"]["relation"], spec["arm"]["measure"], spec["arm"]["refuses"])
+        self.assertEqual(got, ("A-C", True, {"C": "64-token"}))
+
+    def test_every_relation_of_every_arm_passes_judged_from_the_one_result(self):
+        for path in sorted(ARMS.glob("fake_paths.*.arm.json")):
+            with self.subTest(path.name):
+                spec = json.loads(path.read_text())
+                result = json.loads((ARMS / f"fake_paths.{spec['key']}.result.json").read_text())
+                verdict = judge(Arm.from_json(json.dumps(spec["arm"])), result["outcome"], result["process"])
+                self.assertTrue(verdict.passed, verdict.text)
 
 
 class TheArmTargets(unittest.TestCase):

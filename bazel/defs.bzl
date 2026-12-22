@@ -46,7 +46,7 @@ load(
 load("//bazel/private/macro:checks.bzl", _repo_checks = "repo_checks")
 load("//bazel/private/macro:committed.bzl", _committed_file = "committed_file")
 load("//bazel/private/build:committed.bzl", _lock_update = "lock_update")
-load("//bazel/private/macro:comparison.bzl", _arm = "arm", _comparison = "comparison", _drawn = "drawn")
+load("//bazel/private/macro:comparison.bzl", _arm = "arm", _comparison = "comparison", _drawn = "drawn", _relation = "relation")
 load("//bazel/private/build:common.bzl", _VENV_ATTR = "VENV_ATTR", _environment = "environment", _venv_line = "venv_line")
 load("//bazel/private/build:diff.bzl", _diff_test = "diff_test")
 load("//bazel/private/macro:diff.bzl", _diff_verdict = "diff_verdict")
@@ -189,6 +189,7 @@ diff_test = _diff_test
 comparison = _comparison
 arm = _arm
 drawn = _drawn
+relation = _relation
 workspace_stamp = _workspace_stamp
 results_store = _results_store
 results_index = _results_index

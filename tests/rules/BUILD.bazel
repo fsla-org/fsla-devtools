@@ -19,6 +19,7 @@ load(
     "drawn",
     "instrument",
     "pytest_tier",
+    "relation",
     "results_store",
     "runfiles_files",
     "timing_bundle",
@@ -97,6 +98,38 @@ comparison(
     derived = {"set": "tests.fake_pair:derived_set"},
     pair = "tests.fake_pair:PAIR",
     registry = REGISTRY.keys(),
+    size = "small",
+    tags = ["unit"],
+    venv = VENV,
+    visibility = ["//tests:__pkg__"],
+)
+
+#: A COMPARISON OF PATHS (`comparison`'s paths form, tests/fake_paths.py): three paths run once a cell and three relations of
+#: them, one judged and two measured, each of each arm a test `fake_paths.<x>-<y>.<cell>` over its cell's one result file; the
+#: refused cell records C's refusal by name
+comparison(
+    name = "fake_paths",
+    arms = [
+        arm("carry-dense-16x16-T1024-s3777"),
+        arm("carry-dead-16x16-T16-carried-s12256", refuses = {"C": "64-token"}),
+    ],
+    cell_source = "tests.fake_pair:cells",
+    data = [
+        "//tests:fake_pair.py",
+        "//tests:fake_paths.py",
+    ],
+    paths = {
+        "A": "tests.fake_paths:path_a",
+        "B": "tests.fake_paths:path_b",
+        "C": "tests.fake_paths:path_c",
+    },
+    prepare = "tests.fake_pair:prepare",
+    registry = REGISTRY.keys(),
+    relations = [
+        relation("A", "B", rules = "tests.fake_paths:RULES"),
+        relation("A", "C", measure = True),
+        relation("B", "C", measure = True),
+    ],
     size = "small",
     tags = ["unit"],
     venv = VENV,
