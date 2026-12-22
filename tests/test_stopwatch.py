@@ -226,9 +226,16 @@ class Stopwatch(unittest.TestCase):
 
         self.assertEqual(stopwatch.INSTRUMENT, "cuda_graph_replay+l2_flush+blocking")
         self.assertEqual(stopwatch.protocol(), {"version": 2, "instrument": stopwatch.INSTRUMENT, "cache": "flushed"})
-        self.assertEqual(stopwatch.protocol_of({"session": "s"}), stopwatch.LEGACY)
         self.assertEqual(stopwatch.protocol_of({"timer": stopwatch.protocol()}), stopwatch.protocol())
-        self.assertEqual(stopwatch.LEGACY["instrument"], "cuda_graph_replay+l2_flush")
+        #: a record without a timer states what its output states: its instrument, nothing assumed beyond it
+        unknown = {"version": None, "instrument": None, "cache": None}
+        self.assertEqual(stopwatch.protocol_of({"session": "s"}), unknown)
+        self.assertEqual(stopwatch.protocol_of({"session": "s"}, {"instrument": "cuda_events"}),
+                         {**unknown, "instrument": "cuda_events"})
+        shared = {"members": [{"instrument": "cuda_events"}, {"instrument": "cuda_events"}, {}]}
+        self.assertEqual(stopwatch.protocol_of({}, shared)["instrument"], "cuda_events")
+        mixed = {"members": [{"instrument": "cuda_events"}, {"instrument": "wall"}]}
+        self.assertIsNone(stopwatch.protocol_of({}, mixed)["instrument"])
 
     def test_a_call_that_synchronizes_cannot_be_captured_and_fails_named(self):
         self.use()

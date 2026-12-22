@@ -61,7 +61,12 @@ sleeping NVBench's recovery (0.05 s, half again past two discards in a row, at m
 ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds it runs rounds until every member is
 settled -- 10 calls and 0.5 s of measured time, and its noise (the relative standard deviation, Bessel-corrected) at most
 0.5% or its noise estimate stable over its last 8 rounds -- or until 15 s of timed calls a member have passed; a split
-session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran. The headline stays
+session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran and HOW THE TIMED
+ROUNDS ENDED: `exit` is `fixed` (the declared rounds), `settled` (every live member met the criterion) or `timeout` (a
+member's 15 s of wall time passed first; its samples are kept, and a close comparison from a timed-out session is read
+with that), null where no member stayed live; each live member's record holds `accepted_gpu_ms` (the sum of its timed
+`gpu_ms`), `calls` and `settled` (whether it met the criterion at the end). `stopping` names the policy, never the
+outcome. The headline stays
 the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of the GPU time and the median SM clock beside it in each
 member's pooled record. A session in which no member timed (every member failed, at set up or in a timed call)
 fails, naming the first refusal: its sample is a failure with that refusal as its error. A session in which some members failed stores ok, each failed member with its failure. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
@@ -132,7 +137,10 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
 - THE TIMING PROTOCOL IS IN THE STORED SEMANTICS: a session's semantics hold `timer` (`stopwatch.protocol()`: the timer's
   `version`, its `instrument` name and its `cache` policy, `flushed`), which `fsla_devtools.results.store.key` hashes, so
   a sample's key names its protocol; the displayed `instrument` names it too. A record that holds no `timer` was written
-  before the blocking kernel and is read as the LEGACY protocol (`stopwatch.LEGACY`: version 1, `cuda_graph_replay+l2_flush`).
+  before the blocking kernel: `stopwatch.protocol_of(semantics, output)` reads the instrument its output records (its own
+  `instrument`, else the one its members share; older outputs name several, `cuda_events` among them) and leaves every
+  field the output does not state (`version`, `cache`, an instrument it names none of) null, assuming none. Its stored key
+  is unchanged.
   A split session's actions of mixed protocols are refused (`rounds.py`), nothing stored. A cache policy other than
   `flushed` and a primer would be named in `timer` the same way.
 - TRACING IS OFF BY DEFAULT (`device_session(trace = [])`; Blake, 2026-12-15: the breakdown opt-in): `trace = ["cuda"]`
@@ -143,7 +151,10 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
   kernels' windows placed in it, [0, span], the latest kernel end at the span's end; a member's `pooled` `breakdown` is
   the median traced replay (each kernel's median start and end, over the replays that ran the most common number of
   kernels; the time two or more ran at once, `overlap_us`; the time none ran, `idle_us`: the replay's start and the gaps
-  between its kernels), `null` in an untraced session. The record's `trace` says which it is.
+  between its kernels), `null` in an untraced session. The record's `trace` says which it is, and the stored semantics hold it (`trace`, normalized: `[]` or
+  `["cuda"]`), so a traced and an untraced session are two keys; a record stored before that holds none and keeps its key.
+  A split session's actions of different trace settings are refused (`rounds.py`: the output's `trace`, an older action's
+  absence read as untraced), in either order.
 
 <a id="nvbench-points"></a>NVBENCH'S COLD METHOD, POINT BY POINT (Blake, 2026-12-06: aligned with NVBench, checked point by point and the gaps closed):
 

@@ -33,10 +33,10 @@ from . import blocker as blocking
 #: flushed L2, the stream held by a blocking kernel until the whole window is queued
 INSTRUMENT = "cuda_graph_replay+l2_flush+blocking"
 #: THE TIMING PROTOCOL a stored sample names in its semantics (`timer`, so `fsla_devtools.results.store.key` hashes it):
-#: the timer's version and the cache policy of its calls. A record without `timer` is the LEGACY protocol, read as such.
+#: the timer's version and the cache policy of its calls. A record without `timer` names its instrument in its output (or
+#: none), and states no version or cache policy: `protocol_of` reads those as unknown.
 TIMER_VERSION = 2
 CACHE = "flushed"
-LEGACY = {"version": 1, "instrument": "cuda_graph_replay+l2_flush", "cache": "flushed"}
 
 
 def protocol() -> dict:
@@ -44,10 +44,18 @@ def protocol() -> dict:
     return {"version": TIMER_VERSION, "instrument": INSTRUMENT, "cache": CACHE}
 
 
-def protocol_of(semantics: dict) -> dict:
-    """The timing protocol a stored record's semantics name; a record that names none (written before the blocking kernel)
-    is the legacy one."""
-    return semantics.get("timer", LEGACY)
+def protocol_of(semantics: dict, output: dict | None = None) -> dict:
+    """The timing protocol a stored record names: its semantics' `timer`. A record without one (written before the
+    blocking kernel) is read from its output: the instrument the output records (its own `instrument`, else the one
+    instrument its members share), and every field the output does not state (the timer's `version`, the `cache` policy,
+    an instrument it names none of) None, never assumed. The stored key is not touched."""
+    if "timer" in semantics:
+        return semantics["timer"]
+    found = (output or {}).get("instrument")
+    if found is None:
+        named = {m["instrument"] for m in (output or {}).get("members", []) if m.get("instrument")}
+        found = next(iter(named)) if len(named) == 1 else None
+    return {"version": None, "instrument": found, "cache": None}
 
 
 #: the eager calls of each entry before its capture (the first builds' schedules, a JIT, an autotune and the caches done

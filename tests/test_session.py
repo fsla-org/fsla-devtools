@@ -215,6 +215,45 @@ class Session(SessionCase):
         doc, _semantics, _provenance = self.measure(self.manifest([slow]), run="run-2")
         self.assertEqual((doc["rounds"], doc["stopping"], len(doc["samples"])), (2, "fixed", 6))
 
+    def test_a_session_records_how_it_stopped_and_each_member_s_accepted_time(self):
+        slow = self.entry("slow", "fixed", params={"ms": 12.5})
+        fast = self.entry("fast", "fixed", params={"ms": 0.001})
+        #: a fixed session: its declared rounds
+        doc, _semantics, _provenance = self.measure(self.manifest([slow]))
+        self.assertEqual(doc["exit"], "fixed")
+        self.assertEqual({k: doc["members"][0][k] for k in ("accepted_gpu_ms", "calls", "settled")},
+                         {"accepted_gpu_ms": sum(s["gpu_ms"] for s in doc["samples"]), "calls": 6,
+                          "settled": False})
+        #: an adaptive one that settles
+        doc, _semantics, _provenance = self.measure({**self.manifest([slow]), "stopping": "stdrel"}, run="run-2")
+        self.assertEqual((doc["exit"], doc["stopping"], doc["members"][0]["settled"]), ("settled", "stdrel", True))
+        self.assertAlmostEqual(doc["members"][0]["accepted_gpu_ms"], sum(s["gpu_ms"] for s in doc["samples"]))
+        #: one slow and one fast member past the wall-time limit: the fast one never reaches half a second of GPU time
+        #: where the slow one has, the session exits on the timeout and keeps every sample
+        with mock.patch.object(session, "TIMEOUT_S", 0.05):
+            doc, semantics, _provenance = self.measure({**self.manifest([slow, fast]), "stopping": "stdrel"}, run="run-3")
+        members = {m["owner"]: m for m in doc["members"]}
+        self.assertEqual((doc["exit"], semantics["stopping"], doc["stopping"]), ("timeout", "stdrel", "stdrel"))
+        self.assertTrue(members["//measure:slow"]["settled"])
+        self.assertFalse(members["//measure:fast"]["settled"])
+        fast_m = members["//measure:fast"]
+        self.assertLess(fast_m["accepted_gpu_ms"] / 1000.0, session.MIN_TIME_S)
+        self.assertEqual(fast_m["calls"], len([s for s in doc["samples"] if s["member"] == fast_m["id"]]))
+        mine = [s["gpu_ms"] for s in doc["samples"] if s["member"] == fast_m["id"]]
+        self.assertAlmostEqual(fast_m["accepted_gpu_ms"], sum(mine))
+
+    def test_the_trace_setting_is_in_the_stored_key_of_a_new_session(self):
+        from fsla_devtools.results import key
+
+        fair = self.entry("fair", "fixed", params={"ms": 1.0})
+        _doc, plain, _p = self.measure(self.manifest([fair]))
+        _doc, traced, _p = self.measure({**self.manifest([fair]), "trace": ["cuda"]}, run="run-2")
+        self.assertEqual((plain["trace"], traced["trace"]), ([], ["cuda"]))
+        self.assertNotEqual(key(plain), key(traced))
+        #: a record stored before the setting was named keeps its key
+        old = {k: v for k, v in plain.items() if k != "trace"}
+        self.assertEqual(key(old), key(old))
+
     def test_legacy_blocked_and_primed_semantics_have_distinct_keys(self):
         from fsla_devtools.results import key
 
@@ -304,11 +343,12 @@ class Session(SessionCase):
 
 class Rounds(SessionCase):
     def one_round(self, name: str, entries: list, at: int, host: str = "box-a", processes: int = 2,
-                  box: str | None = "GPU-a", rounds: int = 1) -> Path:
+                  box: str | None = "GPU-a", rounds: int = 1, trace: list | None = None) -> Path:
         """An action's sample directory: the session program on a manifest of `rounds` rounds from round `at`, as its
         action runs it."""
         path = f"_main/measure/{name}.session.json"
-        manifest = {**self.manifest(entries, processes=processes), "rounds": rounds, "first_round": at}
+        manifest = {**self.manifest(entries, processes=processes), "rounds": rounds, "first_round": at,
+                    **({"trace": trace} if trace else {})}
         (self.runfiles / path).write_text(json.dumps(manifest))
         out = self.tmp / "rounds" / name
         done = subprocess.run([sys.executable, "-m", "fsla_devtools.timing.session", "--runfiles", str(self.runfiles),
@@ -325,6 +365,32 @@ class Rounds(SessionCase):
         doc["box"] = box
         (out / "session.json").write_text(json.dumps(doc))
         return out
+
+    def test_actions_of_different_trace_settings_are_refused_in_either_order_and_older_ones_read_as_untraced(self):
+        from fsla_devtools.timing import rounds
+
+        entries = [self.entry("fast", "fixed", params={"ms": 0.5})]
+        plain = [self.one_round(f"p{i}", entries, i) for i in range(2)]
+        traced = [self.one_round(f"t{i}", entries, i, trace=["cuda"]) for i in range(2)]
+        with self.assertRaisesRegex(rounds.Disagree, r"action 1 traces \['cuda'\] where action 0 traces \[\]"):
+            rounds.assemble([plain[0], traced[1]], self.tmp / "o1")
+        with self.assertRaisesRegex(rounds.Disagree, r"action 1 traces \[\] where action 0 traces \['cuda'\]"):
+            rounds.assemble([traced[0], plain[1]], self.tmp / "o2")
+        both = rounds.assemble(traced, self.tmp / "o3")
+        self.assertEqual((both["trace"], both["exit"]), (["cuda"], "fixed"))
+        #: an older action holds no `trace` in its output or its semantics: it ran untraced
+        for out in plain:
+            doc = json.loads((out / "session.json").read_text())
+            doc.pop("trace")
+            (out / "session.json").write_text(json.dumps(doc))
+            sample = json.loads((out / "sample.json").read_text())
+            sample["semantics"].pop("trace")
+            (out / "sample.json").write_text(json.dumps(sample))
+        self.assertEqual(rounds.assemble(plain, self.tmp / "o4")["trace"], [])
+        with self.assertRaisesRegex(rounds.Disagree, "action 1 traces"):
+            rounds.assemble([plain[0], traced[1]], self.tmp / "o5")
+        with self.assertRaisesRegex(rounds.Disagree, "action 1 traces"):
+            rounds.assemble([traced[0], plain[1]], self.tmp / "o6")
 
     def test_the_rounds_assemble_into_one_session_naming_each_round_s_box_clock_and_seed(self):
         from fsla_devtools.timing import rounds
