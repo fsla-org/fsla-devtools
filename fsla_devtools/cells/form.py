@@ -177,7 +177,7 @@ class Cell:
 
 #: what a kind reads, beside `kind`, `seed`, `tokens` and `note`: every other field is held at its default
 READS = {
-    "carry": ("routing", "H", "group", "dv", "draw", "cohort", "flip_period", "support", "backing", "state", "tier"),
+    "carry": ("routing", "B", "H", "group", "dv", "draw", "cohort", "flip_period", "support", "backing", "state", "tier"),
     "layer": ("routing", "B", "H", "group", "dv", "dtype", "hidden", "decode_steps", "context", "gain"),
     "producer": ("routing", "gain", "masked"),
     "qkv": ("B", "H", "dv", "dtype", "causal"),

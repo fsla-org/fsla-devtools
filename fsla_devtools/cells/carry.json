@@ -70,6 +70,7 @@
   {"from": ["alt-k4-16x16x16-carried"], "seed": 7602, "tokens": 12288},
   {"from": ["alt-k2-16x16x16x16-T2048-carried"], "seed": 7603, "tokens": 8256},
   {"from": ["alt-k4-16x16x16-carried"], "seed": 7604, "tokens": 8256, "H": 4, "group": 4, "state": "fresh"},
+  {"from": ["alt-k4-16x16x16-carried"], "seed": 7606, "tokens": 4160, "B": 2, "H": 3, "group": 2, "state": "fresh"},
   {"kind": "carry", "seed": 17184, "routing": {"topology": [16, 16]}, "tokens": 64, "draw": "dead", "state": "carried", "tier": "oracle"},
   {"kind": "carry", "seed": 45305, "routing": {"topology": [16, 16]}, "tokens": 64, "draw": "deposit", "state": "carried", "tier": "oracle"},
   {"kind": "carry", "seed": 7505, "from": ["paper-sweep-carry"], "routing": {"topology": [256, 256], "write": ["k2", "dense"], "read": [["dense", "k2"]]}, "group": 4, "note": "the paper's matched sweep as the routed bundle the op's prefill takes: depth 2 at 256 x 256 (k2 stands in for entmax1.5, dense for softmax)"},

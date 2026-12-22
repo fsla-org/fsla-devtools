@@ -16,6 +16,7 @@ import unittest
 import torch
 
 from fsla_devtools.cells import carry, form
+from fsla_devtools.cells import cell as central
 
 #: The measured bands, with the gap between each pair on purpose: a draw between them shows neither value.
 #: Measured over the registry's cells: iid draws read 0.99-1.06, cohort draws' SUPPORT reads far below 0.5 while their
@@ -412,6 +413,26 @@ class Corners(unittest.TestCase):
             self.assertEqual(where.tolist(), [[0, carry.DEPOSIT_TOKEN, 0, 0]])
             self.assertEqual(float(w[0, carry.DEPOSIT_TOKEN, 0, 0]), 1.0)
         self.assertIsNone(d.entry)
+
+
+class TheBatch(unittest.TestCase):
+    """A carry cell's ``B`` is its sequences: drawn by default, and a cell that states none draws one, as before."""
+
+    def test_the_batch_cell_draws_two_sequences_of_three_heads_and_they_differ(self):
+        d = drawn(central("carry-alt-k4-16x16x16-T4160-q2-h3-s7606"))
+        self.assertEqual(tuple(d.v.shape[:3]), (2, 4160, 3))
+        self.assertEqual(tuple(d.gain.shape), (2, 4160, 3))
+        for w in d.write:
+            self.assertEqual(tuple(w.shape[:3]), (2, 4160, 3))
+            self.assertFalse(torch.equal(w[0], w[1]))
+        self.assertFalse(torch.equal(d.v[0], d.v[1]))
+
+    def test_a_cell_stating_no_batch_draws_as_it_did(self):
+        cell = central("carry-alt-k4-16x16x16-T8256-q4-h4-s7604")
+        a, b = drawn(cell), drawn(cell, B=1)
+        self.assertEqual(a.v.shape[0], 1)
+        self.assertTrue(torch.equal(a.v, b.v))
+        self.assertTrue(all(torch.equal(x, y) for x, y in zip(a.write, b.write, strict=True)))
 
 
 if __name__ == "__main__":

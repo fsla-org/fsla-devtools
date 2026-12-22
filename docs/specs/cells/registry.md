@@ -12,7 +12,7 @@ applies-to:
 
 A cell is an input, named once for every package, in ONE FORM for every kind (`fsla_devtools.cells.form.Cell`):
 `fsla_devtools/cells/carry.json` (a sparse recurrence's routing amplitudes, gain, values and the state it enters with,
-including the state's backing), `layer.json` (a layer's hidden states and values, and the routing and logit gain its
+including the state's backing, at its sequences, `B`, one where it states none), `layer.json` (a layer's hidden states and values, and the routing and logit gain its
 producer is built with), `producer.json` (one routing level's logits at a logit gain), `qkv.json` (attention's
 queries, keys and values) and `decode.json` (one decode step's input, or a chain of steps a token each: the token's routing at a stated density
 -- `dense`, `k<n>` live digits or `zero` (none) a level-side -- on its write heads and the `group` read heads a write

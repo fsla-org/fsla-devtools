@@ -239,8 +239,9 @@ def _corner(cell, shape, gen, device):
     return tuple(read), tuple(write)
 
 
-def realize(cell, B: int = 1, H: int | None = None, device: str = "cuda") -> RealizedCell:
-    """Draw ``cell`` at ``H`` write heads (the cell's ``H`` unless given): ``[B, L, H, B_l]`` per level, ``[B, L, H]``
+def realize(cell, B: int | None = None, H: int | None = None, device: str = "cuda") -> RealizedCell:
+    """Draw ``cell`` at ``B`` sequences and ``H`` write heads (the cell's own unless given):
+    ``[B, L, H, B_l]`` per level, ``[B, L, H]``
     gain, ``[B, L, H, DV]`` v, and a carried cell's entry -- the read levels at ``H group`` query heads for a grouped
     cell, each write head's read by its ``group`` consecutive.
 
@@ -253,6 +254,7 @@ def realize(cell, B: int = 1, H: int | None = None, device: str = "cuda") -> Rea
 
     from .form import entry
 
+    B = cell.B if B is None else B
     H = cell.H if H is None else H
     gen = torch.Generator(device=device).manual_seed(cell.seed)
     values_gen = torch.Generator(device=device).manual_seed(cell.seed + VALUE_SEED_OFFSET)
