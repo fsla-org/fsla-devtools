@@ -95,6 +95,8 @@ whose commit changes none of those files -- a docs, test, rules, kernel or front
 router alone; one that changes a router file restarts it. (An owner's checkout is a copy of the commit's files, so the
 digest is of their bytes, never the commit's name.)
 
+A RUNNING ROUTER IS RESTARTED ONLY FOR A CHANGED DIGEST OR A GONE PROCESS, NEVER FOR A SLOW ANSWER: where the digest matches and NativeLink's process is alive, `router.ensure` waits for `/status` to answer 200, asking again every second for at most `router.HEALTH_WAIT_SECS` (the start's own budget, `START_CAP_SECS` plus `START_STALL_SECS`), because a machine under load answers past the probe's two seconds and a restart fails every call in flight; a router that never answers fails the command naming it unresponsive and is left running. The restart's message names its cause: `NativeLink's process is gone`, or the parts of the digest that changed (`release`, `config`, `desk image`, `desk settings`, `code`), read against the per-part digests the start wrote (`digest-parts.json` in the state directory).
+
 A needed restart is **drained** (`router.drain`, `placement.Placer.drain`): before the supervisor is stopped the router
 stops admitting new steps -- the placer holds each new step's `place` (its Execute stream stays open: a slow start to
 Bazel, no failure; a later attempt of a step in flight is never held) -- and waits until the steps it placed and not

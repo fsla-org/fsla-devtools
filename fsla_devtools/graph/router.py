@@ -221,6 +221,10 @@ GIB = 1024**3
 #: `START_STALL_SECS` is the one refused, and none waits past `START_CAP_SECS`
 START_STALL_SECS = 60
 START_CAP_SECS = 1800
+#: the digests of what a start's digest covers, one by one, so a restart names what changed
+PARTS = "digest-parts.json"
+#: HOW LONG A FRONT DOOR WAITS FOR A LIVE ROUTER'S HEALTH ANSWER (never restarting it for a slow one): the start's budget
+HEALTH_WAIT_SECS = START_CAP_SECS + START_STALL_SECS
 
 
 def _progress(pid: int) -> tuple[int, ...] | None:
@@ -1098,9 +1102,10 @@ def nativelink_config(router: dict) -> dict:
     stores: list[dict] = []
     for i, x in enumerate(local):
         gb = x["size_gb"] - (AC_GB if i == len(local) - 1 else 0)
-        stores.append({"name": cache_reach.tier_store(x["name"]), **cache_reach.health(x["name"], cache_reach.verified({"filesystem": {
-            "content_path": f"{x['path']}/cas", "temp_path": f"{x['path']}/tmp-cas",
-            "eviction_policy": {"max_bytes": gb * GIB}}}))})
+        backend = cache_reach.verified({"filesystem": {"content_path": f"{x['path']}/cas",
+                                                       "temp_path": f"{x['path']}/tmp-cas",
+                                                       "eviction_policy": {"max_bytes": gb * GIB}}})
+        stores.append({"name": cache_reach.tier_store(x["name"]), **cache_reach.health(x["name"], backend)})
     slowest = local[-1]
     stores.append({"name": LOCAL_AC, **cache_reach.health(f"{slowest['name']} ac", {"filesystem": {
         "content_path": f"{slowest['path']}/ac", "temp_path": f"{slowest['path']}/tmp-ac",
@@ -1822,20 +1827,55 @@ def ensure(router: dict | None = None) -> None:
     desk = "".join(sorted(str(p) + p.read_text() for p in desk_dir().glob("workers/*/etc/*") if p.is_file())) \
         if image else ""
     code = running_code(router)
-    digest = hashlib.sha256(f"{pinned.installed(PIN)}\n{text}\n{image}\n{desk}\n{code}".encode()).hexdigest()
+    parts = {"release": str(pinned.installed(PIN)), "config": text, "desk image": image, "desk settings": desk, "code": code}
+    digest = hashlib.sha256(f"{parts['release']}\n{text}\n{image}\n{desk}\n{code}".encode()).hexdigest()
     with host.file_lock(LOCK, label="router"):
         state = _state()
-        if state and state.get("digest") == digest and healthy(state["port"]):
-            return
+        if state and state.get("digest") == digest and _alive(state.get("nativelink", 0)):
+            #: A LIVE ROUTER ON THIS DIGEST IS NEVER RESTARTED FOR A SLOW ANSWER (a machine under load answers `/status`
+            #: past two seconds, and a restart fails every call in flight): wait for its health, then refuse
+            if _waited(state["port"]):
+                return
+            raise SystemExit(f"the router (NativeLink pid {state.get('nativelink')}) runs its current config and code but "
+                             f"its /status has not answered in {HEALTH_WAIT_SECS} s: it is unresponsive (left running, "
+                             "not restarted)")
         if state:
-            print(f"router: restarting NativeLink (pid {state.get('nativelink')}): its config or the code it runs changed",
+            print(f"router: restarting NativeLink (pid {state.get('nativelink')}): {_cause(state, digest, parts)}",
                   file=sys.stderr)
             drain(state_dir())
             _stop(state)
-        _start(text, digest, router["port"], image)
+        _start(text, digest, router["port"], image, parts)
 
 
-def _start(text: str, digest: str, port: int, image: str = "") -> None:
+def _waited(port: int, wait: float | None = None) -> bool:
+    """Whether NativeLink's health answers within `wait` seconds (`HEALTH_WAIT_SECS`), asked again every second."""
+    deadline = time.time() + (HEALTH_WAIT_SECS if wait is None else wait)
+    said = False
+    while True:
+        if healthy(port):
+            return True
+        if time.time() >= deadline:
+            return False
+        if not said:
+            print("router: its /status is slow to answer; waiting, never restarting a live router for it", file=sys.stderr)
+            said = True
+        time.sleep(1)
+
+
+def _cause(state: dict, digest: str, parts: dict[str, str]) -> str:
+    """Why a restart: NativeLink's process is gone, or which parts of the digest changed since the start (`PARTS` holds
+    each part's digest; a start that predates it names the whole)."""
+    if not _alive(state.get("nativelink", 0)):
+        return "NativeLink's process is gone"
+    try:
+        before = json.loads((state_dir() / PARTS).read_text())
+    except (OSError, ValueError):
+        return "its release, config, desk image or settings, or code changed"
+    changed = [k for k, v in parts.items() if before.get(k) != hashlib.sha256(v.encode()).hexdigest()]
+    return f"the {', '.join(changed) or 'digest'} changed"
+
+
+def _start(text: str, digest: str, port: int, image: str = "", parts: dict[str, str] | None = None) -> None:
     """Start the supervisor on `text` (the config, its keys' places unfilled) and wait for NativeLink's health."""
     from fsla_devtools.graph import front_door
 
@@ -1843,6 +1883,7 @@ def _start(text: str, digest: str, port: int, image: str = "") -> None:
     folder.mkdir(parents=True, exist_ok=True)
     unfilled = folder / "nativelink.json"
     unfilled.write_text(text)
+    (folder / PARTS).write_text(json.dumps({k: hashlib.sha256(v.encode()).hexdigest() for k, v in (parts or {}).items()}))
     #: the held lock's marker is not the child's: it takes no lock of its own under this one
     env = service_env(front_door.CHECKOUT)
     #: THE ROUTER'S PROTECTION: under "machine" the supervisor, and every process it starts, in a scope of the

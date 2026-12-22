@@ -23,6 +23,7 @@ import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 import fake_agent
@@ -1439,6 +1440,47 @@ class Owner(Machine):
             self.start()
         self.assertEqual(order, ["drain", "stop"])
         self.assertNotEqual(router._state()["nativelink"], first["nativelink"])
+
+    def test_a_live_router_on_its_digest_is_never_restarted_for_a_slow_health_answer(self):
+        self.configure()
+        self.start()
+        first = router._state()
+        asked = []
+
+        def slow(port, timeout=2.0):
+            asked.append(port)
+            return len(asked) > 2
+
+        with mock.patch.object(router, "healthy", side_effect=slow), redirect_stderr(io.StringIO()) as err:
+            router.ensure()
+        self.assertGreater(len(asked), 2)
+        self.assertEqual(router._state()["nativelink"], first["nativelink"])
+        self.assertNotIn("restarting NativeLink", err.getvalue())
+
+    def test_a_live_router_that_never_answers_fails_the_command_and_is_left_running(self):
+        self.configure()
+        self.start()
+        first = router._state()
+        with mock.patch.object(router, "healthy", return_value=False), mock.patch.object(router, "HEALTH_WAIT_SECS", 0), \
+                self.assertRaises(SystemExit) as raised:
+            self.start()
+        self.assertIn("unresponsive", str(raised.exception))
+        self.assertTrue(router._alive(first["nativelink"]))
+
+    def test_a_restart_names_its_cause_the_changed_part_or_the_gone_process(self):
+        self.configure()
+        self.start()
+        first = router._state()
+        doc = config.merged(self.root / "config")
+        doc["router"]["cache"][0]["size_gb"] = 3
+        config.write(doc, self.root / "config")
+        with redirect_stderr(io.StringIO()) as err:
+            router.ensure()
+        self.assertIn("the config changed", err.getvalue())
+        self.assertNotEqual(router._state()["nativelink"], first["nativelink"])
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.assertEqual(router._cause({"nativelink": gone.pid}, "d", {"config": "c"}), "NativeLink's process is gone")
 
     def test_a_start_in_the_owner_that_would_hand_it_on_again_refuses(self):
         self.owned()
