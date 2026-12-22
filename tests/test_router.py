@@ -23,7 +23,6 @@ import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from unittest import mock
 
 import fake_agent
@@ -340,16 +339,56 @@ class Reach(Machine):
         return {s["name"]: s for s in router.nativelink_config(router.expanded(value))["stores"]}
 
 
+class CasRepair(unittest.TestCase):
+    def test_removes_only_entries_whose_bytes_are_not_their_name(self):
+        import hashlib
+
+        from fsla_devtools.graph import cas_repair
+
+        with tempfile.TemporaryDirectory() as d:
+            cas = Path(d) / "cas"
+            (cas / "ab").mkdir(parents=True)
+
+            def blob(data: bytes, claims: bytes) -> Path:
+                name = f"{hashlib.sha256(claims).hexdigest()}-{len(claims)}-7"
+                path = cas / "ab" / name
+                path.write_bytes(data)
+                return path
+
+            good, same_size, short = blob(b"good", b"good"), blob(b"new!", b"old!"), blob(b"xy", b"xyz")
+            (cas / "ab" / "stray").write_text("x")
+            dry = cas_repair.repair([cas], dry_run=True)
+            self.assertEqual({r["path"] for r in dry["removed"]}, {str(same_size), str(short)})
+            self.assertTrue(same_size.exists())
+            done = cas_repair.repair([cas])
+            self.assertEqual((done["checked"], len(done["removed"]), done["unrecognized"]),
+                             (3, 2, [str(cas / "ab" / "stray")]))
+            self.assertEqual((good.exists(), same_size.exists(), short.exists()), (True, False, False))
+
+
 class NativeLinkConfig(Machine):
     def stores(self, value: dict) -> dict:
         return {s["name"]: s for s in router.nativelink_config(router.expanded(value))["stores"]}
+
+    def test_every_local_content_store_is_verified_at_write_by_hash_and_size(self):
+        stores = self.stores(self.routed())
+        cas = [s for n, s in stores.items() if n.startswith("TIER_") and "filesystem" in json.dumps(s)]
+        self.assertGreaterEqual(len(cas), 2)
+        for s in cas:
+            v = s["health"]["backend"]["verify"]
+            self.assertEqual((v["verify_hash"], v["verify_size"]), (True, True), s["name"])
+            self.assertEqual(list(v["backend"]), ["filesystem"])
+        #: no bare filesystem CAS anywhere in the config: the AC's is not a content store (its names are not hashes)
+        bare = [n for n, s in stores.items() if n != router.LOCAL_AC and '"filesystem"' in json.dumps(s)
+                and "verify" not in json.dumps(s)]
+        self.assertEqual(bare, [])
 
     def test_bazel_s_cas_is_the_desk_s_tiers_nearest_first_each_behind_its_health_never_writing_buildbuddy(self):
         stores = self.stores(self.routed())
         ssd, hdd, bb = (stores[f"TIER_{n}"]["health"] for n in ("SSD", "HDD", "BUILDBUDDY"))
         self.assertEqual((ssd["name"], ssd["timeout_s"], ssd["recheck_s"]), ("ssd", 120, 30))
-        self.assertEqual(ssd["backend"]["filesystem"]["content_path"], f"{self.root / 'ssd'}/cas")
-        self.assertEqual(hdd["backend"]["filesystem"]["eviction_policy"]["max_bytes"], 99 * router.GIB)
+        self.assertEqual(ssd["backend"]["verify"]["backend"]["filesystem"]["content_path"], f"{self.root / 'ssd'}/cas")
+        self.assertEqual(hdd["backend"]["verify"]["backend"]["filesystem"]["eviction_policy"]["max_bytes"], 99 * router.GIB)
         self.assertEqual(bb["backend"]["grpc"]["endpoints"][0]["address"], router.BUILDBUDDY)
         #: the fork lends a connection to one call at a time: BuildBuddy's CAS and AC each hold several, so a burst of
         #: large existence checks does not queue on one

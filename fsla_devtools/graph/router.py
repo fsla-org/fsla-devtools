@@ -1081,8 +1081,9 @@ def nativelink_config(router: dict) -> dict:
     """NativeLink's config for the router, its keys' places holding their files' paths.
 
     THE STORES, every chain from the reach table (fsla_devtools.graph.cache_reach): each shared tier a store behind its
-    health state (`cache_reach.tier_store`: a filesystem store a tier of this machine, BuildBuddy's grpc CAS with the
-    router's key), the AC's local tier on the slowest of them (`LOCAL_AC`) and BuildBuddy's AC behind a completeness
+    health state (`cache_reach.tier_store`: a filesystem store a tier of this machine, behind NativeLink's verify store
+    with hash and size checked at every write (`cache_reach.verified`), BuildBuddy's grpc CAS, which checks its own, with
+    the router's key), the AC's local tier on the slowest of them (`LOCAL_AC`) and BuildBuddy's AC behind a completeness
     check (`BUILDBUDDY_AC`: a bare grpc AC store answers no size and fails every fill); Bazel's CAS and AC are the
     desk's entry's chains (`cache_reach.router_chain`), each provider's boxes' server its own entry's, and the presence
     rule's source every shared tier (`cache_reach.SOURCE`). The schedulers (THE ROUTES, the module docstring; the fork's
@@ -1097,9 +1098,9 @@ def nativelink_config(router: dict) -> dict:
     stores: list[dict] = []
     for i, x in enumerate(local):
         gb = x["size_gb"] - (AC_GB if i == len(local) - 1 else 0)
-        stores.append({"name": cache_reach.tier_store(x["name"]), **cache_reach.health(x["name"], {"filesystem": {
+        stores.append({"name": cache_reach.tier_store(x["name"]), **cache_reach.health(x["name"], cache_reach.verified({"filesystem": {
             "content_path": f"{x['path']}/cas", "temp_path": f"{x['path']}/tmp-cas",
-            "eviction_policy": {"max_bytes": gb * GIB}}})})
+            "eviction_policy": {"max_bytes": gb * GIB}}}))})
     slowest = local[-1]
     stores.append({"name": LOCAL_AC, **cache_reach.health(f"{slowest['name']} ac", {"filesystem": {
         "content_path": f"{slowest['path']}/ac", "temp_path": f"{slowest['path']}/tmp-ac",

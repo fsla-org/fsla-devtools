@@ -194,6 +194,14 @@ def tier_store(name: str) -> str:
     return f"TIER_{name.upper()}"
 
 
+def verified(backend: dict) -> dict:
+    """A content store (a CAS) behind NativeLink's `verify` store, `verify_hash` and `verify_size` on: an upload whose
+    bytes do not hash to its digest, or whose length is not its size, is refused at the write -- where Bazel uploads it
+    again with the bytes it has now -- and never stored under a name it does not hold (a file edited while it was being
+    uploaded)."""
+    return {"verify": {"backend": backend, "verify_size": True, "verify_hash": True}}
+
+
 def _direction(write: bool, fill: bool) -> str:
     return {(True, True): "both", (True, False): "update", (False, True): "get", (False, False): "read_only"}[
         (write, fill)]

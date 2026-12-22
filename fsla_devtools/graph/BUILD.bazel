@@ -2,6 +2,8 @@
 read of another workspace's entries from the bundle cache (bundle.py), and the host C++ toolchain's root, unpacked from its
 RPMs (rpm_root.py, the `host_toolchain` tag) and the libraries its programs load, linked from that root (elf_needs.py)."""
 
+load("@devtools_env//:flags.bzl", "VENV")
+load("//bazel:defs.bzl", "tool_run")
 load("//bazel:workspace.bzl", "tree_part")
 
 #: every file of the package, which its part of the tree (`tree_part`) names: the repository's checks read them
@@ -22,3 +24,13 @@ filegroup(
 
 tree_part(name = "tracked")
 
+
+#: THE CONTENT STORES' REPAIR (cas_repair.py): the router's tiers' entries whose bytes do not hash to their name, deleted; run
+#: at the router's drained restart (it refuses while the router answers), a run target, never part of a build
+tool_run(
+    name = "repair_cas",
+    module = "fsla_devtools.graph.cas_repair",
+    path = True,
+    venv = VENV,
+    visibility = ["//:__pkg__"],
+)
