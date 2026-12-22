@@ -160,7 +160,8 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
                trace: bool = False, portable: Callable[[str], str] = str, split: dict | None = None,
                first_round: int = 0, stopping: str = "fixed",
                sleep: Callable[[float], None] = time.sleep, pool: Pool | None = None,
-               restarts: list[dict] | None = None, outcome: dict | None = None) -> tuple[list[dict], list[str]]:
+               restarts: list[dict] | None = None, outcome: dict | None = None,
+               protocol: dict | None = None) -> tuple[list[dict], list[str]]:
     """Set every member up in each of its processes behind the barrier, warm each process of it, and time `rounds` x
     `reps` (`stopping = "stdrel"`: at least that, then rounds until every member is settled, `settled`), a call whose SM
     clock ran throttled discarded and the session sleeping its recovery, each rep in a fresh order drawn from `seed`, a
@@ -176,10 +177,14 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
     where no member stayed live) and, for each live member at the end, `accepted_gpu_ms` (the sum of its timed `gpu_ms`),
     its `calls` and whether it met the criterion (`settled`: `settled` of its times and noise history). `trace`: each
     timed call is followed by the breakdown's replay, outside its window. Two stopwatches, a worker that dies,
-    a restarted process that is unusable before any member is set up in it, or a restart past `MAX_RESTARTS`, raise."""
+    a restarted process that is unusable before any member is set up in it, or a restart past `MAX_RESTARTS`, raise.
+    `protocol` (default: this process's stopwatch's) is the timing protocol every worker's set-up reply, after a restart too,
+    must name as its own, else the session is refused. A member with no accepted sample at the end of its timed rounds (every
+    call discarded as throttled) fails; `outcome["rounds"]` counts the rounds executed, whatever they sampled."""
     env = env if env is not None else {}
     split = split if split is not None else {}
     restarts = restarts if restarts is not None else []
+    protocol = protocol if protocol is not None else stopwatch.protocol()
     for share in ("cell", "warmup", "timed", "reset", "checks"):
         split.setdefault(share, 0.0)
     set_up: list[tuple[Member, int]] = []
@@ -214,6 +219,10 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
             return None
         set_up.append((member, process))
         ready = reply["ready"]
+        if ready.get("protocol") != protocol:
+            raise Refused(f"{member.record['id']} ({member.record.get('owner')}) {where}the entry's worker times under "
+                          f"{ready.get('protocol')} where the session's protocol is {protocol}: one session, one timing "
+                          "protocol, and the worker's own is the one that timed")
         runs = 0
         for after_s in (ready.get("warm") or {}).get("after_s", []):
             runs = runs + 1 if after_s > LATE_S else 0
@@ -392,6 +401,7 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
         noise: dict[str, list[float]] = {m.record["id"]: [] for m in live}
         began, rnd = time.perf_counter(), first_round
         left = "fixed"
+        executed = 0
         while live:
             stage["round"] = rnd
             for rep in range(reps):
@@ -409,6 +419,7 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
                         samples.append(sample)
             round_end(rnd)
             rnd += 1
+            executed = rnd - first_round
             if rnd - first_round < rounds:
                 continue
             if stopping == "fixed":
@@ -422,8 +433,13 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
             if time.perf_counter() - began >= TIMEOUT_S * len(live):
                 left = "timeout"
                 break
+        for m in list(live):
+            if not any(s["member"] == m.record["id"] for s in samples):
+                fail(m, f"no accepted sample: every one of its {executed} rounds' calls was discarded"
+                        f" (throttled {m.record.get('throttled', 0)} times)")
         if outcome is not None:
             outcome["exit"] = left if live else None
+            outcome["rounds"] = executed
             outcome["members"] = {}
             for m in live:
                 times = _times([s for s in samples if s["member"] == m.record["id"]])
@@ -457,6 +473,20 @@ def _noise(times: list[float]) -> float:
     if len(times) < 5 or not statistics.mean(times):
         return float("inf")
     return statistics.stdev(times) / statistics.mean(times)
+
+
+def noise_history(samples: list[dict]) -> list[float]:
+    """A member's cumulative noise after each round it has samples in, in round order: what `interleave` appends a round
+    past its minimum, rebuilt from the samples (`settled`'s stability branch reads it)."""
+    by_round: dict[int, list[float]] = {}
+    for s in samples:
+        by_round.setdefault(s["round"], []).append(s["gpu_ms"])
+    seen: list[float] = []
+    history = []
+    for rnd in sorted(by_round):
+        seen += by_round[rnd]
+        history.append(_noise(seen))
+    return history
 
 
 def settled(times: list[float], history: list[float]) -> bool:
@@ -675,7 +705,7 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
         samples, instruments = interleave(members, rounds=p["rounds"], reps=p["reps"], warmup=p["warmup"], seed=seed,
                                           portable=portable, split=split, first_round=first_round,
                                           trace=bool(trace), stopping=p.get("stopping", "fixed"),
-                                          pool=pool, restarts=restarts, outcome=outcome)
+                                          pool=pool, restarts=restarts, outcome=outcome, protocol=stopwatch.protocol())
         after = read_clock()
     finally:
         split["start"] = pool.start_s()
@@ -686,7 +716,7 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
     for m in records:
         m.update(outcome.get("members", {}).get(m["id"], {}))
     #: the rounds the session ran: its declared ones, or more where it stopped adaptively
-    ran = len({s["round"] for s in samples}) or p["rounds"]
+    ran = outcome.get("rounds") or p["rounds"]
     session = {"session": p["session"], "run": run, "claim": p["claim"], "instrument": instruments[0] if instruments else None,
                "rounds": ran, "reps": p["reps"], "stopping": p.get("stopping", "fixed"), "warmup": p["warmup"],
                "processes_per_bundle": processes,

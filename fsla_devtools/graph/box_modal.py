@@ -30,9 +30,9 @@ THE WARM-UP (fsla_devtools.graph.warmup, `gpu.warm`): the GPU sandbox has its ne
 Nebius box warms its own disk: over ssh, before its worker starts, `warm_store.py` fetches the archives its Volume's
 markers (`warm/<sha256>.json`, in the Volume beside `cas`) do not name from their origins and stores their blobs in
 `warm_store` (the Volume's CAS), so a blob crosses the home link once and a start whose archives are all marked fetches
-nothing. The session's end drops the marker of an archive the sweep evicted a blob of. (T430's separate CPU warm-up
-sandbox, its baked snapshot image and the prefetch were deleted by T435: they emulated a cut-off network; the measured
-saving was nil, T430-progress.md C2.)
+nothing. The session's end drops the marker of an archive the sweep evicted a blob of. (A separate CPU warm-up sandbox
+with a baked snapshot image and a prefetch emulated a cut-off network and measured no saving, so the warm-up runs
+on the GPU sandbox alone.)
 
 THE IDLE END: with no action in flight and none started for the idle hold it is given at start
 (fsla_devtools.graph.gpu.start: its entry's `idle_secs`, bounded by its lifetime and the money), the sandbox ends its
@@ -121,7 +121,7 @@ SETTINGS = {
 #: `minutes` past it is refused
 MAX_MINUTES = 24 * 60
 #: MODAL'S RATES BY THEIR KEYS (`Workspace.billing.rates()`, client 1.6.4: a mapping of the server's own key names to
-#: decimal strings, which the client's types do not name; T140 read them from T117's and T128's logged replies,
+#: decimal strings, which the client's types do not name; read from the logged replies of the billing calls,
 #: 2026-11-29): `gpu_hour_cost_<gpu>` (t4, l4, l40s, a100_40gb, a100_80gb, h200, b200, b300 in the logs' tails),
 #: `cpu_hour_cost` and `mem_gib_hour_cost` (a Function's), `cpu_hour_cost_sandbox` and `mem_gib_hour_cost_sandbox` (a
 #: Sandbox's), `egress_gib_cost`, `volume_storage_gib_month_cost` and the endpoints' token prices. A sandbox is priced
@@ -191,8 +191,9 @@ sys.stdout.write(text.replace(json.dumps(sys.argv[3]), json.dumps(key)))' @KEY_E
     if ! pgrep -f '^/bin/bash /usr/local/bin/fsla-box-idle' >/dev/null; then
       setsid nohup /usr/local/bin/fsla-box-idle >> @LOG@ 2>&1 < /dev/null &
     fi
-    # nativelink is the worker's child, spawned after its own start: on a slow sandbox it is not there after 1 s (T429:
-    # a silent exit 1 here, three starts in a day); wait for it, and say what the worker's log holds if it never comes
+    # nativelink is the worker's child, spawned after its own start: on a slow sandbox it is not there after 1 s (it
+    # exited silently with status 1 here on three starts in a day); wait for it, and say what the worker's log holds if
+    # it never comes
     for i in $(seq 75); do [ -n "$(pid)" ] && exit 0; sleep 0.2; done
     echo "restart: the worker's nativelink is not running 15 s after its start; the log's last lines:" >&2
     tail -n 15 @LOG@ >&2; exit 1 ;;
@@ -446,9 +447,10 @@ class Modal:
     #: no clock lock (gVisor: no host control; VM runtime: no GPU) and no counters (gVisor delivers no activity records)
     withholds = ("gpu_clock_lock", "gpu_counters")
     #: THE SANDBOX FEATURES ITS ACTIONS CAN HOLD (amendment 6), none: under gVisor linux-sandbox's read-only binds of the
-    #: image's /bin, /usr and /lib do not hold (T166's live proof, 2026-11-29: an action wrote /usr, mountinfo rw) and
+    #: image's /bin, /usr and /lib do not hold (shown live, 2026-11-29: an action wrote /usr, mountinfo rw) and
     #: the sandbox's root is not read-only, so `filesystem` would be a claim, never a guarantee; its own network
-    #: namespace mounts a sysfs gVisor refuses (T52's check), so `network` neither. An entry naming one is refused
+    #: namespace mounts a sysfs gVisor refuses (the check of its network namespace), so `network` neither. An entry
+    #: naming one is refused
     #: (fsla_devtools.graph.router); its actions run in the hardened sandbox alone, its firewall holding it to the router
     sandbox_holds: tuple[str, ...] = ()
     #: the sandbox ends itself after the idle hold (`_IDLE_END`, by the box-side idle guard)

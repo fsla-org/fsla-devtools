@@ -217,6 +217,21 @@ class TheOneTest(unittest.TestCase):
             Arm.from_json(json.dumps({"pair": "fake_pair:PAIR", "cell": fake_pair.SERVED, "slots": ["y"]}))
 
 
+class TheJudgment(unittest.TestCase):
+    """`compare.judge`: a slot not finite on either side fails whatever the allowance, however large."""
+
+    def test_an_infinite_or_nan_operand_fails_on_either_side_with_either_sign_even_under_an_infinite_allowance(self):
+        one = torch.tensor([1.0], dtype=torch.float64)
+        for bad in (math.inf, -math.inf, math.nan):
+            other = torch.tensor([bad], dtype=torch.float64)
+            for actual, reference in ((one, other), (other, one), (other, other)):
+                for allowance in (0.01, math.inf):
+                    judged = compare.judge(actual, reference, torch.tensor([allowance], dtype=torch.float64), None)
+                    self.assertTrue(bool(judged.bad[0]), (actual, reference, allowance))
+        fine = compare.judge(one, one + 0.001, torch.tensor([0.01], dtype=torch.float64), None)
+        self.assertFalse(bool(fine.bad[0]))
+
+
 class TheStatistics(unittest.TestCase):
     """THE STATISTICS of a comparison (fsla_devtools/compare/statistics.py) on hand tensors: the relative L2 and its
     absolute form for a zero reference, the per-token per-head errors and their worst positions, the windows, the
@@ -260,6 +275,12 @@ class TheStatistics(unittest.TestCase):
         got = slots([[1.0, 0.0], [0.0, 0.0], [0.0, 5.0]])
         support = error_statistics(got, ref, Layout(token_axis=0, head_axis=1, score=True))["positive_support"]
         self.assertEqual((support["positive"], support["lost"], support["lost_fraction"]), ([3, 1], [2, 0], [2 / 3, 0.0]))
+
+    def test_a_score_slot_counts_each_batchs_query_before_it_aggregates(self):
+        ref = torch.ones(2, 1, 1, dtype=torch.float64)
+        got = torch.tensor([0.0, 1.0], dtype=torch.float64).reshape(2, 1, 1)
+        support = error_statistics(got, ref, Layout(token_axis=1, head_axis=2, score=True))["positive_support"]
+        self.assertEqual((support["positive"], support["lost"]), ([2], [1]))
 
     def test_a_slot_without_a_layout_has_the_whole_tensor_numbers_alone(self):
         self.assertNotIn("windows", error_statistics(slots([1.0]), slots([1.0])))
@@ -364,6 +385,27 @@ class ThePathsForm(unittest.TestCase):
             slot.update(slots=None, failed=None, worst=None, message="AssertionError: shapes differ")
         for measured in (True, False):
             self.assertFalse(judge(paths_arm(fake_pair.SERVED, "A-C", measure=measured), out).passed)
+
+    def test_a_judged_relation_with_empty_rules_or_rules_that_resolve_to_nothing_is_refused(self):
+        arm = paths_arm(fake_pair.SERVED, "A-B")
+        for rules in ("", "tests.fake_paths:NO_RULES"):
+            empty = dataclasses.replace(arm, relations=[{**r, "rules": rules} for r in arm.relations])
+            out = run_paths(empty)
+            self.assertIsNotNone(out["relations"]["A-B"]["error"], rules)
+            self.assertIsNone(out["relations"]["A-B"]["slots"])
+            self.assertFalse(judge(empty, out).passed)
+
+    def test_a_judged_relation_needs_rules_and_a_verdict_for_every_slot(self):
+        out = self.outcome(fake_pair.SERVED)
+        bare = paths_arm(fake_pair.SERVED, "A-C")
+        verdict = judge(bare, out)
+        self.assertFalse(verdict.passed)
+        self.assertIn("states no rules", verdict.text)
+        arm = paths_arm(fake_pair.SERVED, "A-B")
+        out["relations"]["A-B"]["slots"][0].update(failed=None, message=None)
+        verdict = judge(arm, out)
+        self.assertFalse(verdict.passed)
+        self.assertIn("no verdict", verdict.text)
 
     def test_a_refusal_the_path_does_not_make_fails_the_arm(self):
         out = self.outcome(fake_pair.SERVED)

@@ -166,7 +166,9 @@ RUNS = itertools.count()
 
 def plant(root: Path, *, tip_ms: float, master_ms: float = 1.0, tip_sha: str | None = "a", drift: float = 1.0,
           tip_owner: str = "tip/carry_forward", tip_level: str = "kernel", device: str = "gpu",
-          spread: tuple[float | None, float | None] = (None, None), cell: str = "dense") -> None:
+          spread: tuple[float | None, float | None] = (None, None), cell: str = "dense",
+          target: str = "@fsla//measure:session", trace: list | None = None, timer: dict | None = None,
+          rounds: int = ROUNDS) -> None:
     """One stored session: tip and master timing `carry_forward` on `dense` with a host drift both share and a per-round
     swing, the attention reference on its own cell, and a tip registration that could not run; `spread` the tip's and
     master's spreads across processes (none: one process a bundle)."""
@@ -178,22 +180,23 @@ def plant(root: Path, *, tip_ms: float, master_ms: float = 1.0, tip_sha: str | N
                 "built": {"device": device, "level": "layer"}},
                {"id": "m3", "owner": "tip/prefill_op", "cell": "dense", "status": "failed", "error": "no prefill arm"}]
     samples, position = [], itertools.count()
-    for rnd, rep in itertools.product(range(ROUNDS), range(REPS)):
+    for rnd, rep in itertools.product(range(rounds), range(REPS)):
         swing = drift * (1 + 0.05 * (rnd % 3)) * (1 + 0.01 * rep)
         for member, ms in (("m0", tip_ms), ("m1", master_ms), ("m2", 0.1)):
             samples.append({"member": member, "round": rnd, "rep": rep, "position": next(position) % 3,
                             "process": rep % 2, "ms": ms * swing})
-    output = {"session": "session/G/carry_forward+flash", "run": "r", "instrument": "cuda_events", "rounds": ROUNDS,
+    output = {"session": "session/G/carry_forward+flash", "run": "r", "instrument": "cuda_events", "rounds": rounds,
               "reps": REPS, "processes_per_bundle": 2, "clock": {"before": 1.665, "after": 1.665}, "members": members,
-              "samples": samples}
+              "samples": samples, **({} if trace is None else {"trace": trace})}
     checkouts = {tip_owner: {"checkout": "tip", "git_sha": tip_sha, "diff_sha256": None},
                  "master/carry_forward": {"checkout": "master", "git_sha": "base", "diff_sha256": None},
                  "bench/flash": {"checkout": "fsla-bench", "git_sha": "bench", "diff_sha256": None}}
-    store = Store("@fsla//measure:session", root)
+    store = Store(target, root)
     #: a member with no commit is one the store stored before it refused such a sample: written around the refusal
     with mock.patch.object(store_module, "_uncommitted", lambda _p: None) if tip_sha is None else nullcontext():
         run = f"20260915T{next(RUNS):06d}Z-r"
-        store.put({"executor": "measure", "cells": ["dense", "q"]}, output=output,
+        semantics = {"executor": "measure", "cells": ["dense", "q"], **({} if timer is None else {"timer": timer})}
+        store.put(semantics, output=output,
                   provenance={"run": run, "checkouts": checkouts}, run=run, timing=True)
 
 
@@ -221,6 +224,25 @@ class VerdictQuery(unittest.TestCase):
                          ("regression", 2, "carry_forward", "dense", "tip"))
         self.assertAlmostEqual(got["ratio"], 1.6)
         self.assertEqual(got["significance"]["verdict"], "b_slower")
+
+    def test_a_diagnostic_run_is_never_pooled_with_a_standard_one_and_a_protocol_or_target_makes_a_unit(self):
+        plant(self.root, tip_ms=1.0)
+        plant(self.root, tip_ms=1.5, trace=["cuda"])
+        plant(self.root, tip_ms=1.5, timer={"version": 2, "instrument": "blocked", "cache": "flushed"})
+        plant(self.root, tip_ms=1.5, target="@fsla//measure:other")
+        rows = verdicts(self.root, reference="master")
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({r["n_sessions"] for r in rows}, {1})
+        self.assertEqual(sorted(len(r["trace"]) for r in rows), [0, 0, 0, 1])
+        plant(self.root, tip_ms=1.0, trace=[])
+        standard = [r for r in verdicts(self.root, reference="master") if not r["trace"] and r["target"].endswith("session")
+                    and r["ratio"] < 1.2]
+        self.assertEqual([r["n_sessions"] for r in standard], [2])
+
+    def test_valid_runs_of_different_adaptive_round_counts_still_pool(self):
+        plant(self.root, tip_ms=1.0, rounds=8)
+        plant(self.root, tip_ms=1.0, rounds=11)
+        self.assertEqual([r["n_sessions"] for r in verdicts(self.root, reference="master")], [2])
 
     def test_a_session_stored_under_an_old_cell_name_pairs_with_one_under_its_new_name(self):
         old = "carry-dense-16x16-T1024"

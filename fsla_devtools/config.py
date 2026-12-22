@@ -5,10 +5,10 @@ section. A SCHEMA declares each section's keys with their type, default and mean
 section does not declare is refused, so a typo fails loudly instead of silently taking a default, and a missing file or
 key takes the declared default.
 
-`MACHINE` is the part every FSLA repository shares, ONE FILE A READER (T406; `OWNERS`, in `readers/`): `machine` (the
+`MACHINE` is the part every FSLA repository shares, ONE FILE A READER (`OWNERS`, in `readers/`): `machine` (the
 coordinates the router and the front door share), `agent` (the host agent and its lock clients), `front_door` and
 `router`, the clock's levels (`clock`) and the measurements store (`store`) -- and `machine(key)` reads the one file its
-key names, and no other. The single `host.json` every reader read whole before T406 is gone (T413): a directory that
+key names, and no other. The single `host.json` every reader read whole before the split is gone: a directory that
 still holds one is refused by name (`RETIRED`). A repository with
 sections of its own reads its whole schema with `read(schema, owns_directory=True)`, which also refuses a file no
 section declares (fsla's `tools/dev_config.py`).
@@ -82,7 +82,7 @@ _HOST: dict[str, Key] = {
                               "MemoryMax under \"machine\", MemoryHigh `MAX_ABOVE_MB` below it, each server's "
                               "`--local_resources=memory`); the machine check refuses a part below its floor. "
                               "Null: an eighth of the machine's memory, at least 2 GiB"),
-    #: read by fsla-devtools before the one budget (T262) only: what the builds left beside them, now the headroom and
+    #: read by fsla-devtools before the one budget only: what the builds left beside them, now the headroom and
     #: the desk's part; kept so one dev config serves a checkout pinned before it
     "build_reserve_gb": Key("float?", None, "read by fsla-devtools before the one memory budget only (an older pin): "
                             "GiB the builds left beside them; now `memory_headroom_gb` and the desk's part"),
@@ -275,7 +275,7 @@ _NEW = {"devtools": Key("commit?", None, "the fsla-devtools commit the machine's
                         "Null: each service runs the code that starts it")}
 assert sorted(k for keys in OWNERS.values() for k in keys) == sorted({*_HOST, *_NEW}), "every key has one owner"
 
-#: the file the split replaced (T406) and T413 retired: never read, and refused by name where it is found, so a machine
+#: the file the split replaced, retired: never read, and refused by name where it is found, so a machine
 #: that still has one is told to remove it instead of running on settings nothing reads any more
 RETIRED = "host.json"
 #: the files the router's own code reads (`router`'s, the coordinates it shares and the agent's)
@@ -392,7 +392,7 @@ def _refuse_retired() -> None:
     settings looking in force (a stale `build_limit`, a router's tiers) while the readers took the defaults."""
     old = directory() / RETIRED
     if old.exists():
-        raise SystemExit(f"{old}: retired (T413), no reader reads it; its keys are in {split_dir()}/<file>.json "
+        raise SystemExit(f"{old}: retired, no reader reads it; its keys are in {split_dir()}/<file>.json "
                          f"({', '.join(f'{k}.json' for k in OWNERS)}, by `OWNERS`): move them there and remove it")
 
 
@@ -441,7 +441,7 @@ _cache: dict[str, dict[str, tuple[Any, str]]] = {}
 
 
 def _router_facts() -> dict[str, Any] | None:
-    """THE ROUTER'S FILE IS THE ROUTER'S OWNER'S TO READ (T406): the code of any other commit -- a front door, a
+    """THE ROUTER'S FILE IS THE ROUTER'S OWNER'S TO READ: the code of any other commit -- a front door, a
     repository's check -- may predate a key the file holds, so it never reads that file and asks the owner's code
     (`python -m fsla_devtools.config facts router` in the owner's checkout, `machine.devtools`) for the router's values.
     None where this process reads them itself: no `readers/router.json` yet no

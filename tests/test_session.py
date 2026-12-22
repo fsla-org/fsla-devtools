@@ -265,10 +265,32 @@ class Session(SessionCase):
         #: a historical record's key is what it was: the record names no timer, and its key recomputes from it
         self.assertEqual(legacy, key(dict(base)))
 
-    def test_two_stopwatches_fail_the_session(self):
-        with self.assertRaisesRegex(session.Refused, "one stopwatch"):
+    def test_a_worker_timing_under_another_protocol_than_the_sessions_fails_the_session(self):
+        with self.assertRaisesRegex(session.Refused, "one session, one timing protocol"):
             self.measure(self.manifest([self.entry("fast", "fixed", params={"ms": 0.5}),
                                         self.entry("other", "other_clock", cells=("t16",))]))
+        #: the sole worker, older than the coordinator: its own protocol is not the stored one
+        real = stopwatch.protocol()
+        with mock.patch.object(stopwatch, "protocol", lambda: {**real, "version": 99}), \
+                self.assertRaisesRegex(session.Refused, "worker times under"):
+            self.measure(self.manifest([self.entry("fast", "fixed", params={"ms": 0.5})]), run="run-2")
+
+    def test_a_member_with_every_call_throttled_fails_and_a_session_of_none_measured_fails(self):
+        every = self.entry("every", "clocked", params={"ms": 1.0, "ghz": [1.0]})
+        with self.assertRaisesRegex(session.Refused, "no accepted sample"):
+            self.measure(self.manifest([every]))
+        doc = json.loads((self.tmp / "scratch" / "run-1" / "session.json").read_text())
+        self.assertEqual(doc["members"][0]["status"], "failed")
+        ok = self.entry("ok", "fixed", params={"ms": 0.5}, cells=("t16",))
+        doc, _semantics, _provenance = self.measure(self.manifest([every, ok]), run="run-2")
+        self.assertEqual([m["status"] for m in doc["members"]], ["failed", "ok"])
+
+    def test_rounds_are_counted_as_executed_when_the_first_round_was_all_discarded(self):
+        #: the 10 warm-up calls, then round 0's three calls throttled, then the rest
+        first = self.entry("first", "clocked", params={"ms": 1.0, "ghz": [2.0] * 10 + [1.0] * 3 + [2.0]})
+        doc, _semantics, _provenance = self.measure(self.manifest([first]))
+        self.assertEqual((doc["rounds"], doc["members"][0]["throttled"], {s["round"] for s in doc["samples"]}),
+                         (2, 3, {1}))
 
     def test_each_entrys_calls_are_spread_over_the_processes_of_its_bundle_and_pooled_with_their_spread(self):
         os.environ["FAKE_BIAS_DIR"] = str(self.tmp)
@@ -699,6 +721,16 @@ class Breakdown(unittest.TestCase):
 
 class Settled(unittest.TestCase):
     """NVBench's `stdrel` criterion on a member's times (`session.settled`)."""
+
+    def test_the_noise_history_is_each_rounds_cumulative_noise_and_makes_a_stable_sequence_settled(self):
+        pattern = [100.0, 101.0, 99.0]
+        samples = [{"round": r, "gpu_ms": ms} for r in range(12) for ms in pattern]
+        history = session.noise_history(samples)
+        self.assertEqual(len(history), 12)
+        self.assertEqual(history[0], session._noise(pattern))
+        times = [s["gpu_ms"] for s in samples]
+        self.assertFalse(session.settled(times, []))
+        self.assertTrue(session.settled(times, history))
 
     def test_settled_needs_its_calls_and_time_then_low_or_stable_noise(self):
         quiet = [50.0] * 10

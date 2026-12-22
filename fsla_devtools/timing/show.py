@@ -1,15 +1,17 @@
 """A SESSION'S TIMES, SHOWN (`device_session(split_store = True)`'s run target, bazel/private/build/session.bzl): the sample
 directory one session action wrote, read and printed, nothing stored -- the iterative run of a kernel's loop, on any tree.
 
-    python -m fsla_devtools.timing.show DIR
+    python -m fsla_devtools.timing.show [--output FILE] DIR
 
 Each member: its owner and cell, its median GPU time over every timed replay (`pooled`), each round's median and their
 spread, the calls, and where the session traced, its median traced replay's kernels; then the clock the session ran at
 (before and after, whether it was locked) and the box. A member that failed is named with its error. The stored form of
-the same session is its `.store` target's, which refuses a tree with uncommitted changes.
+the same session is its `.store` target's, which refuses a tree with uncommitted changes. With `--output` the lines are
+also written to FILE, which the build declares as the action's output.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import statistics
 import sys
@@ -53,12 +55,17 @@ def lines(session: dict) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1:
-        raise SystemExit("usage: python -m fsla_devtools.timing.show DIR (a session action's sample directory)")
-    path = Path(argv[0]) / "session.json"
+    ap = argparse.ArgumentParser(prog="python -m fsla_devtools.timing.show")
+    ap.add_argument("--output", metavar="FILE", type=Path, help="also write the lines to FILE")
+    ap.add_argument("directory", type=Path, help="a session action's sample directory")
+    a = ap.parse_args(argv)
+    path = a.directory / "session.json"
     if not path.is_file():
-        raise SystemExit(f"{argv[0]}: no session.json: not a session action's sample directory")
-    print("\n".join(lines(json.loads(path.read_text()))))
+        raise SystemExit(f"{a.directory}: no session.json: not a session action's sample directory")
+    text = "\n".join(lines(json.loads(path.read_text())))
+    print(text)
+    if a.output is not None:
+        a.output.write_text(text + "\n")
     return 0
 
 

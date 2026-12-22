@@ -27,7 +27,8 @@ assembled record holds, against the one-action session's:
   round's own pooled time (`gpu_ms`, `processes`, `calls`, `spread_ms`).
 - `exit` is `fixed` (the actions keep their declared rounds; each action's own exit is in `per_action`), and each member's
   `accepted_gpu_ms` (the sum of its timed `gpu_ms`), `calls` and `settled` (whether its times meet the stopping
-  criterion, `fsla_devtools.timing.session.settled`, its noise rule judged on the rounds' times alone) are over every round.
+  criterion, `fsla_devtools.timing.session.settled`: its noise rule on the rounds' times and its stability rule on the
+  cumulative noise after each round, rebuilt from the samples) are over every round.
 - the actions must trace alike: the normalized `trace` of each action's output (an older action that holds none traced
   nothing) is the same in every action, else the session is refused, in either order of the actions.
 - a member that failed in any action is failed in the session, naming the action; `cell_s` and `reset_s` are summed; a
@@ -57,7 +58,7 @@ from pathlib import Path
 from ..graph.epochs import MARKER
 from ..results.store import run_id
 from ..results.store_step import read, write_sample
-from .session import pooled, settled
+from .session import noise_history, pooled, settled
 from .stopwatch import protocol_of
 
 #: the session's output in a round's directory, which the session program writes
@@ -154,7 +155,7 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
             ms = [s for s in all_samples if s["member"] == member["id"]]
             member["pooled"] = pooled(ms, processes)
             times = [x["gpu_ms"] for x in ms]
-            member.update(accepted_gpu_ms=sum(times), calls=len(times), settled=settled(times, []))
+            member.update(accepted_gpu_ms=sum(times), calls=len(times), settled=settled(times, noise_history(ms)))
             member["by_round"] = [pooled([s for s in ms if s["round"] == i], processes) for i in range(n)]
         members.append(member)
     run = run or run_id()

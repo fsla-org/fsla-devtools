@@ -31,8 +31,11 @@ process a bundle) is judged by the three gates alone, its row's `spread_ms` none
 THE QUERY. The reference is the reader's choice, never the run's. In every stored timing session (`timing_members`,
 `timing_samples`) that timed the reference label's arm on a cell, each other label's member of that arm on that cell is a
 candidate, and the pair is judged within the session. A UNIT is (arm, cell, candidate label, reference label), the
-device both ran on, and the code both members ran (each checkout's commit and uncommitted diff): :func:`classify` reads a
-unit's sessions oldest first and judges the newest. A member whose provenance names no commit is not read: what code it
+device both ran on, the code both members ran (each checkout's commit and uncommitted diff), the session target that timed
+them, whether it traced (a diagnostic run is never pooled with a standard one) and its timing protocol (a record that names
+none is read by its own instrument): :func:`classify` reads a unit's sessions oldest first and judges the newest. Runs
+that differ only in their adaptive round counts are one unit. A member whose provenance names no commit is not read:
+what code it
 timed is unknown. A pair whose two members price different LEVELS (`kernel`, `op`, `layer`) is refused, alone, and
 reported as refused: a kernel's launch and a layer's whole call are different quantities, and a comparison between two
 libraries is a comparison of their layers. Nothing is stored: a verdict is a reading of the records, taken again
@@ -40,6 +43,7 @@ whenever it is asked for.
 """
 from __future__ import annotations
 
+import json
 import math
 import statistics
 from itertools import product
@@ -217,7 +221,7 @@ def classify(sessions: list[dict]) -> dict:
 
 
 _MEMBERS = """SELECT target, run, utc, member, label, arm, canonical_cell AS cell, level, git_sha, diff_sha256,
-                     device, spread_ms
+                     device, spread_ms, instrument, trace, timer
               FROM timing_members WHERE status = 'ok' AND git_sha IS NOT NULL ORDER BY utc, target, run"""
 _SAMPLES = "SELECT target, run, member, round, ms FROM timing_samples"
 
@@ -256,7 +260,7 @@ def verdicts(root: Path | str | None = None, *, reference: str, candidate: str |
             if not c or sorted(c) != sorted(b):
                 continue
             unit = (m["arm"], m["cell"], m["label"], m["level"], m["device"], m["git_sha"], m["diff_sha256"],
-                    base["git_sha"], base["diff_sha256"])
+                    base["git_sha"], base["diff_sha256"], m["target"], _trace(m), _protocol(m))
             #: A PAIR IS ONE LEVEL (Blake, 2026-09-15): a kernel's launch and a layer's whole call are different
             #: quantities, so a ratio between them is refused here rather than reported as a comparison
             if m["level"] != base["level"]:
@@ -274,9 +278,22 @@ def verdicts(root: Path | str | None = None, *, reference: str, candidate: str |
     return sorted(out, key=lambda r: (r["utc"], r["arm"], r["cell"], r["candidate"]))
 
 
+def _trace(member: dict) -> str:
+    """What the member's session traced, as stored (`[]` where it names none: an older record traced nothing)."""
+    return json.dumps(json.loads(member["trace"] or "[]"), sort_keys=True)
+
+
+def _protocol(member: dict) -> str:
+    """The timing protocol the member's session stored, or, in a record that names none, its own instrument alone."""
+    if member["timer"] is not None:
+        return json.dumps(json.loads(member["timer"]), sort_keys=True)
+    return json.dumps({"legacy": True, "instrument": member["instrument"]}, sort_keys=True)
+
+
 def _unit_row(unit: tuple, reference: str) -> dict:
-    arm, cell, label, level, device, sha, diff, base_sha, base_diff = unit
+    arm, cell, label, level, device, sha, diff, base_sha, base_diff, target, trace, *_ = unit
     return {"arm": arm, "cell": cell, "candidate": label, "level": level, "device": device, "git_sha": sha,
+            "target": target, "trace": json.loads(trace),
             "diff_sha256": diff, "reference": reference, "reference_git_sha": base_sha, "reference_diff_sha256": base_diff}
 
 

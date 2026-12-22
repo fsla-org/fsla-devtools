@@ -9,6 +9,7 @@ from fsla_devtools.compare import Cell, Layout
 from tests.fake_pair import REFUSAL, STATE, Y
 
 RULES = {"y": Y, "state": STATE}
+NO_RULES = None
 
 
 def _reference(call):

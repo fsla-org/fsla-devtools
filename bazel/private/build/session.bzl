@@ -106,7 +106,7 @@ _session_program = rule(
     },
 )
 
-#: THE SESSION'S EPOCH (T394; `fsla_devtools.graph.epochs`): the front door gives a build the epochs of the sessions a lost
+#: THE SESSION'S EPOCH (`fsla_devtools.graph.epochs`): the front door gives a build the epochs of the sessions a lost
 #: box refused as `--action_env` (this name), and an action of a split session reads its own session's epoch from the build's
 #: configuration -- from 1 on, into its environment (`_ROUND_ENV`) -- so exactly that session's rounds get a new action key
 #: and no cache serves the lost box's results. An epoch 0 session adds nothing: its keys are unchanged.
@@ -218,10 +218,9 @@ def _session_show_impl(ctx):
     measured = ctx.file.measured
     shown = ctx.actions.declare_file(ctx.label.name + ".txt")
     env = environment(ctx)
-    ctx.actions.run_shell(
-        command = '"$1" -I -m fsla_devtools.timing.show "$2" | tee "$3"',
-        arguments = [env.tool.executable.path, measured.path, shown.path],
-        tools = [env.tool],
+    ctx.actions.run(
+        executable = env.tool,
+        arguments = ["-I", "-m", "fsla_devtools.timing.show", "--output", shown.path, measured.path],
         inputs = [measured, env.key],
         outputs = [shown],
         mnemonic = "SessionShow",

@@ -20,7 +20,7 @@ import time
 
 from fsla_devtools.timing import Timed, isolation, stopwatch
 
-_instrument = ["fixed"]
+_instrument = [stopwatch.INSTRUMENT]
 #: the eager warm-up calls the entry being set up asks of the stand-in stopwatch
 _warm = [0]
 
@@ -71,9 +71,10 @@ _victims: dict = {}
 ILLEGAL = "CUDA error: an illegal memory access was encountered"
 
 
-def timed(launch, instrument: str = "fixed", warm: int = 0, **fields) -> Timed:
-    """An entry's `Timed` over `launch`, the stopwatch of the worker standing in with `instrument` and `warm` eager calls."""
-    _instrument[0] = instrument
+def timed(launch, instrument: str | None = None, warm: int = 0, **fields) -> Timed:
+    """An entry's `Timed` over `launch`, the stopwatch of the worker standing in with `instrument` (the real
+    stopwatch's by default) and `warm` eager calls."""
+    _instrument[0] = instrument or stopwatch.INSTRUMENT
     _warm[0] = warm
     return Timed(launch=launch, **{"built": {}, **fields})
 
@@ -85,7 +86,7 @@ def both(ms: float) -> tuple[float]:
 
 def fixed(cell, params) -> Timed:
     ms = params["ms"] * cell.tokens
-    return timed(lambda: both(ms), "fixed", built={"ms": ms, "held": os.environ.get("FSLA_GPU_LOCK_HELD"), "pid": os.getpid()})
+    return timed(lambda: both(ms), built={"ms": ms, "held": os.environ.get("FSLA_GPU_LOCK_HELD"), "pid": os.getpid()})
 
 
 def clocked(cell, params) -> Timed:
@@ -98,7 +99,7 @@ def clocked(cell, params) -> Timed:
         state["calls"] += 1
         return (*both(params["ms"]), (ghz, 2.0))
 
-    return timed(call, "fixed", built={})
+    return timed(call, built={})
 
 
 def counted_reset(cell, params) -> Timed:
@@ -116,12 +117,12 @@ def counted_reset(cell, params) -> Timed:
         if params.get("sleep_s"):
             time.sleep(params["sleep_s"])
 
-    return timed(call, "fixed", built={}, reset=reset)
+    return timed(call, built={}, reset=reset)
 
 
 def pid(cell, params) -> Timed:
     """A call whose time is its process's id: the processes of a bundle, each told apart by its median."""
-    return timed(lambda: both(float(os.getpid())), "fixed", built={})
+    return timed(lambda: both(float(os.getpid())), built={})
 
 
 def biased(cell, params) -> Timed:
@@ -132,7 +133,7 @@ def biased(cell, params) -> Timed:
             ms = 1.0
     except FileExistsError:
         ms = 2.0
-    return timed(lambda: both(ms), "fixed", built={"pid": os.getpid()})
+    return timed(lambda: both(ms), built={"pid": os.getpid()})
 
 
 def breaks(cell, params) -> Timed:
@@ -140,7 +141,7 @@ def breaks(cell, params) -> Timed:
     def call() -> tuple[float]:
         raise RuntimeError(f"{cell.name}: this launch cannot run here")
 
-    return timed(call, "fixed", built={})
+    return timed(call, built={})
 
 
 def unbuilt(cell, params) -> Timed:
@@ -154,13 +155,13 @@ def once(cell, params) -> Timed:
             pass
     except FileExistsError:
         raise LookupError(f"{cell.name}: built once already") from None
-    return timed(lambda: both(1.0), "fixed", built={})
+    return timed(lambda: both(1.0), built={})
 
 
 def probe(cell, params) -> Timed:
     """What a worker runs under: the locks its session holds (the markers it inherited) and its priority."""
     nice = os.nice(0)
-    return timed(lambda: both(1.0), "fixed", built={"gpu": os.environ.get("FSLA_GPU_LOCK_HELD"),
+    return timed(lambda: both(1.0), built={"gpu": os.environ.get("FSLA_GPU_LOCK_HELD"),
                                           "host": os.environ.get("FSLA_QUIET_HELD"), "nice": nice})
 
 
@@ -183,7 +184,7 @@ def faults(cell, params) -> Timed:
         state["calls"] += 1
         return fault() if state["calls"] >= params["at"] else both(1.0)
 
-    return timed(call, "fixed", built={"pid": os.getpid()})
+    return timed(call, built={"pid": os.getpid()})
 
 
 def flips(cell, params) -> Timed:
@@ -194,14 +195,14 @@ def flips(cell, params) -> Timed:
         torch.backends.cudnn.benchmark = not torch.backends.cudnn.benchmark
         return both(1.0)
 
-    return timed(call, "fixed", built={})
+    return timed(call, built={})
 
 
 def reads_flag(cell, params) -> Timed:
     """A member whose call takes 2 ms where torch's cudnn.benchmark is set as it runs, 1 ms where it is not."""
     import torch
 
-    return timed(lambda: both(2.0 if torch.backends.cudnn.benchmark else 1.0), "fixed", built={"pid": os.getpid()})
+    return timed(lambda: both(2.0 if torch.backends.cudnn.benchmark else 1.0), built={"pid": os.getpid()})
 
 
 def sticks(cell, params) -> Timed:
@@ -210,7 +211,7 @@ def sticks(cell, params) -> Timed:
         _sticky[0] += 1
         return both(1.0)
 
-    return timed(call, "fixed", built={})
+    return timed(call, built={})
 
 
 def lingers(cell, params) -> Timed:
@@ -223,7 +224,7 @@ def lingers(cell, params) -> Timed:
         state["calls"] += 1
         return (*both(1.0), (None, None), after_s)
 
-    return timed(call, "fixed", built={})
+    return timed(call, built={})
 
 
 def leaks(cell, params) -> Timed:
@@ -235,7 +236,7 @@ def leaks(cell, params) -> Timed:
         _allocated[0] += params["bytes"]
         return both(1.0)
 
-    return timed(call, "fixed", built={})
+    return timed(call, built={})
 
 
 def victim(cell, params) -> Timed:
@@ -251,7 +252,7 @@ def victim(cell, params) -> Timed:
         out.copy_(data.sum() + state.sum())
         return both(1.0)
 
-    return timed(call, "fixed", built={}, reset=lambda: state.zero_())
+    return timed(call, built={}, reset=lambda: state.zero_())
 
 
 def vandal(cell, params) -> Timed:
@@ -266,7 +267,7 @@ def vandal(cell, params) -> Timed:
                 data[-1] += 1
         return both(1.0)
 
-    return timed(call, "fixed", built={})
+    return timed(call, built={})
 
 
 def clock() -> float:
@@ -281,7 +282,7 @@ def flips_eagerly(cell, params) -> Timed:
         torch.backends.cudnn.benchmark = not torch.backends.cudnn.benchmark
         return both(1.0)
 
-    return timed(call, "fixed", warm=1, built={})
+    return timed(call, warm=1, built={})
 
 
 def sticks_eagerly(cell, params) -> Timed:
@@ -290,7 +291,7 @@ def sticks_eagerly(cell, params) -> Timed:
         _sticky[0] += 1
         return both(1.0)
 
-    return timed(call, "fixed", warm=1, built={})
+    return timed(call, warm=1, built={})
 
 
 def lingers_eagerly(cell, params) -> Timed:
@@ -303,4 +304,4 @@ def lingers_eagerly(cell, params) -> Timed:
             _late.append(late.pop(0))
         return both(1.0)
 
-    return timed(call, "fixed", warm=len(late), built={})
+    return timed(call, warm=len(late), built={})

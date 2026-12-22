@@ -41,6 +41,8 @@ def relation(x, y, rules = None, measure = False, fields = None):
     that either path lacks fails the relation."""
     if not x or not y or x == y:
         fail("a relation compares two paths, got %r and %r" % (x, y))
+    if rules != None and (type(rules) != "string" or ":" not in rules or rules.startswith(":") or rules.endswith(":")):
+        fail("relation %s-%s: `rules` is a `module:attribute` reference, got %r" % (x, y, rules))
     if rules == None and not measure:
         fail("relation %s-%s: it is judged (`rules`) or measured (`measure = True`)" % (x, y))
     return json.encode({"x": x, "y": y, "rules": rules, "measure": measure, "fields": fields})

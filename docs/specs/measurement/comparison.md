@@ -99,7 +99,7 @@ of the norms). The cell a slot's reference states may carry a `Layout` (fsla_dev
 axis, the tokens a window holds, whether the slot is a total score), and then the statistics add `token_head_l2` (the L2 error of
 each token and head over every other axis: `median`, `p99` by nearest rank, `max`, `count`), `worst_positions` (the largest, with
 their token and head), `windows` (each window's `relative_l2`, `token_head_l2` and `nonfinite`, the last possibly short) and, for
-a total score, `positive_support` (per head the queries positive in the reference, those with a zero score in the subject, and
+a total score, `positive_support` (per head the queries, each token of each batch counted on its own, positive in the reference, those with a zero score in the subject, and
 the fraction, each also per window). A state is compared slot by slot in the logical order the reference states it, each of its tensors (the value channels,
 the normalizer) a slot of its own.
 
@@ -110,7 +110,8 @@ every path takes once a cell (`(cell, params) -> call`), the `cell_source` (`mod
 under `rules` (`module:attribute`, `{slot: Rule}`) or MEASURED (`measure = True`: it reports its statistics and fails only on a
 crash, a shape mismatch, a nonfinite output or a refusal the arm does not state; a finite miss is reported, not failed). A relation names
 its `fields`, the slots it compares: a field either path lacks fails the relation, judged or measured (none named: every slot
-the two paths produce, which must be the same). A pair is the case of two paths and one judged relation. The
+the two paths produce, which must be the same). A judged relation's `rules` is a non-empty `module:attribute` that resolves to a mapping of rules, and every slot it
+compares gets a verdict; a relation with no rules is measured, never judged. A pair is the case of two paths and one judged relation. The
 comparison's batches ([the batches](#batches)) run each path ONCE an arm and evaluate every relation while the outputs are in
 memory, writing one result file a cell: per path its slots or the error it raised, per relation each slot's comparison (under
 the rules where it has them) with its statistics -- never the outputs. Each relation of each arm is a test target,

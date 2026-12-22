@@ -60,15 +60,16 @@ fell under three quarters of the card's default discarded as THROTTLED, counted 
 sleeping NVBench's recovery (0.05 s, half again past two discards in a row, at most 0.5 s); and the session STOPS
 ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds it runs rounds until every member is
 settled -- 10 calls and 0.5 s of measured time, and its noise (the relative standard deviation, Bessel-corrected) at most
-0.5% or its noise estimate stable over its last 8 rounds -- or until 15 s of timed calls a member have passed; a split
+0.5% or its noise estimate stable over its last 8 rounds -- or until the wall time since the timed rounds began reaches 15 s
+times the members still live (checked after the minimum rounds, so one member alone has 15 s and each live member adds 15 s); a split
 session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran and HOW THE TIMED
-ROUNDS ENDED: `exit` is `fixed` (the declared rounds), `settled` (every live member met the criterion) or `timeout` (a
-member's 15 s of wall time passed first; its samples are kept, and a close comparison from a timed-out session is read
+ROUNDS ENDED: `exit` is `fixed` (the declared rounds), `settled` (every live member met the criterion) or `timeout` (the
+session's wall budget, 15 s times its live members, passed first; its samples are kept, and a close comparison from a timed-out session is read
 with that), null where no member stayed live; each live member's record holds `accepted_gpu_ms` (the sum of its timed
 `gpu_ms`), `calls` and `settled` (whether it met the criterion at the end). `stopping` names the policy, never the
 outcome. The headline stays
 the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of the GPU time and the median SM clock beside it in each
-member's pooled record. A session in which no member timed (every member failed, at set up or in a timed call)
+member's pooled record. A member with no accepted sample (every call discarded as throttled) fails, and a session in which no member timed (every member failed, at set up or in a timed call)
 fails, naming the first refusal: its sample is a failure with that refusal as its error. A session in which some members failed stores ok, each failed member with its failure. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
 output: the semantics are what ran (each entry's executor, parameters, cells, bundle digest and environment, the timing
 parameters, the clock it ran at, the machine's devices), the provenance each bundle's stamp and the host it ran on; the
@@ -136,9 +137,10 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
   stream itself, marks the timeout, and the sample is rejected (the call raises, so nothing is stored from it).
 - THE TIMING PROTOCOL IS IN THE STORED SEMANTICS: a session's semantics hold `timer` (`stopwatch.protocol()`: the timer's
   `version`, its `instrument` name and its `cache` policy, `flushed`), which `fsla_devtools.results.store.key` hashes, so
-  a sample's key names its protocol; the displayed `instrument` names it too. A record that holds no `timer` was written
-  before the blocking kernel: `stopwatch.protocol_of(semantics, output)` reads the instrument its output records (its own
-  `instrument`, else the one its members share; older outputs name several, `cuda_events` among them) and leaves every
+  a sample's key names its protocol; every entry worker also reports its own protocol in its set-up reply (after a restart
+  too), the session refuses to run or store where one differs from `timer`, and the displayed `instrument` names it too. A record that holds no `timer`:
+  `stopwatch.protocol_of(semantics, output)` reads the instrument its output records (its own `instrument`, else the one
+  its members share) and leaves every
   field the output does not state (`version`, `cache`, an instrument it names none of) null, assuming none. Its stored key
   is unchanged.
   A split session's actions of mixed protocols are refused (`rounds.py`), nothing stored. A cache policy other than
@@ -167,7 +169,7 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
 | the SM clock measured from a stamps kernel before and after the sample | the same: `sm_clock.py` |
 | a sample under 75% of the card's default SM clock is thrown away | the same: counted as `throttled` |
 | the recovery delay after a throttled sample | the same: 0.05 s, half again past two in a row, at most 0.5 s |
-| stop on relative noise, with a minimum of samples and of time, and a maximum of time | the same (`stdrel`): 10 calls and 0.5 s, 0.5% noise or a stable estimate over 8 rounds, 15 s a member |
+| stop on relative noise, with a minimum of samples and of time, and a maximum of time | the same (`stdrel`): 10 calls and 0.5 s, 0.5% noise or a stable estimate over 8 rounds, a wall budget of 15 s times the live members |
 | a timeout bounds the blocking kernel | the same, 5 s a sample |
 
 Where this timer differs: a sample is one replay of a captured call, never a launch of one kernel; the headline is the

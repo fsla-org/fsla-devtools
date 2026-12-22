@@ -8,7 +8,7 @@ The protocol is JSON lines on the process's original stdout; what an executor pr
     {"op": "ping"}                                        ->  {"pong": true}
     {"op": "health"}                                      ->  {"healthy": true} | {"unusable": WHY}
     {"op": "setup", "id", "executor", "cell", "params", "binds"}
-                                     ->  {"ready": {"built", "instrument", "draw", "loaded", "warm"}}
+                                     ->  {"ready": {"built", "instrument", "protocol", "draw", "loaded", "warm"}}
                                          | {"failed": WHY[, "poisoned": WHY]}
     {"op": "call", "id", "learn", "trace"}
                                      ->  {"gpu_ms", "reset_s", "sm_ghz", "sm_default_ghz", "after_s", "state", "unrestored",
@@ -24,7 +24,9 @@ The protocol is JSON lines on the process's original stdout; what an executor pr
 A request's `env` holds variables set for that request alone (the lock-held markers). `ping` answers once the worker
 is up (the session's `start` share). A `setup` builds the entry's timed call by the stopwatch (`stopwatch.Replay`: its
 eager warm-up calls, then its capture into a CUDA graph; a call that cannot be captured fails the set-up, named) and
-replies what the eager calls did to the process (`warm`, below). `call` runs the entry's reset, untimed, only where a call
+replies what the eager calls did to the process (`warm`, below) and the timing protocol this worker times under
+(`protocol`: its stopwatch's version and cache policy, and the instrument its set-up timed with), which the session checks
+against its own, after a restart as at the first set-up. `call` runs the entry's reset, untimed, only where a call
 of it has run since its set-up -- a reset restores what a call changed, and the first call sees the set-up itself -- then
 one timed replay, and replies the reset's seconds beside the replay's GPU milliseconds; asked to `trace` (a traced
 session's timed call), it then resets again and replays once more under activity tracing, outside the timed window
@@ -56,7 +58,7 @@ import time
 import traceback
 
 from ..cells import draw_digest
-from . import isolation
+from . import isolation, stopwatch
 
 
 def load(ref: str):
@@ -247,7 +249,9 @@ def serve() -> None:
                 else:
                     live[request["id"]] = (timed, call)
                     called.discard(request["id"])
-                    reply = {"ready": {"built": timed.built, "instrument": instrument, "draw": draw_digest(),
+                    reply = {"ready": {"built": timed.built, "instrument": instrument,
+                                       "protocol": {**stopwatch.protocol(), "instrument": instrument},
+                                       "draw": draw_digest(),
                                        "loaded": _loaded(request.get("binds", ())), "warm": warm}}
             elif op == "call":
                 timed, call = live[request["id"]]

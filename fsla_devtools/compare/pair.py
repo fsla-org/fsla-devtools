@@ -216,7 +216,14 @@ def _relation_slots(cell_name: str, relation: Mapping[str, Any], want, rule_cell
                                  f"which a path lacks: the subject lacks {absent['subject']}, "
                                  f"the reference {absent['reference']}")
         want, got = {k: want[k] for k in fields}, {k: got[k] for k in fields}
-    rules = load(relation["rules"]) if relation.get("rules") else None
+    rules = None
+    if relation.get("rules") is not None:
+        if not relation["rules"]:
+            raise AssertionError(f"{cell_name}: the relation {relation_name(relation)} names an empty rules reference")
+        rules = load(relation["rules"])
+        if not rules:
+            raise AssertionError(f"{cell_name}: the relation {relation_name(relation)}'s rules reference "
+                                 f"{relation['rules']!r} resolves to {rules!r}, not a mapping of rules")
     if rules is not None and set(want) - set(rules):
         raise AssertionError(f"{cell_name}: the relation {relation_name(relation)} states no rule for "
                              f"{sorted(set(want) - set(rules))}")
@@ -374,6 +381,13 @@ def _relation_outcome(arm: Arm, outcome: dict) -> tuple[Verdict | None, dict | N
         return Verdict(False, failure.text, detail=failure.detail), None
     cell = {"cell": arm.cell, "serves": None, "error": None, "slots": record["slots"]}
     if not arm.measure:
+        if not relation.get("rules"):
+            return Verdict(False, f"AssertionError: {arm.cell}: the relation {arm.relation} is judged and "
+                                  "states no rules"), None
+        unjudged = [s["slot"] for s in record["slots"] if s["failed"] is None and not s["message"]]
+        if unjudged:
+            return Verdict(False, f"AssertionError: {arm.cell}: the judged relation {arm.relation} has no verdict "
+                                  f"for {unjudged}"), None
         return None, cell
     #: a finite miss of a rule (`failed` counted) is reported; a comparison that did not run (no count) fails
     broken = [s for s in record["slots"] if s["message"] and s["failed"] is None]

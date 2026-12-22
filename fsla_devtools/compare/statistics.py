@@ -121,16 +121,17 @@ def error_statistics(actual, reference, layout: Layout | None = None) -> dict:
 
 
 def _positive_support(a, r, layout: Layout) -> dict:
-    """Per head, the queries whose total score is positive in the reference (``positive``), those of them whose score is
-    zero in the subject (``lost``) and the ratio (None where no query is positive)."""
+    """Per head, the queries (each token of each batch, every axis but the head's) whose total score is positive in the
+    reference (``positive``), those of them whose score is zero in the subject (``lost``) and the
+    ratio (None where no query is positive)."""
     token, head = layout.token_axis, layout.head_axis
-    positive = (r > 0).movedim((token, head), (0, 1)).reshape(r.shape[token], r.shape[head], -1).any(dim=2)
-    zero = (a == 0).movedim((token, head), (0, 1)).reshape(a.shape[token], a.shape[head], -1).all(dim=2)
+    positive = (r > 0).movedim((token, head), (0, 1)).reshape(r.shape[token], r.shape[head], -1)
+    zero = (a == 0).movedim((token, head), (0, 1)).reshape(a.shape[token], a.shape[head], -1)
     gone = positive & zero
     window = layout.window or positive.shape[0]
 
     def counts(lo, hi) -> dict:
-        n, lost = positive[lo:hi].sum(dim=0).tolist(), gone[lo:hi].sum(dim=0).tolist()
+        n, lost = positive[lo:hi].sum(dim=(0, 2)).tolist(), gone[lo:hi].sum(dim=(0, 2)).tolist()
         return {"positive": n, "lost": lost, "lost_fraction": [(x / p if p else None) for x, p in zip(lost, n, strict=True)]}
 
     return counts(0, positive.shape[0]) | {"windows": [{"window": i, "start": lo, **counts(lo, lo + window)}

@@ -151,12 +151,15 @@ class Judged:
 
 def judge(actual, reference, allowance, binding) -> Judged:
     """``actual`` against ``reference`` (one shape, fp64) under a per-slot ``allowance`` and its ``binding`` clause: a
-    slot fails unless its error is within its allowance, so a non-finite error fails."""
+    slot fails unless both operands and its error are finite and the error is within its allowance, so a slot not finite
+    on either side fails whatever the allowance."""
     import torch
 
     err = (actual - reference).abs()
-    bad = ~(err <= allowance)
+    finite = torch.isfinite(actual) & torch.isfinite(reference) & torch.isfinite(err)
+    bad = ~(finite & (err <= allowance))
     ratio = torch.where(err == 0, 0.0, err / allowance).nan_to_num(nan=math.inf)
+    ratio = torch.where(finite, ratio, torch.full_like(ratio, math.inf))
     return Judged(err=err, allowance=allowance, binding=binding, ratio=ratio, bad=bad)
 
 

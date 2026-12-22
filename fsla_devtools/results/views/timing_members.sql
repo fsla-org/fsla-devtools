@@ -11,11 +11,13 @@
 -- time; in a sample stored before the stopwatch replayed, its `pooled` `ms`), and `spread_ms` the largest of its
 -- processes' medians less the smallest (null at one process, and in a sample older than the pooling); the session's
 -- `split` is where its wall seconds went (`start_s`, `cell_s`, `warmup_s`, `timed_s`, `reset_s`, `other_s`, `wall_s`).
--- The session's samples are `timing_samples`; no
+-- `trace` is the kernels the session traced (a JSON list, `[]` for none; null in a record that names none) and `timer`
+-- the timing protocol it stored (a JSON object; null in a record written before one was named, whose protocol its
+-- `instrument` alone gives). The session's samples are `timing_samples`; no
 -- ratio is stored, and which label is the reference is the reader's choice
 -- (`python -m fsla_devtools.results verdict --reference LABEL`).
 CREATE VIEW timing_members AS
-SELECT target, key, utc, run, session, instrument, rounds, reps, processes, split, clock_before, clock_after, member,
+SELECT target, key, utc, run, session, instrument, trace, timer, rounds, reps, processes, split, clock_before, clock_after, member,
        owner,
        CASE WHEN instr(owner, '//') > 0 THEN rtrim(substr(owner, 1, instr(owner, ':') - 1), '/')
             ELSE rtrim(prefix, '/') END AS label,
@@ -29,6 +31,8 @@ FROM (SELECT s.label AS target, s.key, s.utc, s.provenance,
              s.run AS run,
              json_extract(s.output, '$.session') AS session,
              json_extract(s.output, '$.instrument') AS instrument,
+             COALESCE(json_extract(s.output, '$.trace'), json_extract(s.semantics, '$.trace')) AS trace,
+             json_extract(s.semantics, '$.timer') AS timer,
              json_extract(s.output, '$.rounds') AS rounds,
              json_extract(s.output, '$.reps') AS reps,
              COALESCE(json_extract(s.output, '$.processes_per_bundle'), 1) AS processes,
