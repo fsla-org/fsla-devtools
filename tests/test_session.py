@@ -542,7 +542,8 @@ class Rounds(SessionCase):
         self.assertEqual(rounds.protocol_of(json.loads((good / "sample.json").read_text())["semantics"]),
                          stopwatch.protocol())
         legacy = copy("legacy", edit("sample.json", lambda b: b["semantics"].pop("timer")))
-        newer = copy("newer", edit("sample.json", lambda b: b["semantics"]["timer"].update(version=3)))
+        later = stopwatch.TIMER_VERSION + 1
+        newer = copy("newer", edit("sample.json", lambda b: b["semantics"]["timer"].update(version=later)))
         with self.assertRaisesRegex(rounds.Disagree, "action 1 is timed under another protocol than action 0"):
             rounds.assemble([good, legacy], self.tmp / "o5")
         with self.assertRaisesRegex(rounds.Disagree, "action 1 is timed under another protocol than action 0"):

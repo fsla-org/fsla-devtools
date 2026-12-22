@@ -1,26 +1,32 @@
 """THE STOPWATCH a timing entry's call is timed with (docs/specs/measurement/timing.md#the-stopwatch): one path for every
 entry, kernel or op, and no parameter (Blake, 2026-12-15: "We should be using gpu time obviously, graph capture is the
-standard"). Its time is the GPU TIME of one replay of the call captured into a CUDA graph, in milliseconds.
+standard"). Its time is the GPU TIME of one replay of the call captured into a CUDA graph, in milliseconds, between two
+timestamps captured INSIDE that graph (Blake, 2026-12-22): on the B200 a CUDA event placed outside a graph reads only
+multiples of 2.048 us, the work after a graph waiting for a tick.
 
 - SET-UP, untimed (`Replay`): the entry's launch is called `WARMUP_FLOOR` times eagerly on the current stream, each after
   the entry's reset where a call ran before it (each wrapped by the worker's `around`, which reads what the eager call
   did to the process: the members kept apart), so every library's first-call work (a JIT, an autotune, a lazy
-  allocation) is done; the reset then puts the set-up back; and the launch is CAPTURED once into one `torch.cuda.CUDAGraph`
-  (its own memory pool, torch's default). A call the capture refuses -- a synchronize, a host read of device memory, a
-  copy from pageable host memory, work forked to another stream and never joined, any other capture error -- fails, its
-  reason named (`uncapturable`); so does a capture that holds no work. Nothing is ever timed another way. Programmatic
-  dependent launch edges are kept by the capture (CUDA 12.3 and later).
-- THE TIMED CALL (`Replay.__call__`): the card's L2 flushed (`flush_l2`), the stream BLOCKED (`blocker`: NVBench's blocking
-  kernel, spinning on a host flag), the SM clock's first stamp, a CUDA event, ONE `graph.replay()`, a CUDA event, the
-  second stamp, all on the current stream, the stream RELEASED (in a `finally`, the device bounding the block by a timeout
-  whose sample is rejected) and synchronized -- the flush and the stamps outside the two events, and no synchronizing call
-  between the block and the release. The call's time is the events' span: the device's from the replay's start to its end,
-  the gaps between its kernels included. After the window the device is drained and timed (`drained`): work left running
-  elsewhere is the session's to judge (docs/specs/measurement/timing.md#isolation).
-- THE BREAKDOWN, only where the session traces (`Replay.traced`): ANOTHER replay, after the timed one and outside its
-  window, under CUDA activity tracing (CUPTI through torch's profiler): each kernel's device window placed in that replay's
-  own event span [0, span], its latest kernel end at the span's end. The tracing never touches a timed replay, so it adds
-  nothing to the time.
+  allocation) is done; the reset then puts the set-up back; the SM clock's stamps (`sm_clock`) are initialized, their output
+  allocated outside the capture and kept at its address for the graph's lifetime; and the graph is CAPTURED once into one
+  `torch.cuda.CUDAGraph` (its own memory pool, torch's default) as `stamp(0)`, the launch, `stamp(1)`. A call the capture
+  refuses -- a synchronize, a host read of device memory, a copy from pageable host memory, work forked to another stream
+  and never joined, any other capture error -- fails, its reason named (`uncapturable`); so does a capture that holds no
+  work besides the two stamps (`STAMP_NODES`, which the node count leaves out). Nothing is ever timed another way. Programmatic
+  dependent launch edges are kept by the capture (CUDA 12.3 and later); the stamps are not among them (`sm_clock`).
+- THE TIMED CALL (`Replay.__call__`): the stamps' two slots cleared and the card's L2 flushed (`flush_l2`), the stream
+  BLOCKED (`blocker`: NVBench's blocking kernel, spinning on a host flag), ONE `graph.replay()`, the stream RELEASED (in a
+  `finally`, the device bounding the block by a timeout whose sample is rejected), the device drained and timed
+  (`drained`: work left running elsewhere is the session's to judge,
+  docs/specs/measurement/timing.md#isolation), a blocker timeout rejected, and the two stamps read once: a missing, stale
+  or non-increasing stamp rejects the sample, and the same pair gives the time and the clock. No synchronizing call
+  between the block and the release. The call's time is `(end_ns - start_ns) / 1e6`: the stamps' span, the gaps between the
+  call's kernels and the stamp kernels' own fixed share (docs/specs/measurement/timing.md#the-fixed-share) included, and
+  never an estimated offset subtracted.
+- THE BREAKDOWN, only where the session traces (`Replay.traced`): ANOTHER replay, after the timed one, under CUDA activity
+  tracing (CUPTI through torch's profiler): each kernel's device window placed in that replay's own event span [0, span],
+  its latest kernel end at the span's end, the stamp kernels filtered out. The tracing never touches a timed replay, so it
+  adds nothing to the time; only the unprofiled replay supplies the headline time.
 """
 from __future__ import annotations
 
@@ -30,12 +36,13 @@ from collections.abc import Callable
 from . import blocker as blocking
 
 #: the stopwatch's instrument, as the session records it: every timed call one replay of the captured call, against a
-#: flushed L2, the stream held by a blocking kernel until the whole window is queued
-INSTRUMENT = "cuda_graph_replay+l2_flush+blocking"
+#: flushed L2, between two timestamp kernels captured in the graph, the stream held by a blocking kernel until the replay is
+#: queued
+INSTRUMENT = "cuda_graph_stamps+l2_flush+blocking"
 #: THE TIMING PROTOCOL a stored sample names in its semantics (`timer`, so `fsla_devtools.results.store.key` hashes it):
 #: the timer's version and the cache policy of its calls. A record without `timer` names its instrument in its output (or
 #: none), and states no version or cache policy: `protocol_of` reads those as unknown.
-TIMER_VERSION = 2
+TIMER_VERSION = 3
 CACHE = "flushed"
 
 
@@ -116,8 +123,13 @@ def uncapturable(error: BaseException) -> str:
     return f"the call cannot be captured into a CUDA graph -- {why}: {type(first).__name__}: {text[:600]}{at}"
 
 
+#: the nodes of the capture that are the stamps (`stamp(0)` and `stamp(1)`), which are no work of the call
+STAMP_NODES = 2
+
+
 def _nodes(graph) -> int:
-    """The nodes of a captured graph (its kernels, copies and fills), through the driver: none is a capture of no work."""
+    """The nodes of a captured graph (its kernels, copies and fills), through the driver; the stamps' `STAMP_NODES` among them,
+    so a capture of no work holds only those."""
     cuda = ctypes.CDLL("libcuda.so.1")
     count = ctypes.c_size_t(0)
     status = cuda.cuGraphGetNodes(ctypes.c_void_p(graph.raw_cuda_graph()), None, ctypes.byref(count))
@@ -214,6 +226,8 @@ class Replay:
                  around: Callable[[Callable[[], object]], object] | None = None):
         import torch
 
+        from . import sm_clock
+
         self.launch = launch
         for i in range(WARMUP_FLOOR):
             if reset and i:
@@ -222,46 +236,50 @@ class Replay:
         if reset:
             reset()
         torch.cuda.synchronize()
+        #: the stamps' module and output, made before the capture and held (by `sm_clock`) at one address for the graph's life
+        self.stamps = sm_clock.driver()
         graph = torch.cuda.CUDAGraph(keep_graph=True)
         try:
             with torch.cuda.graph(graph):
+                self.stamps.stamp(0)
                 launch()
+                self.stamps.stamp(1)
         except Exception as e:  # noqa: BLE001 -- every capture error is the call's, named
             raise StopwatchError(uncapturable(e)) from e
-        if not _nodes(graph):
+        if _nodes(graph) <= STAMP_NODES:
             raise StopwatchError("the call captured no work: it launched nothing on the stream it was called on, so its "
-                                 "replay runs nothing")
+                                 "replay runs nothing but the stamps")
         graph.instantiate()
         torch.cuda.synchronize()
         self.graph = graph
 
-    def __call__(self) -> tuple[float, tuple[float | None, float], float]:
-        """One timed replay: (its GPU time, ms; the SM clock it ran at and the card's default, GHz, from `sm_clock`'s stamps
-        just outside the window, as NVBench measures a trial's clock; the seconds the device ran past the window,
-        `drained`)."""
+    def __call__(self) -> tuple[float, tuple[float, float], float]:
+        """One timed replay: (its GPU time, ms, the nanoseconds between the graph's two stamps; the SM clock it ran at and the
+        card's default, GHz, from the same two stamps; the seconds the device ran past the replay, `drained`)."""
         import torch
 
-        from . import sm_clock
-
-        stamps, blocker = sm_clock.driver(), blocking.driver()
-        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        blocker = blocking.driver()
         torch.cuda.synchronize()
+        self.stamps.clear()
         flush_l2()
-        # the stream held until the whole window is queued; nothing between `block` and `release` synchronizes
+        # the stream held until the replay is queued; nothing between `block` and `release` synchronizes
         blocker.block()
         try:
-            stamps.stamp(0)
-            start.record()
             self.graph.replay()
-            end.record()
-            stamps.stamp(1)
         finally:
             blocker.release()
         after_s = drained()
         if blocker.timed_out():
             raise StopwatchError(f"the blocking kernel timed out after {blocking.TIMEOUT_S:g} s before the host released "
                                  "the stream: the sample is rejected")
-        return start.elapsed_time(end), stamps.clock(), after_s
+        stamps = self.stamps.read()
+        start_ns, start_cycles, end_ns, end_cycles = stamps
+        if not all(stamps):
+            raise StopwatchError("a stamp of the replay was not written (missing or stale): the sample is rejected")
+        if end_ns <= start_ns or end_cycles <= start_cycles:
+            raise StopwatchError(f"the replay's stamps do not increase ({end_ns - start_ns} ns, {end_cycles - start_cycles} "
+                                 "cycles from the first to the second): the sample is rejected")
+        return (end_ns - start_ns) / 1_000_000, self.stamps.clock(stamps), after_s
 
     def traced(self) -> tuple[float, list[tuple[str, float, float]]]:
         """THE BREAKDOWN'S REPLAY, never a timed one: one replay against a flushed L2 under activity tracing, between two

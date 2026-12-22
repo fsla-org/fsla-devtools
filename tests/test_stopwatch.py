@@ -1,9 +1,9 @@
 """THE STOPWATCH (`fsla_devtools.timing.stopwatch`, docs/specs/measurement/timing.md#the-stopwatch): an entry's call warmed
-eagerly and captured once into a CUDA graph at set-up, each timed call one replay between two events after the L2 flush
-and the SM clock's stamp, its GPU time the events' span; after its end event the device is drained and the drain timed
-(work after return); a call the capture refuses fails, its reason named, as does a capture of no work; the breakdown comes
-from a separate replay under activity tracing, never a timed one. `torch` is a stand-in that logs what is done, so no test
-needs a GPU."""
+eagerly and captured once into a CUDA graph at set-up between two timestamp kernels, each timed call one replay after the
+L2 flush, its GPU time the stamps' span; after the replay the device is drained and the drain timed (work after return); a
+call the capture refuses fails, its reason named, as does a capture of no work beside the stamps; the stamps are normal
+launches, never programmatic dependents; the breakdown comes from a separate replay under activity tracing, never a timed
+one. `torch` is a stand-in that logs what is done, so no test needs a GPU."""
 import sys
 import types
 import unittest
@@ -85,18 +85,29 @@ def fake_torch(log, spans, with_warm=True):
 
 
 class Stamps:
-    """The SM clock's stamps (`sm_clock.driver()`), logged: the call ran at 1.9 GHz of a 1.98 GHz card."""
+    """The SM clock's stamps (`sm_clock.driver()`), logged: by default the replay ran 250 us at 1.9 GHz of a 1.98 GHz card
+    (the real driver's `clock`)."""
 
     default_ghz = 1.98
 
     def __init__(self, log):
         self.log = log
+        self.pair = (1_000_000, 5_000, 1_250_000, 5_000 + 475_000)
 
     def stamp(self, slot):
         self.log.append(f"stamp {slot}")
 
-    def clock(self):
-        return 1.9, self.default_ghz
+    def clear(self):
+        self.log.append("clear")
+
+    def read(self):
+        self.log.append("read")
+        return self.pair
+
+    def clock(self, stamps):
+        from fsla_devtools.timing import sm_clock
+
+        return sm_clock._Driver.clock(self, stamps)
 
 
 class Blocker:
@@ -125,8 +136,8 @@ class Stopwatch(unittest.TestCase):
         self.addCleanup(setattr, sm_clock, "_driver", None)
         self.blocker = blocker._blocker = Blocker(self.log)
         self.addCleanup(setattr, blocker, "_blocker", None)
-        #: the captured graph's nodes, which the driver counts: one, unless a test says none
-        self.nodes = 1
+        #: the captured graph's nodes, which the driver counts: the two stamps and one of work, unless a test says other
+        self.nodes = stopwatch.STAMP_NODES + 1
         self.addCleanup(setattr, stopwatch, "_nodes", stopwatch._nodes)
         stopwatch._nodes = lambda graph: self.nodes
         saved = {k: sys.modules.get(k) for k in ("torch", "torch.profiler", "torch.autograd")}
@@ -161,23 +172,73 @@ class Stopwatch(unittest.TestCase):
         warm = ["call"] + ["reset", "call"] * (stopwatch.WARMUP_FLOOR - 1)
         # each eager call after a reset where one ran before it; the reset puts the set-up back before the capture, which
         # runs the launch bare (never `around`), once
-        self.assertEqual(self.log, warm + ["reset", "graph keep=True", "capture", "call", "captured", "instantiate"])
+        # the stamps inside it, around the call: stamp 0, the call, stamp 1
+        self.assertEqual(self.log, warm + ["reset", "graph keep=True", "capture", "stamp 0", "call", "stamp 1", "captured",
+                                           "instantiate"])
         self.assertEqual(len(around), stopwatch.WARMUP_FLOOR)
 
-    def test_a_timed_call_is_one_replay_between_two_events_its_gpu_time_their_span(self):
+    def test_a_timed_call_is_one_replay_its_gpu_time_the_graphs_stamps_span(self):
         self.use()
         from fsla_devtools.timing import stopwatch
 
         timed, _ = stopwatch.stopwatch(self.call)
         del self.log[:]
         gpu, ghz, after_s = timed()
+        # 250 us between the stamps, in milliseconds; the clock from the same pair: 475000 cycles over 250000 ns
         self.assertEqual((gpu, ghz), (0.25, (1.9, 1.98)))
         self.assertGreaterEqual(after_s, 0.0)
-        # the L2 flushed first (its buffer twice the L2, made once), the stream blocked, the SM clock's stamps outside the
-        # window; the call itself never runs, its replay does; the stream released; then the device drained and timed (work
-        # after return); nothing traced
-        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "block", "stamp 0", "record", "replay", "record", "stamp 1",
-                                    "release", "drain"])
+        # the stamps cleared and the L2 flushed first (its buffer twice the L2, made once), the stream blocked, the one
+        # replay (the call and the stamps run in it, never outside), the stream released, the device drained and timed (work
+        # after return), the stamps read once; nothing traced and no event
+        self.assertEqual(self.log, ["clear", "scrub 100 MiB", "flush", "block", "replay", "release", "drain", "read"])
+
+    def test_a_missing_stale_or_non_increasing_stamp_rejects_the_sample(self):
+        self.use()
+        from fsla_devtools.timing import sm_clock, stopwatch
+
+        timed, _ = stopwatch.stopwatch(self.call)
+        for pair, why in (((0, 0, 1_250_000, 9_000), "missing or stale"), ((1_000_000, 5_000, 0, 0), "missing or stale"),
+                          ((1_000_000, 5_000, 1_000_000, 9_000), "do not increase"),
+                          ((1_000_000, 5_000, 1_250_000, 5_000), "do not increase"),
+                          ((1_250_000, 5_000, 1_000_000, 9_000), "do not increase")):
+            sm_clock._driver.pair = pair
+            with self.assertRaisesRegex(stopwatch.StopwatchError, f"{why}.* the sample is rejected"):
+                timed()
+
+    def test_the_stamps_are_normal_launches_and_never_programmatic_dependents(self):
+        from fsla_devtools.timing import sm_clock
+
+        calls = []
+
+        class Cuda:
+            def cuLaunchKernel(self, *args):
+                calls.append(("cuLaunchKernel", args))
+                return 0
+
+            def __getattr__(self, name):
+                calls.append((name, ()))
+                return lambda *a: 0
+
+        driver = sm_clock._Driver.__new__(sm_clock._Driver)
+        driver.cuda, driver.function, driver.sms = Cuda(), object(), 132
+        driver.out = types.SimpleNamespace(data_ptr=lambda: 4096)
+        torch = types.SimpleNamespace(cuda=types.SimpleNamespace(
+            current_stream=lambda: types.SimpleNamespace(cuda_stream=7)))
+        saved = sys.modules.get("torch")
+        sys.modules["torch"] = torch
+        try:
+            driver.stamp(0)
+            driver.stamp(1)
+        finally:
+            sys.modules["torch"] = saved if saved is not None else types.ModuleType("torch")
+        self.assertEqual([name for name, _ in calls], ["cuLaunchKernel", "cuLaunchKernel"],
+                         "a plain launch: not the extended launch that takes attributes (programmatic stream serialization)")
+        for _, args in calls:
+            #: (function, grid x, y, z, block x, y, z, shared bytes, stream, kernel params, extra): no extra options
+            self.assertIsNone(args[-1])
+            self.assertEqual(args[1:7], (132, 1, 1, 1, 1, 1))
+        self.assertNotIn(b"griddepcontrol", sm_clock._PTX)
+        self.assertNotIn(b"launch_dependents", sm_clock._PTX)
 
     def test_no_synchronizing_call_runs_between_the_block_and_the_release(self):
         self.use()
@@ -192,7 +253,7 @@ class Stopwatch(unittest.TestCase):
         window = self.log[self.log.index("block"):self.log.index("release")]
         self.assertNotIn("sync", window)
         self.assertNotIn("drain", window)
-        self.assertEqual(self.log.count("sync"), 3, "the flush's, the one before it and the drain's, all outside the window")
+        self.assertEqual(self.log.count("sync"), 3, "the one before it, the flush's and the drain's, all outside the window")
 
     def test_the_stream_is_released_when_the_window_raises_and_the_error_is_the_calls(self):
         self.use()
@@ -209,7 +270,7 @@ class Stopwatch(unittest.TestCase):
         timed.graph.replay = breaks
         with self.assertRaisesRegex(RuntimeError, "the replay failed"):
             timed()
-        self.assertEqual(self.log[-2:], ["replay", "release"], "released after the failure, nothing after it")
+        self.assertEqual(self.log[-2:], ["replay", "release"], "released after the failure, nothing after it (no read)")
         self.assertEqual(self.log.count("block"), self.log.count("release"))
 
     def test_a_sample_whose_blocker_timed_out_is_rejected(self):
@@ -224,8 +285,8 @@ class Stopwatch(unittest.TestCase):
     def test_the_protocol_is_named_by_the_instrument_and_a_record_without_one_is_the_legacy_protocol(self):
         from fsla_devtools.timing import stopwatch
 
-        self.assertEqual(stopwatch.INSTRUMENT, "cuda_graph_replay+l2_flush+blocking")
-        self.assertEqual(stopwatch.protocol(), {"version": 2, "instrument": stopwatch.INSTRUMENT, "cache": "flushed"})
+        self.assertEqual(stopwatch.INSTRUMENT, "cuda_graph_stamps+l2_flush+blocking")
+        self.assertEqual(stopwatch.protocol(), {"version": 3, "instrument": stopwatch.INSTRUMENT, "cache": "flushed"})
         self.assertEqual(stopwatch.protocol_of({"timer": stopwatch.protocol()}), stopwatch.protocol())
         #: a record without a timer states what its output states: its instrument, nothing assumed beyond it
         unknown = {"version": None, "instrument": None, "cache": None}
@@ -274,13 +335,18 @@ class Stopwatch(unittest.TestCase):
         self.assertIn("never joined back", failed("CUDA error: cudaErrorStreamCaptureUnjoined"))
         self.assertIn("-- a capture error: RuntimeError: something else", failed("something else"))
 
-    def test_a_capture_of_no_work_fails_named(self):
+    def test_a_capture_of_no_work_fails_named_the_two_stamps_being_no_work(self):
         self.use()
         from fsla_devtools.timing import stopwatch
 
-        self.nodes = 0
-        with self.assertRaisesRegex(stopwatch.StopwatchError, "captured no work"):
-            stopwatch.stopwatch(self.call)
+        #: an empty call leaves the two stamp nodes alone in the graph, which the check leaves out
+        for nodes in (0, stopwatch.STAMP_NODES):
+            self.nodes = nodes
+            with self.assertRaisesRegex(stopwatch.StopwatchError, "captured no work"):
+                stopwatch.stopwatch(self.call)
+        #: one node of work beside the stamps (a kernel, a copy or a fill) is a capture of work
+        self.nodes = stopwatch.STAMP_NODES + 1
+        stopwatch.stopwatch(self.call)
 
     def test_the_breakdown_is_a_separate_traced_replay_never_a_timed_one(self):
         # two kernels overlapping by 2 us and a third after a 10 us gap, in a replay whose span is 250 us
@@ -293,8 +359,8 @@ class Stopwatch(unittest.TestCase):
         self.assertNotIn("trace cuda", self.log, "a timed replay is never traced")
         del self.log[:]
         span, ran = timed.traced()
-        # its own replay against a flushed L2, inside the tracing after the warm launch, between its own events, and no
-        # SM clock stamp
+        # its own replay against a flushed L2, inside the tracing after the warm launch, between its own events (the stamp
+        # kernels are in the graph, and dropped by name from the kernels)
         self.assertEqual(self.log, ["flush", "trace cuda", "warm", "record", "replay", "record"])
         # its span is [0, 250] us; the latest kernel end lands at its end, the others keep their distance from it; the
         # warm launch's kernel is not the call's
@@ -307,6 +373,17 @@ class Stopwatch(unittest.TestCase):
         timed, _ = stopwatch.stopwatch(self.call)
         _, ran = timed.traced()
         self.assertEqual(ran, [("cuda", 246.0, 250.0)])
+
+    def test_the_breakdown_filters_the_stamp_kernels_of_the_graph(self):
+        self.use()
+        from fsla_devtools.timing import sm_clock, stopwatch
+
+        def event(name, a, b):
+            return types.SimpleNamespace(name=name, device_type="cuda", time_range=types.SimpleNamespace(start=a, end=b))
+
+        events = [event(f"void {sm_clock.KERNEL}(unsigned long*)", 0.0, 1.0), event("work", 2.0, 5.0),
+                  event(f"void {sm_clock.KERNEL}(unsigned long*)", 6.0, 7.0)]
+        self.assertEqual(stopwatch.launched(events), [("work", 2.0, 5.0)])
 
     def test_a_traced_replay_that_ran_no_kernel_has_no_breakdown(self):
         self.use([])

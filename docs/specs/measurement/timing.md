@@ -52,10 +52,10 @@ bundle, in any of its processes, is that member's failure; refuses two stopwatch
 locked; warms each member in each process past `WARMUP_FLOOR` replays (its set-up called it eagerly as many times and
 captured it: [the stopwatch](#the-stopwatch)) and times rounds x reps in a fresh order each rep,
 seeded from the run's identity (the seed is stored); reads the clock again. <a id="nvbench"></a>ITS METHODOLOGY IS
-NVBENCH'S (Blake, 2026-12-06): each call against a flushed L2, its GPU time the device's own (a replay's span: [the
+NVBENCH'S (Blake, 2026-12-06): each call against a flushed L2, its GPU time the device's own (the span of the two stamps in a replay: [the
 stopwatch](#the-stopwatch)); each call's SM CLOCK measured
 as NVBench measures a trial's (`fsla_devtools/timing/sm_clock.py`: a kernel of one block an SM before and after the call,
-outside its window, whose SM 0 block reads the device's nanosecond timer and its cycle counter), and a call whose clock
+captured in its graph, whose SM 0 block reads the device's nanosecond timer and its cycle counter), and a call whose clock
 fell under three quarters of the card's default discarded as THROTTLED, counted on its member (`throttled`), the session
 sleeping NVBench's recovery (0.05 s, half again past two discards in a row, at most 0.5 s); and the session STOPS
 ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds it runs rounds until every member is
@@ -100,8 +100,8 @@ holds outside the allocator, stored at its own label.
 
 <a id="the-stopwatch"></a><a id="stopwatches"></a>THE STOPWATCH (`fsla_devtools/timing/stopwatch.py`; Blake, 2026-12-15:
 "We should be using gpu time obviously, graph capture is the standard"): every entry, kernel or op, is timed one way, with
-no parameter, named `cuda_graph_replay+l2_flush+blocking` in the session's record (`instrument`): EVERY TIMED CALL IS ONE REPLAY OF
-THE ENTRY'S CALL CAPTURED INTO A CUDA GRAPH. AN ENTRY'S `Timed` takes the entry's `launch` (required: the call itself,
+no parameter, named `cuda_graph_stamps+l2_flush+blocking` in the session's record (`instrument`), timer version 3: EVERY TIMED CALL IS ONE REPLAY OF
+THE ENTRY'S CALL CAPTURED INTO A CUDA GRAPH BETWEEN TWO TIMESTAMP KERNELS CAPTURED IN THE SAME GRAPH. AN ENTRY'S `Timed` takes the entry's `launch` (required: the call itself,
 untimed), its `built`, `reset`, `outside_allocator` and the reps' hooks, and never a `call` or an `instrument`: the
 session program's worker builds the timed call from `stopwatch(launch, reset)` for every entry, so no entry can time
 itself another way, and a `Timed` handed a `call` or an `instrument` is refused by its constructor.
@@ -109,29 +109,44 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
 - SET-UP, untimed, in each process: the entry's `Timed` builds its inputs and outputs once; its launch is called eagerly
   `WARMUP_FLOOR` (10) times on the current stream, each after its reset where a call ran before it, so a JIT, an autotune
   and every library's first-call work are done outside the graph; the reset puts the set-up back; and the launch is
-  CAPTURED once into one `torch.cuda.CUDAGraph`, in its own memory pool. Its reset restores what a call changed, in place,
-  between replays, as between calls. Programmatic dependent launch edges are kept by the capture (CUDA 12.3 and later).
+  CAPTURED once into one `torch.cuda.CUDAGraph`, in its own memory pool, as `stamp(0)`, the launch, `stamp(1)`: the SM
+  clock's stamps kernel (`sm_clock.py`) is initialized and its output allocated before the capture and kept at one
+  address for the graph's lifetime. Its reset restores what a call changed, in place, between replays, as between calls.
+  Programmatic dependent launch edges of the call are kept by the capture (CUDA 12.3 and later).
+- THE STAMPS ARE NORMAL LAUNCHES, never programmatic dependents (`cuLaunchKernel`, no launch attribute, no
+  `griddepcontrol` in the kernel): the end stamp starts only once the call's last kernel has finished whole, even where
+  that kernel lets its dependents start early, and the start stamp finishes before the call's first kernel starts. A test
+  holds the capture's order and the plain launch.
 - A CALL THAT CANNOT BE CAPTURED FAILS ITS MEMBER at set-up, naming why -- a synchronize or a host read of device memory
   during the call, a copy from pageable host memory, a launch on the legacy default stream, work forked to another stream
   and never joined, an allocation the capture's pool cannot serve, any other capture error (`stopwatch.uncapturable`: the
-  capture's first error, and where the call raised it) -- as does a capture that holds no work (the graph's nodes counted
-  through the driver). It is never timed another way.
-- THE TIMED CALL, in this order: the card's L2 flushed (Blake, 2026-12-06: "shouldnt a real launch of the kernel be
+  capture's first error, and where the call raised it) -- as does a capture that holds no work: the graph's nodes are
+  counted through the driver, the two stamp nodes (`STAMP_NODES`) left out, so an empty call, whose graph holds the stamps
+  alone, is refused as it was before the stamps. A copy or a fill is work. It is never timed another way.
+- THE TIMED CALL, in this order: the worker restores the call's mutable inputs where it must; the stamps' two slots
+  cleared; the card's L2 flushed (Blake, 2026-12-06: "shouldnt a real launch of the kernel be
   against a flushed l2": a buffer twice the card's L2 written, as standard benchmarking does; a warm L2 between kernels is
-  the op's `:time` to show, never a kernel's); the call's stream BLOCKED (`fsla_devtools/timing/blocker.py`); the SM
-  clock's first stamp; a CUDA event; `graph.replay()`; a CUDA event; the second stamp, all on the call's stream; the
-  stream RELEASED; the device synchronized; the block's timeout checked; the elapsed time read -- the flush and the stamps
-  outside the events' window. ITS GPU TIME IS THE EVENTS' SPAN:
-  the device's time from the replay's start to its end, the gaps between its kernels included, and the host's issuing of
-  the call's work none of it (done once, at capture). That is the record's ONE TIME: a sample's `gpu_ms`, and a member's
-  `pooled` `gpu_ms` its median (no other time is recorded: no host time and no union of kernel spans). After the end
-  event and the clock's stamp have run, the device is synchronized and the synchronize timed, outside the window: work
-  the call left running elsewhere ([work after return](#isolation)).
+  the op's `:time` to show, never a kernel's); the call's stream BLOCKED (`fsla_devtools/timing/blocker.py`); ONE
+  `graph.replay()`; the stream RELEASED; the device drained and timed; the block's timeout checked; the two stamps read
+  once. A stamp that is missing (still cleared), stale or does not increase rejects the sample, and the same pair gives
+  the time and the SM clock: `gpu_ms = (end_ns - start_ns) / 1,000,000` and `sm_ghz = (end_cycles - start_cycles) /
+  (end_ns - start_ns)`. ITS GPU TIME IS THE STAMPS' SPAN (Blake, 2026-12-22, the stopwatch takes no CUDA event for
+  its time, NVBench's own timer: on the B200 an event outside a graph reads only multiples of 2.048 us,
+  the next work after a graph waiting for a tick, so a microsecond of added work vanished into a plateau, while stamps
+  inside the graph tracked it to about 0.03 us): the device's time from the first stamp to the second, the gaps between the
+  call's kernels included, and the host's issuing of the call's work none of it (done once, at capture). That is the
+  record's ONE TIME: a sample's `gpu_ms`, and a member's `pooled` `gpu_ms` its median (no other time is recorded: no host
+  time and no union of kernel spans). The drain is timed outside the replay: work the call left running elsewhere
+  ([work after return](#isolation)). No estimated offset is ever subtracted.
+- <a id="the-fixed-share"></a>THE FIXED SHARE. Every v3 time carries the interval's fixed share, which is part of the time and never
+  subtracted: the two stamp kernels' own run and the graph's gaps between the first stamp, the call's first kernel, its last
+  kernel and the second stamp. The B200 probe read it at about 1.5 us with nothing between the stamps (a call of an empty kernel: 1.41 us;
+  two stamps with nothing between them: 0.93 us), so a time of a few microseconds is read with that share in it, and two
+  v3 times are compared with each other, never with a time taken another way (other timer version, other instrument).
 - THE BLOCKING KERNEL (NVBench's: [cold timer](https://github.com/NVIDIA/nvbench/blob/main/nvbench/detail/measure_cold_launch_timer_core.cuh),
   [stream blocker](https://github.com/NVIDIA/nvbench/blob/main/nvbench/blocking_kernel.cuh)) is a kernel of one thread,
   loaded as PTX through the driver, that spins on a flag in pinned host memory until the host sets it, so the device
-  cannot reach the window's start event before the host has queued the stamps, the event, the replay and the end event:
-  the host's submission time is never inside the window. NO SYNCHRONIZING CALL RUNS WHILE THE STREAM IS BLOCKED (it would
+  cannot reach the replay before the host has queued it: the host's submission time is never inside the interval. NO SYNCHRONIZING CALL RUNS WHILE THE STREAM IS BLOCKED (it would
   wait on a kernel only the host releases). The release is in a `finally`, so a call that raises releases the stream. The
   device bounds the spin by its own nanosecond timer (`blocker.TIMEOUT_S`, 5 s): a kernel that timed out releases the
   stream itself, marks the timeout, and the sample is rejected (the call raises, so nothing is stored from it).
@@ -148,7 +163,7 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
 - TRACING IS OFF BY DEFAULT (`device_session(trace = [])`; Blake, 2026-12-15: the breakdown opt-in): `trace = ["cuda"]`
   adds each member's per-kernel BREAKDOWN from SEPARATELY TRACED REPLAYS -- after each timed call and outside its window,
   the member's reset, the L2 flushed and one more replay under CUDA activity tracing (torch's profiler,
-  `ProfilerActivity.CUDA`: the device's own start and end of each kernel, its name with it) between two events -- never
+  `ProfilerActivity.CUDA`: the device's own start and end of each kernel, its name with it) between two events of its own -- never
   the timed ones, so tracing adds nothing to the time. A traced sample holds that replay's span (`traced_ms`) and its
   kernels' windows placed in it, [0, span], the latest kernel end at the span's end; a member's `pooled` `breakdown` is
   the median traced replay (each kernel's median start and end, over the replays that ran the most common number of
@@ -164,15 +179,16 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
 |---|---|
 | each sample against a flushed L2 | the same: `flush_l2`, outside the window |
 | a blocking kernel holds the stream until the sample's work is queued | the same: `blocker.py`, with a device timeout and a rejected sample |
-| the sample's work and its two timestamps queued, then the stream released | the same: the stamps, the events and the replay queued, then the release |
-| GPU time from CUDA events around the launch | the same, around one graph replay |
-| the SM clock measured from a stamps kernel before and after the sample | the same: `sm_clock.py` |
+| the sample's work and its two timestamps queued, then the stream released | the same: the replay (the stamps inside it) queued, then the release |
+| GPU time from CUDA events around the launch | DEPARTS (Blake, 2026-12-22): the stamps kernels' timestamps inside the one graph replay, the span of the two ([the stopwatch](#the-stopwatch)) |
+| the SM clock measured from a stamps kernel before and after the sample | the same kernel (`sm_clock.py`), inside the graph, its pair the one the time comes from |
 | a sample under 75% of the card's default SM clock is thrown away | the same: counted as `throttled` |
 | the recovery delay after a throttled sample | the same: 0.05 s, half again past two in a row, at most 0.5 s |
 | stop on relative noise, with a minimum of samples and of time, and a maximum of time | the same (`stdrel`): 10 calls and 0.5 s, 0.5% noise or a stable estimate over 8 rounds, a wall budget of 15 s times the live members |
 | a timeout bounds the blocking kernel | the same, 5 s a sample |
 
-Where this timer differs: a sample is one replay of a captured call, never a launch of one kernel; the headline is the
+Where this timer differs: a sample is one replay of a captured call, never a launch of one kernel, timed by two stamps inside
+the graph, never by CUDA events around it; the headline is the
 median of the samples; the host's time is recorded nowhere; the members of a session are interleaved in rounds.
 
 A MEMBER'S POOLED RECORD holds, over its timed calls in every process: `gpu_ms` (the median), `processes` (each process's
@@ -214,8 +230,8 @@ allowlist's `runs` names a session's program -- [bazel run](../graph/build-graph
 
 THE MEMBERS OF A BUNDLE SHARE ITS PROCESSES (Blake, 2026-12-15, below), so a session contains what one member does to the
 others. Each entry worker reads what a member can do to its process (`fsla_devtools/timing/isolation.py`) and the session
-program judges it (`fsla_devtools/timing/session.py`); EVERY CHECK RUNS OUTSIDE THE STOPWATCH'S WINDOW, which its events
-bound.
+program judges it (`fsla_devtools/timing/session.py`); EVERY CHECK RUNS OUTSIDE THE STOPWATCH'S INTERVAL, which its two
+stamps bound.
 
 - FAULT CONTAINMENT. A member whose set-up, reset or call raises and leaves its process's device context unusable is that
   member's failure, with its error. Unusable is decided by a trivial device operation (a one-element tensor written and
@@ -239,7 +255,7 @@ bound.
   the reads are around the call. Its set-up's eager warm-up calls are read the same way, each one's moved setting written
   back, and a member whose eager call moved one fails at set-up: a replay runs no host code, so the eager calls are where
   a member's code can move a setting.
-- WORK AFTER RETURN. After the stopwatch's end event and its clock stamp have run on the call's stream, a device
+- WORK AFTER RETURN. After the replay has run on the call's stream, a device
   synchronize is timed: the time work the call left on another stream ran past its end. A member whose calls ran the
   device more than `LATE_S` (0.2 ms) past their end on `LATE_CALLS` (3) calls in a row fails with "work running after its
   call returned" -- three in a row, so one call's host stall is no member's failure. Its set-up's eager warm-up calls are
