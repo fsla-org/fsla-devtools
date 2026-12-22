@@ -684,8 +684,8 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
         raise _nothing_set_up(p["session"], records)
     if not clock.within(after, cfg):
         raise Refused(f"CLOCK: the device reads {after} GHz after the session, off the lock at {cfg['ghz']} GHz")
-    semantics = {"session": p["session"], "claim": p["claim"], "rounds": p["rounds"], "reps": p["reps"],
-                 "stopping": p.get("stopping", "fixed"),
+    semantics = {"session": p["session"], "claim": p["claim"], "timer": stopwatch.protocol(), "rounds": p["rounds"],
+                 "reps": p["reps"], "stopping": p.get("stopping", "fixed"),
                  "warmup": p["warmup"], "processes_per_bundle": processes,
                  "clock": LOCKED if cfg is not None else UNLOCKED, "clock_mhz": cfg["mhz"] if cfg else None,
                  "machine": facts, "entries": [_described(e, bundles, cells) for e in entries],

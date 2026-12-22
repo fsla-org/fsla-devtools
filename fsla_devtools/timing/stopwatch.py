@@ -10,11 +10,13 @@ standard"). Its time is the GPU TIME of one replay of the call captured into a C
   copy from pageable host memory, work forked to another stream and never joined, any other capture error -- fails, its
   reason named (`uncapturable`); so does a capture that holds no work. Nothing is ever timed another way. Programmatic
   dependent launch edges are kept by the capture (CUDA 12.3 and later).
-- THE TIMED CALL (`Replay.__call__`): the card's L2 flushed (`flush_l2`), the SM clock's first stamp, a CUDA event, ONE
-  `graph.replay()`, a CUDA event, the second stamp, all on the current stream -- the flush and the stamps outside the two
-  events. The call's time is the events' span: the device's from the replay's start to its end, the gaps between its
-  kernels included. After the window the device is drained and timed (`drained`): work left running elsewhere is the
-  session's to judge (docs/specs/measurement/timing.md#isolation).
+- THE TIMED CALL (`Replay.__call__`): the card's L2 flushed (`flush_l2`), the stream BLOCKED (`blocker`: NVBench's blocking
+  kernel, spinning on a host flag), the SM clock's first stamp, a CUDA event, ONE `graph.replay()`, a CUDA event, the
+  second stamp, all on the current stream, the stream RELEASED (in a `finally`, the device bounding the block by a timeout
+  whose sample is rejected) and synchronized -- the flush and the stamps outside the two events, and no synchronizing call
+  between the block and the release. The call's time is the events' span: the device's from the replay's start to its end,
+  the gaps between its kernels included. After the window the device is drained and timed (`drained`): work left running
+  elsewhere is the session's to judge (docs/specs/measurement/timing.md#isolation).
 - THE BREAKDOWN, only where the session traces (`Replay.traced`): ANOTHER replay, after the timed one and outside its
   window, under CUDA activity tracing (CUPTI through torch's profiler): each kernel's device window placed in that replay's
   own event span [0, span], its latest kernel end at the span's end. The tracing never touches a timed replay, so it adds
@@ -25,9 +27,29 @@ from __future__ import annotations
 import ctypes
 from collections.abc import Callable
 
+from . import blocker as blocking
+
 #: the stopwatch's instrument, as the session records it: every timed call one replay of the captured call, against a
-#: flushed L2
-INSTRUMENT = "cuda_graph_replay+l2_flush"
+#: flushed L2, the stream held by a blocking kernel until the whole window is queued
+INSTRUMENT = "cuda_graph_replay+l2_flush+blocking"
+#: THE TIMING PROTOCOL a stored sample names in its semantics (`timer`, so `fsla_devtools.results.store.key` hashes it):
+#: the timer's version and the cache policy of its calls. A record without `timer` is the LEGACY protocol, read as such.
+TIMER_VERSION = 2
+CACHE = "flushed"
+LEGACY = {"version": 1, "instrument": "cuda_graph_replay+l2_flush", "cache": "flushed"}
+
+
+def protocol() -> dict:
+    """The protocol this stopwatch times under: what a session's semantics record as `timer`."""
+    return {"version": TIMER_VERSION, "instrument": INSTRUMENT, "cache": CACHE}
+
+
+def protocol_of(semantics: dict) -> dict:
+    """The timing protocol a stored record's semantics name; a record that names none (written before the blocking kernel)
+    is the legacy one."""
+    return semantics.get("timer", LEGACY)
+
+
 #: the eager calls of each entry before its capture (the first builds' schedules, a JIT, an autotune and the caches done
 #: outside the graph), and the floor of a session's warm-up replays (`fsla_devtools.timing.session.check_shape`)
 WARMUP_FLOOR = 10
@@ -114,7 +136,8 @@ def launched(events) -> list[tuple[str, float, float]]:
     and the clock reader's own kernel."""
     from . import sm_clock
 
-    return [k for k in kernels(events) if WARM not in k[0] and sm_clock.KERNEL not in k[0]]
+    return [k for k in kernels(events) if WARM not in k[0] and sm_clock.KERNEL not in k[0]
+            and blocking.KERNEL not in k[0]]
 
 
 def profiling():
@@ -212,16 +235,24 @@ class Replay:
 
         from . import sm_clock
 
-        stamps = sm_clock.driver()
+        stamps, blocker = sm_clock.driver(), blocking.driver()
         start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
         torch.cuda.synchronize()
         flush_l2()
-        stamps.stamp(0)
-        start.record()
-        self.graph.replay()
-        end.record()
-        stamps.stamp(1)
+        # the stream held until the whole window is queued; nothing between `block` and `release` synchronizes
+        blocker.block()
+        try:
+            stamps.stamp(0)
+            start.record()
+            self.graph.replay()
+            end.record()
+            stamps.stamp(1)
+        finally:
+            blocker.release()
         after_s = drained()
+        if blocker.timed_out():
+            raise StopwatchError(f"the blocking kernel timed out after {blocking.TIMEOUT_S:g} s before the host released "
+                                 "the stream: the sample is rejected")
         return start.elapsed_time(end), stamps.clock(), after_s
 
     def traced(self) -> tuple[float, list[tuple[str, float, float]]]:

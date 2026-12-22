@@ -41,7 +41,7 @@ import fake_agent
 
 from fsla_devtools import agent, config
 from fsla_devtools.cells import draw_digest
-from fsla_devtools.timing import session
+from fsla_devtools.timing import session, stopwatch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -214,6 +214,17 @@ class Session(SessionCase):
         # a fixed session runs its declared rounds alone
         doc, _semantics, _provenance = self.measure(self.manifest([slow]), run="run-2")
         self.assertEqual((doc["rounds"], doc["stopping"], len(doc["samples"])), (2, "fixed", 6))
+
+    def test_legacy_blocked_and_primed_semantics_have_distinct_keys(self):
+        from fsla_devtools.results import key
+
+        base = {"session": "s", "rounds": 8}
+        legacy = key(base)
+        blocked = key({**base, "timer": stopwatch.protocol()})
+        primed = key({**base, "timer": {**stopwatch.protocol(), "cache": "primed", "primer": "p", "operands": "o"}})
+        self.assertEqual(len({legacy, blocked, primed}), 3)
+        #: a historical record's key is what it was: the record names no timer, and its key recomputes from it
+        self.assertEqual(legacy, key(dict(base)))
 
     def test_two_stopwatches_fail_the_session(self):
         with self.assertRaisesRegex(session.Refused, "one stopwatch"):
@@ -438,6 +449,16 @@ class Rounds(SessionCase):
             rounds.assemble([good, other_entry], self.tmp / "o2")
         with self.assertRaisesRegex(rounds.Disagree, "action 1 .* times 1 rounds from round 2, .* from round 1"):
             rounds.assemble([good, gap], self.tmp / "o3")
+        #: an action timed under the legacy protocol (a record that names no `timer`) beside a blocked one is refused, and
+        #: so is one under another timer version: one session, one timing protocol
+        self.assertEqual(rounds.protocol_of(json.loads((good / "sample.json").read_text())["semantics"]),
+                         stopwatch.protocol())
+        legacy = copy("legacy", edit("sample.json", lambda b: b["semantics"].pop("timer")))
+        newer = copy("newer", edit("sample.json", lambda b: b["semantics"]["timer"].update(version=3)))
+        with self.assertRaisesRegex(rounds.Disagree, "action 1 is timed under another protocol than action 0"):
+            rounds.assemble([good, legacy], self.tmp / "o5")
+        with self.assertRaisesRegex(rounds.Disagree, "action 1 is timed under another protocol than action 0"):
+            rounds.assemble([good, newer], self.tmp / "o6")
         #: another driver on the same card is the same session, and the round names it
         driver = copy("driver", edit("sample.json", lambda b: b["semantics"]["machine"]["devices"][0].update(driver="999")))
         rounds.assemble([good, driver], self.tmp / "o4")

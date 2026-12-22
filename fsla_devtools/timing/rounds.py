@@ -53,6 +53,7 @@ from ..graph.epochs import MARKER
 from ..results.store import run_id
 from ..results.store_step import read, write_sample
 from .session import pooled
+from .stopwatch import protocol_of
 
 #: the session's output in a round's directory, which the session program writes
 OUTPUT = "session.json"
@@ -103,6 +104,11 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
     if None in boxes:
         raise Disagree("the actions are not one box's (every action of a session runs on one box, its affinity): "
                        + ", ".join(f"action {i} on {b or 'no named box'}" for i, b in enumerate(boxes)))
+    protocols = [protocol_of(s["semantics"]) for s in samples]
+    for i, found in enumerate(protocols):
+        if found != protocols[0]:
+            raise Disagree(f"action {i} is timed under another protocol than action 0: {found} against {protocols[0]} (one "
+                           "session, one timing protocol)")
     for i, (s, d) in enumerate(zip(samples, docs, strict=True)):
         if _identity(s) != _identity(samples[0]):
             raise Disagree(f"action {i} is not of the session action 0 is: its label, semantics or checkouts differ")

@@ -99,13 +99,32 @@ class Stamps:
         return 1.9, self.default_ghz
 
 
+class Blocker:
+    """The blocking kernel (`blocker.driver()`), logged: `timed_out` says whether the device released the stream itself."""
+
+    def __init__(self, log):
+        self.log = log
+        self.timeout = False
+
+    def block(self):
+        self.log.append("block")
+
+    def release(self):
+        self.log.append("release")
+
+    def timed_out(self):
+        return self.timeout
+
+
 class Stopwatch(unittest.TestCase):
     def setUp(self):
         self.log = []
-        from fsla_devtools.timing import sm_clock, stopwatch
+        from fsla_devtools.timing import blocker, sm_clock, stopwatch
 
         sm_clock._driver = Stamps(self.log)
         self.addCleanup(setattr, sm_clock, "_driver", None)
+        self.blocker = blocker._blocker = Blocker(self.log)
+        self.addCleanup(setattr, blocker, "_blocker", None)
         #: the captured graph's nodes, which the driver counts: one, unless a test says none
         self.nodes = 1
         self.addCleanup(setattr, stopwatch, "_nodes", stopwatch._nodes)
@@ -154,9 +173,62 @@ class Stopwatch(unittest.TestCase):
         gpu, ghz, after_s = timed()
         self.assertEqual((gpu, ghz), (0.25, (1.9, 1.98)))
         self.assertGreaterEqual(after_s, 0.0)
-        # the L2 flushed first (its buffer twice the L2, made once) and the SM clock's stamps outside the window; the call
-        # itself never runs, its replay does; then the device drained and timed (work after return); nothing traced
-        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "stamp 0", "record", "replay", "record", "stamp 1", "drain"])
+        # the L2 flushed first (its buffer twice the L2, made once), the stream blocked, the SM clock's stamps outside the
+        # window; the call itself never runs, its replay does; the stream released; then the device drained and timed (work
+        # after return); nothing traced
+        self.assertEqual(self.log, ["scrub 100 MiB", "flush", "block", "stamp 0", "record", "replay", "record", "stamp 1",
+                                    "release", "drain"])
+
+    def test_no_synchronizing_call_runs_between_the_block_and_the_release(self):
+        self.use()
+        import torch
+
+        from fsla_devtools.timing import stopwatch
+
+        timed, _ = stopwatch.stopwatch(self.call)
+        del self.log[:]
+        torch.cuda.synchronize = lambda: self.log.append("sync")
+        timed()
+        window = self.log[self.log.index("block"):self.log.index("release")]
+        self.assertNotIn("sync", window)
+        self.assertNotIn("drain", window)
+        self.assertEqual(self.log.count("sync"), 3, "the flush's, the one before it and the drain's, all outside the window")
+
+    def test_the_stream_is_released_when_the_window_raises_and_the_error_is_the_calls(self):
+        self.use()
+        from fsla_devtools.timing import stopwatch
+
+        timed, _ = stopwatch.stopwatch(self.call)
+        del self.log[:]
+        replay = timed.graph.replay
+
+        def breaks():
+            replay()
+            raise RuntimeError("the replay failed")
+
+        timed.graph.replay = breaks
+        with self.assertRaisesRegex(RuntimeError, "the replay failed"):
+            timed()
+        self.assertEqual(self.log[-2:], ["replay", "release"], "released after the failure, nothing after it")
+        self.assertEqual(self.log.count("block"), self.log.count("release"))
+
+    def test_a_sample_whose_blocker_timed_out_is_rejected(self):
+        self.use()
+        from fsla_devtools.timing import stopwatch
+
+        timed, _ = stopwatch.stopwatch(self.call)
+        self.blocker.timeout = True
+        with self.assertRaisesRegex(stopwatch.StopwatchError, "blocking kernel timed out .* the sample is rejected"):
+            timed()
+
+    def test_the_protocol_is_named_by_the_instrument_and_a_record_without_one_is_the_legacy_protocol(self):
+        from fsla_devtools.timing import stopwatch
+
+        self.assertEqual(stopwatch.INSTRUMENT, "cuda_graph_replay+l2_flush+blocking")
+        self.assertEqual(stopwatch.protocol(), {"version": 2, "instrument": stopwatch.INSTRUMENT, "cache": "flushed"})
+        self.assertEqual(stopwatch.protocol_of({"session": "s"}), stopwatch.LEGACY)
+        self.assertEqual(stopwatch.protocol_of({"timer": stopwatch.protocol()}), stopwatch.protocol())
+        self.assertEqual(stopwatch.LEGACY["instrument"], "cuda_graph_replay+l2_flush")
 
     def test_a_call_that_synchronizes_cannot_be_captured_and_fails_named(self):
         self.use()

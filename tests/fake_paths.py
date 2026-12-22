@@ -6,7 +6,6 @@ from __future__ import annotations
 import torch
 
 from fsla_devtools.compare import Cell, Layout
-
 from tests.fake_pair import REFUSAL, STATE, Y
 
 RULES = {"y": Y, "state": STATE}
