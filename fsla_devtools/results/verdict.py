@@ -32,8 +32,9 @@ THE QUERY. The reference is the reader's choice, never the run's. In every store
 `timing_samples`) that timed the reference label's arm on a cell, each other label's member of that arm on that cell is a
 candidate, and the pair is judged within the session. A UNIT is (arm, cell, candidate label, reference label), the
 device both ran on, the code both members ran (each checkout's commit and uncommitted diff), the session target that timed
-them, whether it traced (a diagnostic run is never pooled with a standard one) and its timing protocol (a record that names
-none is read by its own instrument): :func:`classify` reads a unit's sessions oldest first and judges the newest. Runs
+them, the sampling minimums, whether it traced (a diagnostic run is never pooled with a standard one) and its timing
+protocol (a record that names none is read by its own instrument). :func:`classify` reads a unit's sessions oldest
+first and judges the newest. Runs
 that differ only in their adaptive round counts are one unit. A member whose provenance names no commit is not read:
 what code it
 timed is unknown. A pair whose two members price different LEVELS (`kernel`, `op`, `layer`) is refused, alone, and
@@ -221,7 +222,7 @@ def classify(sessions: list[dict]) -> dict:
 
 
 _MEMBERS = """SELECT target, run, utc, member, label, arm, canonical_cell AS cell, level, git_sha, diff_sha256,
-                     device, spread_ms, instrument, trace, timer
+                     device, spread_ms, instrument, trace, timer, sampling
               FROM timing_members WHERE status = 'ok' AND git_sha IS NOT NULL ORDER BY utc, target, run"""
 _SAMPLES = "SELECT target, run, member, round, ms FROM timing_samples"
 
@@ -260,7 +261,8 @@ def verdicts(root: Path | str | None = None, *, reference: str, candidate: str |
             if not c or sorted(c) != sorted(b):
                 continue
             unit = (m["arm"], m["cell"], m["label"], m["level"], m["device"], m["git_sha"], m["diff_sha256"],
-                    base["git_sha"], base["diff_sha256"], m["target"], _trace(m), _protocol(m))
+                    base["git_sha"], base["diff_sha256"], m["target"], _trace(m), _protocol(m),
+                    json.dumps(json.loads(m["sampling"] or "null"), sort_keys=True))
             #: A PAIR IS ONE LEVEL (Blake, 2026-09-15): a kernel's launch and a layer's whole call are different
             #: quantities, so a ratio between them is refused here rather than reported as a comparison
             if m["level"] != base["level"]:
@@ -291,9 +293,9 @@ def _protocol(member: dict) -> str:
 
 
 def _unit_row(unit: tuple, reference: str) -> dict:
-    arm, cell, label, level, device, sha, diff, base_sha, base_diff, target, trace, *_ = unit
+    arm, cell, label, level, device, sha, diff, base_sha, base_diff, target, trace, _timer, sampling = unit
     return {"arm": arm, "cell": cell, "candidate": label, "level": level, "device": device, "git_sha": sha,
-            "target": target, "trace": json.loads(trace),
+            "target": target, "trace": json.loads(trace), "sampling": json.loads(sampling),
             "diff_sha256": diff, "reference": reference, "reference_git_sha": base_sha, "reference_diff_sha256": base_diff}
 
 

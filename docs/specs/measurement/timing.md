@@ -59,15 +59,21 @@ captured in its graph, whose SM 0 block reads the device's nanosecond timer and 
 fell under three quarters of the card's default discarded as THROTTLED, counted on its member (`throttled`), the session
 sleeping NVBench's recovery (0.05 s, half again past two discards in a row, at most 0.5 s); and the session STOPS
 ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds it runs rounds until every member is
-settled -- 10 calls and 0.5 s of measured time, and its noise (the relative standard deviation, Bessel-corrected) at most
-0.5% or its noise estimate stable over its last 8 rounds -- or until the wall time since the timed rounds began reaches 15 s
+settled. Each member needs at least 10 accepted calls and either 500 ms of accepted GPU time or 1,100 accepted calls.
+In both cases its noise (the relative standard deviation, Bessel-corrected) must be at most 0.5% or its noise estimate
+must be stable over its last 8 rounds. Calls count across the member's processes. Warmups and discarded calls do not
+count. The session also stops when the wall time since the timed rounds began reaches 15 s
 times the members still live (checked after the minimum rounds, so one member alone has 15 s and each live member adds 15 s); a split
 session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran and HOW THE TIMED
 ROUNDS ENDED: `exit` is `fixed` (the declared rounds), `settled` (every live member met the criterion) or `timeout` (the
 session's wall budget, 15 s times its live members, passed first; its samples are kept, and a close comparison from a timed-out session is read
 with that), null where no member stayed live; each live member's record holds `accepted_gpu_ms` (the sum of its timed
 `gpu_ms`), `calls` and `settled` (whether it met the criterion at the end). `stopping` names the policy, never the
-outcome. The headline stays
+outcome. The output and stored semantics record the minimums in `sampling` (`min_calls`, `min_gpu_ms` and
+`calls_instead_of_time`), separate from the stopwatch version. This distinguishes the stored keys and verdict
+histories. A split session still runs its declared rounds and reports convergence over the combined samples.
+Actions with different sampling policies cannot be assembled together. Older actions without `sampling` require
+the full time minimum. The headline stays
 the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of the GPU time and the median SM clock beside it in each
 member's pooled record. A member with no accepted sample (every call discarded as throttled) fails, and a session in which no member timed (every member failed, at set up or in a timed call)
 fails, naming the first refusal: its sample is a failure with that refusal as its error. A session in which some members failed stores ok, each failed member with its failure. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
@@ -184,7 +190,7 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
 | the SM clock measured from a stamps kernel before and after the sample | the same kernel (`sm_clock.py`), inside the graph, its pair the one the time comes from |
 | a sample under 75% of the card's default SM clock is thrown away | the same: counted as `throttled` |
 | the recovery delay after a throttled sample | the same: 0.05 s, half again past two in a row, at most 0.5 s |
-| stop on relative noise, with a minimum of samples and of time, and a maximum of time | the same (`stdrel`): 10 calls and 0.5 s, 0.5% noise or a stable estimate over 8 rounds, a wall budget of 15 s times the live members |
+| stop on relative noise, with a minimum of samples and of time, and a maximum of time | Adapted `stdrel` permits 1,100 accepted calls in place of 0.5 s. The 10-call floor, noise test and wall budget still apply. |
 | a timeout bounds the blocking kernel | the same, 5 s a sample |
 
 Where this timer differs: a sample is one replay of a captured call, never a launch of one kernel, timed by two stamps inside

@@ -215,6 +215,24 @@ class Session(SessionCase):
         doc, _semantics, _provenance = self.measure(self.manifest([slow]), run="run-2")
         self.assertEqual((doc["rounds"], doc["stopping"], len(doc["samples"])), (2, "fixed", 6))
 
+    def test_the_call_alternative_counts_accepted_calls_across_processes_and_waits_for_every_member(self):
+        from fsla_devtools.results import key
+
+        fast = self.entry("fast", "clocked", params={"ms": 0.008, "ghz": [2.0] * 499 + [1.0]})
+        slow = self.entry("slow", "fixed", params={"ms": 12.5})
+        manifest = {**self.manifest([slow, fast], processes=2), "reps": 11, "stopping": "stdrel"}
+        doc, semantics, _ = self.measure(manifest)
+        self.assertEqual(doc["sampling"], {"min_calls": 10, "min_gpu_ms": 500, "calls_instead_of_time": 1100})
+        self.assertEqual(semantics["sampling"], doc["sampling"])
+        self.assertNotEqual(key(semantics), key({k: v for k, v in semantics.items() if k != "sampling"}))
+        self.assertEqual(semantics["timer"], stopwatch.protocol())
+        #: One discard per process leaves 1,098 accepted at round 100. Both members run the next round.
+        self.assertEqual((doc["exit"], doc["rounds"]), ("settled", 101))
+        slow_m, fast_m = doc["members"]
+        self.assertEqual((slow_m["calls"], fast_m["calls"], fast_m["throttled"]), (1111, 1109, 2))
+        self.assertTrue(slow_m["settled"] and fast_m["settled"])
+        self.assertAlmostEqual(fast_m["accepted_gpu_ms"], 1109 * 0.008)
+
     def test_a_session_records_how_it_stopped_and_each_member_s_accepted_time(self):
         slow = self.entry("slow", "fixed", params={"ms": 12.5})
         fast = self.entry("fast", "fixed", params={"ms": 0.001})
@@ -365,11 +383,11 @@ class Session(SessionCase):
 
 class Rounds(SessionCase):
     def one_round(self, name: str, entries: list, at: int, host: str = "box-a", processes: int = 2,
-                  box: str | None = "GPU-a", rounds: int = 1, trace: list | None = None) -> Path:
+                  box: str | None = "GPU-a", rounds: int = 1, trace: list | None = None, reps: int = 3) -> Path:
         """An action's sample directory: the session program on a manifest of `rounds` rounds from round `at`, as its
         action runs it."""
         path = f"_main/measure/{name}.session.json"
-        manifest = {**self.manifest(entries, processes=processes), "rounds": rounds, "first_round": at,
+        manifest = {**self.manifest(entries, processes=processes), "rounds": rounds, "reps": reps, "first_round": at,
                     **({"trace": trace} if trace else {})}
         (self.runfiles / path).write_text(json.dumps(manifest))
         out = self.tmp / "rounds" / name
@@ -413,6 +431,27 @@ class Rounds(SessionCase):
             rounds.assemble([plain[0], traced[1]], self.tmp / "o5")
         with self.assertRaisesRegex(rounds.Disagree, "action 1 traces"):
             rounds.assemble([traced[0], plain[1]], self.tmp / "o6")
+
+    def test_split_actions_keep_their_fixed_rounds_and_their_sampling_minimums(self):
+        from fsla_devtools.timing import rounds
+
+        entries = [self.entry("short", "fixed", params={"ms": 0.001})]
+        parts = [self.one_round(f"p{i}", entries, i * 50, processes=1, rounds=50, reps=11) for i in range(2)]
+        result = rounds.assemble(parts, self.tmp / "combined")
+        self.assertEqual((result["exit"], result["rounds"], result["sampling"]["calls_instead_of_time"]), ("fixed", 100, 1100))
+        self.assertTrue(result["members"][0]["settled"])
+        for i, part in enumerate(parts):
+            for name in ("sample.json", "session.json"):
+                path = part / name
+                sample = json.loads(path.read_text())
+                sample.get("semantics", sample).pop("sampling")
+                path.write_text(json.dumps(sample))
+            if i == 0:
+                with self.assertRaisesRegex(rounds.Disagree, "semantics"):
+                    rounds.assemble(parts, self.tmp / "mixed")
+        old = rounds.assemble(parts, self.tmp / "old")
+        self.assertNotIn("sampling", old)
+        self.assertFalse(old["members"][0]["settled"])
 
     def test_the_rounds_assemble_into_one_session_naming_each_round_s_box_clock_and_seed(self):
         from fsla_devtools.timing import rounds
@@ -721,7 +760,17 @@ class Breakdown(unittest.TestCase):
 
 
 class Settled(unittest.TestCase):
-    """NVBench's `stdrel` criterion on a member's times (`session.settled`)."""
+    """The session's adaptive stopping criterion on one member's accepted times."""
+
+    def test_1100_calls_replace_the_time_minimum_only(self):
+        self.assertFalse(session.settled([100.0] * 9, []))
+        self.assertTrue(session.settled([50.0] * 10, []))
+        self.assertFalse(session.settled([0.008] * 1099, []))
+        self.assertTrue(session.settled([0.008] * 1100, []))
+        noisy = [0.008, 0.012] * 550
+        self.assertFalse(session.settled(noisy, []))
+        self.assertFalse(session.settled(noisy, [0.2, 0.3] * 4))
+        self.assertTrue(session.settled(noisy, [0.2] * 8))
 
     def test_the_noise_history_is_each_rounds_cumulative_noise_and_makes_a_stable_sequence_settled(self):
         pattern = [100.0, 101.0, 99.0]

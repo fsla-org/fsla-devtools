@@ -132,6 +132,8 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
         if [m["id"] for m in d["members"]] != [m["id"] for m in first["members"]] or \
                 [(m["owner"], m["cell"]) for m in d["members"]] != [(m["owner"], m["cell"]) for m in first["members"]]:
             raise Disagree(f"action {i}'s members are not action 0's")
+    sampling = samples[0]["semantics"].get("sampling")
+    alternative = sampling["calls_instead_of_time"] if sampling is not None else None
     n, processes = at, first["processes_per_bundle"]
     all_samples = [s for d in docs for s in d["samples"]]
     members = []
@@ -155,7 +157,8 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
             ms = [s for s in all_samples if s["member"] == member["id"]]
             member["pooled"] = pooled(ms, processes)
             times = [x["gpu_ms"] for x in ms]
-            member.update(accepted_gpu_ms=sum(times), calls=len(times), settled=settled(times, noise_history(ms)))
+            member.update(accepted_gpu_ms=sum(times), calls=len(times),
+                          settled=settled(times, noise_history(ms), calls_instead_of_time=alternative))
             member["by_round"] = [pooled([s for s in ms if s["round"] == i], processes) for i in range(n)]
         members.append(member)
     run = run or run_id()
@@ -167,6 +170,8 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
     shares = first["split"].keys()
     session = {key: first[key] for key in ("session", "claim", "instrument", "reps", "warmup", "processes_per_bundle",
                                            "bundles")}
+    if sampling is not None:
+        session["sampling"] = sampling
     session["trace"] = _trace(first)
     session.update(run=run, rounds=n, box=boxes[0], exit="fixed",
                    clock={**first["clock"], "before": first["clock"]["before"], "after": docs[-1]["clock"]["after"]},

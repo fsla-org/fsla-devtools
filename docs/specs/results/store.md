@@ -116,7 +116,9 @@ difference is one a bundle's own processes show -- and a session within its spre
 rule. Anything less is reported as what it is: `flagged_not_confirmed`, `suspicious`, `insufficient_data`,
 `cannot_resolve`, `within_spread` or `no_regression`. `verdicts(root, reference=LABEL)` pairs, in every stored session, each other label's member with the
 reference label's member of the same arm on the same cell; a unit is the arm, the cell, the two labels, the device and
-the code each ran (commit and diff). A member that names no commit is not read; a pair whose members price different
+the code each ran (commit and diff), the session target, trace setting, timing protocol and sampling minimums.
+Runs with different adaptive round counts can share a history. Runs with different sampling minimums have separate
+histories, including older records without `sampling`. A member that names no commit is not read; a pair whose members price different
 LEVELS is refused, alone, as a row of its own, and the rest are judged.
 
 A member the dashboard shows that failed shows its failure, never a median of the samples it kept.

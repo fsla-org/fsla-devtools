@@ -96,16 +96,15 @@ from . import interpreter, sm_clock, stopwatch
 from .pool import EntryWorker, Pool
 from .stopwatch import WARMUP_FLOOR, busy
 
-#: THE STOPPING CRITERION, NVBench's `stdrel` (Blake, 2026-12-06: the harness aligned with NVBench's methodology, its session
-#: stopping adaptively): past its minimum rounds, a session runs rounds until every live member is SETTLED -- at least
-#: `MIN_CALLS` calls and `MIN_TIME_S` of measured time, and its noise (the relative standard deviation of its times,
-#: Bessel-corrected) at most `MAX_NOISE`, or its noise estimate stable (the last `STABLE_WINDOW` rounds' noise varying under
-#: `STABLE_NOISE` of its mean) -- or until `TIMEOUT_S` of timed calls a member has passed. A split session's actions keep
-#: their fixed rounds (`stopping = "fixed"`).
+#: THE STOPPING CRITERION, adapted from NVBench's `stdrel`. After the declared rounds, every live member needs
+#: MIN_CALLS accepted calls and either MIN_TIME_S measured or CALLS_INSTEAD_OF_TIME accepted calls. Its relative
+#: standard deviation must be at most MAX_NOISE or stable over STABLE_WINDOW rounds. The wall budget is TIMEOUT_S
+#: times the number of live members. Split actions keep their fixed rounds.
 STOPPING = ("stdrel", "fixed")
 MAX_NOISE = 0.005
 MIN_CALLS = 10
 MIN_TIME_S = 0.5
+CALLS_INSTEAD_OF_TIME = 1100
 TIMEOUT_S = 15.0
 STABLE_WINDOW = 8
 STABLE_NOISE = 0.05
@@ -489,11 +488,11 @@ def noise_history(samples: list[dict]) -> list[float]:
     return history
 
 
-def settled(times: list[float], history: list[float]) -> bool:
-    """Whether a member's sampling may stop (NVBench's `stdrel`): `MIN_CALLS` calls and `MIN_TIME_S` measured, and its
-    noise at most `MAX_NOISE` or its last `STABLE_WINDOW` noise estimates stable (their relative spread under
-    `STABLE_NOISE`)."""
-    if len(times) < MIN_CALLS or sum(times) / 1000.0 < MIN_TIME_S:
+def settled(times: list[float], history: list[float], *, calls_instead_of_time: int | None = CALLS_INSTEAD_OF_TIME) -> bool:
+    """Only accepted calls count. Older split actions require the full GPU time (no alternative call count).
+    Both paths require low noise or a stable noise estimate."""
+    enough_calls = calls_instead_of_time is not None and len(times) >= calls_instead_of_time
+    if len(times) < MIN_CALLS or (not enough_calls and sum(times) / 1000.0 < MIN_TIME_S):
         return False
     if _noise(times) <= MAX_NOISE:
         return True
@@ -717,7 +716,9 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
         m.update(outcome.get("members", {}).get(m["id"], {}))
     #: the rounds the session ran: its declared ones, or more where it stopped adaptively
     ran = outcome.get("rounds") or p["rounds"]
+    sampling = {"min_calls": MIN_CALLS, "min_gpu_ms": MIN_TIME_S * 1000, "calls_instead_of_time": CALLS_INSTEAD_OF_TIME}
     session = {"session": p["session"], "run": run, "claim": p["claim"], "instrument": instruments[0] if instruments else None,
+               "sampling": sampling,
                "rounds": ran, "reps": p["reps"], "stopping": p.get("stopping", "fixed"), "warmup": p["warmup"],
                "processes_per_bundle": processes,
                "first_round": first_round, "trace": trace, "exit": outcome.get("exit"),
@@ -733,7 +734,7 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
     if not clock.within(after, cfg):
         raise Refused(f"CLOCK: the device reads {after} GHz after the session, off the lock at {cfg['ghz']} GHz")
     semantics = {"session": p["session"], "claim": p["claim"], "timer": stopwatch.protocol(), "rounds": p["rounds"],
-                 "reps": p["reps"], "stopping": p.get("stopping", "fixed"),
+                 "reps": p["reps"], "stopping": p.get("stopping", "fixed"), "sampling": sampling,
                  "warmup": p["warmup"], "processes_per_bundle": processes, "trace": trace,
                  "clock": LOCKED if cfg is not None else UNLOCKED, "clock_mhz": cfg["mhz"] if cfg else None,
                  "machine": facts, "entries": [_described(e, bundles, cells) for e in entries],

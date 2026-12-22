@@ -168,7 +168,7 @@ def plant(root: Path, *, tip_ms: float, master_ms: float = 1.0, tip_sha: str | N
           tip_owner: str = "tip/carry_forward", tip_level: str = "kernel", device: str = "gpu",
           spread: tuple[float | None, float | None] = (None, None), cell: str = "dense",
           target: str = "@fsla//measure:session", trace: list | None = None, timer: dict | None = None,
-          rounds: int = ROUNDS) -> None:
+          rounds: int = ROUNDS, sampling: dict | None = None) -> None:
     """One stored session: tip and master timing `carry_forward` on `dense` with a host drift both share and a per-round
     swing, the attention reference on its own cell, and a tip registration that could not run; `spread` the tip's and
     master's spreads across processes (none: one process a bundle)."""
@@ -196,6 +196,8 @@ def plant(root: Path, *, tip_ms: float, master_ms: float = 1.0, tip_sha: str | N
     with mock.patch.object(store_module, "_uncommitted", lambda _p: None) if tip_sha is None else nullcontext():
         run = f"20260915T{next(RUNS):06d}Z-r"
         semantics = {"executor": "measure", "cells": ["dense", "q"], **({} if timer is None else {"timer": timer})}
+        if sampling is not None:
+            semantics["sampling"] = sampling
         store.put(semantics, output=output,
                   provenance={"run": run, "checkouts": checkouts}, run=run, timing=True)
 
@@ -238,6 +240,15 @@ class VerdictQuery(unittest.TestCase):
         standard = [r for r in verdicts(self.root, reference="master") if not r["trace"] and r["target"].endswith("session")
                     and r["ratio"] < 1.2]
         self.assertEqual([r["n_sessions"] for r in standard], [2])
+
+    def test_the_same_timer_keeps_separate_histories_for_different_sampling_minimums(self):
+        timer = {"version": 3, "cache": "flushed", "instrument": "stamps"}
+        sampling = {"min_calls": 10, "min_gpu_ms": 500, "calls_instead_of_time": 1100}
+        plant(self.root, tip_ms=1.0, timer=timer)
+        plant(self.root, tip_ms=1.0, timer=timer, sampling=sampling)
+        plant(self.root, tip_ms=1.0, timer=timer, sampling=sampling, rounds=11)
+        rows = verdicts(self.root, reference="master")
+        self.assertEqual([(r["sampling"], r["n_sessions"]) for r in rows], [(None, 1), (sampling, 2)])
 
     def test_valid_runs_of_different_adaptive_round_counts_still_pool(self):
         plant(self.root, tip_ms=1.0, rounds=8)
