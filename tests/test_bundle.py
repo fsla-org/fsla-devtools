@@ -65,6 +65,14 @@ def repository(at: Path) -> Path:
     return at
 
 
+class EnvironmentQuery(unittest.TestCase):
+    def test_environment_traverses_the_same_configured_entries_without_expanding_their_labels(self):
+        pattern = "//measure:all + //bench:all"
+        self.assertEqual(bundle.environment_query(pattern),
+                         'kind("py_environment rule", deps(config(kind("_timing_entry rule", '
+                         '//measure:all + //bench:all), target)))')
+
+
 class Paths(unittest.TestCase):
     def test_the_entries_are_read_in_the_target_configuration_once_a_session_s_program_configures_them_again(self):
         """A device_session's program is built for its executor (exec configuration), so its entries appear twice in a

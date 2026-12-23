@@ -235,6 +235,11 @@ def entries_query(pattern: str) -> str:
     return f'config(kind("_timing_entry rule", {pattern}), target)'
 
 
+def environment_query(pattern: str) -> str:
+    """Keep the same configured entry set symbolically. Expanding thousands of labels can exceed MAX_ARG_STRLEN."""
+    return f'kind("py_environment rule", deps({entries_query(pattern)}))'
+
+
 def collect(checkout: Path, packages: list[str], *, own_pins: bool) -> tuple[dict[str, Path], dict[str, str], list[str]]:
     """Build the bundle in its workspace: (every file by its path in the bundle and its source in the build, the
     generated texts, the environment's top-level packages)."""
@@ -279,7 +284,7 @@ def collect(checkout: Path, packages: list[str], *, own_pins: bool) -> tuple[dic
     root = roots.pop()
 
     #: THE ENVIRONMENT: the py_environment whose root the descriptions' mark names, its lock and its source packages
-    deps = f'kind("py_environment rule", deps(set({" ".join(labels)})))'
+    deps = environment_query(pattern)
     found = set()
     for line in _bazel(checkout, "cquery", "--noshow_progress", deps, "--output=starlark",
                        f"--starlark:file={HERE / 'environment.cquery'}", own_pins=own_pins).splitlines():
