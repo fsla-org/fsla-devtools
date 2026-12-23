@@ -42,6 +42,15 @@ class PairedTest(unittest.TestCase):
         self.assertEqual(paired_verdict([0.05, -0.05] * (MIN_ROUNDS // 2))["verdict"], "same")
         self.assertEqual(paired_verdict([-0.05] * MIN_ROUNDS)["verdict"], "b_faster")
 
+    def test_one_large_opposite_difference_cannot_reverse_the_signed_rank_direction(self):
+        pair = session([[20.999, 21.0, 21.001]] * 15 + [[1.999, 2.0, 2.001]], [[19.999, 20.0, 20.001]] * 16)
+        result = classify([pair, pair])
+        slower = result["significance"]
+        faster = paired_verdict([-d for d in pair["diffs_ms"]])
+        self.assertEqual((result["verdict"], slower["verdict"], slower["w_plus"]), ("regression", "b_slower", 120))
+        self.assertEqual((faster["verdict"], faster["w_plus"], faster["p"]), ("b_faster", 16, slower["p"]))
+        self.assertEqual(paired_verdict([1, -1] * 4, alpha=1)["verdict"], "same")
+
     def test_the_round_floor_is_derived_from_alpha_and_is_binding(self):
         self.assertLessEqual(paired_verdict([0.05] * MIN_ROUNDS)["p"], ALPHA)
         short = [0.05] * (MIN_ROUNDS - 1)

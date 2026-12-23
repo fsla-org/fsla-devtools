@@ -20,6 +20,7 @@ it catches beside one that does not.
 from __future__ import annotations
 
 import functools
+import os
 import types
 import unittest
 from unittest import mock
@@ -55,6 +56,36 @@ class Containment(Isolation):
         patcher.start()
         self.addCleanup(patcher.stop)
         return log
+
+    def test_setup_and_drop_leave_no_fixture_or_timer_in_the_worker(self):
+        doc, members = self.run_session([self.entry("capture", "lifetime", params={"fail": "capture"}),
+                                         self.entry("build", "lifetime", params={"fail": "build"}),
+                                         self.entry("rejected", "lifetime", binds=("os",)),
+                                         self.entry("next", "lifetime")])
+        self.assertIn("capture failed", members["//measure:capture"]["error"])
+        self.assertIn("build failed", members["//measure:build"]["error"])
+        self.assertIn("outside", members["//measure:rejected"]["error"])
+        self.assertEqual(members["//measure:next"]["status"], "ok")
+        self.assertEqual(doc["restarts"], [])
+
+    def test_a_call_leaves_no_fixture_or_timer_after_drop(self):
+        workers = pool.Pool()
+        self.addCleanup(workers.close)
+        entry = session._read(self.runfiles, self.entry("life", "lifetime"))
+        (member,) = session._members([entry], self.runfiles, workers, "run", {}, 1)
+        (worker,) = member.workers
+        for ident in ("a", "b"):
+            self.assertIn("ready", worker.ask({"op": "setup", "id": ident, **member.setup}, "setup"))
+            self.assertIn("gpu_ms", worker.ask({"op": "call", "id": ident}, "call"))
+            self.assertIn("dropped", worker.ask({"op": "drop", "id": ident}, "drop"))
+
+    def test_a_later_replica_failure_drops_the_first_before_the_next_setup(self):
+        log = self.logged()
+        with mock.patch.dict(os.environ, FAKE_BIAS_DIR=str(self.tmp)):
+            self.run_session([self.entry("once", "once"), self.entry("pid", "pid")], processes_per_bundle=2)
+        self.assertEqual([(op, ident) for op, ident, _, _ in log if op in ("setup", "drop")][:4],
+                         [("setup", "run-1:0:0"), ("setup", "run-1:0:1"), ("drop", "run-1:0:0"),
+                          ("setup", "run-1:1:0")])
 
     def test_a_member_that_leaves_its_context_unusable_in_a_call_fails_and_its_process_restarts(self):
         log = self.logged()

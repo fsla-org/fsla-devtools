@@ -432,6 +432,27 @@ class Rounds(SessionCase):
         with self.assertRaisesRegex(rounds.Disagree, "action 1 traces"):
             rounds.assemble([traced[0], plain[1]], self.tmp / "o6")
 
+    def test_live_and_assembled_histories_start_at_the_first_sampled_round(self):
+        from fsla_devtools.timing import rounds
+
+        entries = [self.entry("noisy", "alternating")]
+        parts = [self.one_round(f"p{i}", entries, i * 4, processes=1, rounds=4, reps=11) for i in range(2)]
+        combined = rounds.assemble(parts, self.tmp / "combined")
+        self.assertTrue(combined["members"][0]["settled"])
+        for mode in ("fixed", "stdrel"):
+            doc, _, _ = self.measure({**self.manifest(entries), "rounds": 8, "reps": 11, "stopping": mode}, run=mode)
+            self.assertEqual((doc["rounds"], doc["members"][0]["settled"]), (8, True))
+            self.assertEqual(session.noise_history(doc["samples"]), session.noise_history(combined["samples"]))
+
+    def test_a_round_with_only_discarded_calls_does_not_advance_stability(self):
+        # Ten warmups and three rounds before the fourth round's eleven throttled calls.
+        entries = [self.entry("noisy", "alternating", params={"discard": list(range(44, 55))})]
+        for mode, count in (("fixed", 8), ("stdrel", 9)):
+            with mock.patch.object(session, "RECOVERY_S", 0.0):
+                doc, _, _ = self.measure({**self.manifest(entries), "rounds": 8, "reps": 11, "stopping": mode}, run=mode)
+            self.assertEqual((doc["rounds"], doc["members"][0]["settled"]), (count, mode == "stdrel"))
+            self.assertEqual(len(session.noise_history(doc["samples"])), count - 1)
+
     def test_split_actions_keep_their_fixed_rounds_and_their_sampling_minimums(self):
         from fsla_devtools.timing import rounds
 

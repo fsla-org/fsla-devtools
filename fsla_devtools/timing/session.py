@@ -195,10 +195,25 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
     late: dict[str, int] = {}
     grown: dict[str, list[int]] = {}
 
-    def fail(member: Member, error: str) -> None:
+    def drop(member: Member, process: int) -> None:
+        if member.workers[process].alive:
+            try:
+                member.workers[process].ask({"op": "drop", "id": member.at(process)}, "drop")
+            except RuntimeError as e:
+                #: a drop fails on a fault a call left behind (a device error is sticky): the members' own errors name it
+                failed = [f"{m.record['id']} ({m.record.get('owner')}): {m.record.get('error')}"
+                          for m in members if m.record.get("error")]
+                raise RuntimeError(f"{e}\nthe members' errors before it:\n" + ("\n".join(failed) or "none")) from e
+
+    def fail(member: Member, error: str, poisoned: int | None = None) -> None:
         member.record.update(status="failed", error=error)
         if member in live:
             live.remove(member)
+        for m, process in list(set_up):
+            if m is member:
+                set_up.remove((m, process))
+                if process != poisoned:
+                    drop(m, process)
 
     def establish(member: Member, process: int) -> dict | None:
         """`member` set up in its `process`: the worker's ready reply, or None where it failed there (recorded)."""
@@ -212,7 +227,7 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
         if worker.generation:
             where = f"in process {process} after its restart {worker.generation}: "
         if "failed" in reply:
-            fail(member, where + portable(reply["failed"]))
+            fail(member, where + portable(reply["failed"]), process if reply.get("poisoned") else None)
             if reply.get("poisoned"):
                 restart(member, process, reply["poisoned"])
             return None
@@ -291,7 +306,7 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
         split["checks"] += checks_s
         if "failed" in reply:
             split[share] += took
-            fail(member, portable(reply["failed"]))
+            fail(member, portable(reply["failed"]), process if reply.get("poisoned") else None)
             if reply.get("poisoned"):
                 restart(member, process, reply["poisoned"])
             return None
@@ -301,7 +316,8 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
         split[share] += took - reset_s - checks_s
         if reply.get("state"):
             fail(member, "its call changed process-wide state: " + "; ".join(
-                f"{c['setting']} {c['before']} -> {c['after']}" for c in reply["state"]))
+                f"{c['setting']} {c['before']} -> {c['after']}" for c in reply["state"]),
+                 process if reply.get("unrestored") else None)
             if reply.get("unrestored"):
                 restart(member, process, "settings its call changed could not be written back: " +
                         ", ".join(reply["unrestored"]))
@@ -397,12 +413,13 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
             raise ValueError(f"a session stops by one of {STOPPING}, not {stopping!r}")
         stage["phase"] = "timed"
         rng, samples = random.Random(seed), []
-        noise: dict[str, list[float]] = {m.record["id"]: [] for m in live}
+        histories = {m.record["id"]: _History() for m in live}
         began, rnd = time.perf_counter(), first_round
         left = "fixed"
         executed = 0
         while live:
             stage["round"] = rnd
+            accepted: dict[str, list[float]] = {}
             for rep in range(reps):
                 for position, member in enumerate(rng.sample(live, len(live))):
                     if member not in live:
@@ -416,24 +433,24 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
                         if took[3] is not None:
                             sample.update(traced_ms=took[2], kernels=took[3])
                         samples.append(sample)
+                        accepted.setdefault(sample["member"], []).append(sample["gpu_ms"])
             round_end(rnd)
+            for ident, times in accepted.items():
+                histories[ident].add_round(times)
             rnd += 1
             executed = rnd - first_round
             if rnd - first_round < rounds:
                 continue
             if stopping == "fixed":
                 break
-            for m in live:
-                noise[m.record["id"]].append(_noise(_times([s for s in samples if s["member"] == m.record["id"]])))
-            if all(settled(_times([s for s in samples if s["member"] == m.record["id"]]), noise[m.record["id"]])
-                   for m in live):
+            if all(histories[m.record["id"]].settled() for m in live):
                 left = "settled"
                 break
             if time.perf_counter() - began >= TIMEOUT_S * len(live):
                 left = "timeout"
                 break
         for m in list(live):
-            if not any(s["member"] == m.record["id"] for s in samples):
+            if not histories[m.record["id"]].times:
                 fail(m, f"no accepted sample: every one of its {executed} rounds' calls was discarded"
                         f" (throttled {m.record.get('throttled', 0)} times)")
         if outcome is not None:
@@ -441,30 +458,18 @@ def interleave(members: list[Member], *, rounds: int, reps: int, warmup: int, se
             outcome["rounds"] = executed
             outcome["members"] = {}
             for m in live:
-                times = _times([s for s in samples if s["member"] == m.record["id"]])
+                history = histories[m.record["id"]]
                 outcome["members"][m.record["id"]] = {
-                    "accepted_gpu_ms": sum(times), "calls": len(times),
-                    "settled": settled(times, noise[m.record["id"]])}
+                    "accepted_gpu_ms": sum(history.times), "calls": len(history.times),
+                    "settled": history.settled()}
     finally:
         for member, process in set_up:
-            if member.workers[process].alive:
-                try:
-                    member.workers[process].ask({"op": "drop", "id": member.at(process)}, "drop")
-                except RuntimeError as e:
-                    #: a drop fails on a fault a call left behind (a device error is sticky): the members' own errors name it
-                    failed = [f"{m.record['id']} ({m.record.get('owner')}): {m.record.get('error')}"
-                              for m in members if m.record.get("error")]
-                    raise RuntimeError(f"{e}\nthe members' errors before it:\n" + ("\n".join(failed) or "none")) from e
+            drop(member, process)
     for member in members:
         if member.record.get("status") == "ok":
             member.record["pooled"] = pooled([s for s in samples if s["member"] == member.record["id"]],
                                              len(member.workers))
     return samples, instruments
-
-
-def _times(samples: list[dict]) -> list[float]:
-    """A member's measured times, ms: its replays' GPU times."""
-    return [s["gpu_ms"] for s in samples]
 
 
 def _noise(times: list[float]) -> float:
@@ -474,18 +479,31 @@ def _noise(times: list[float]) -> float:
     return statistics.stdev(times) / statistics.mean(times)
 
 
+class _History:
+    """One cumulative noise estimate per round with accepted calls, from the first such round."""
+
+    def __init__(self):
+        self.times: list[float] = []
+        self.noise: list[float] = []
+
+    def add_round(self, times: list[float]) -> None:
+        if times:
+            self.times.extend(times)
+            self.noise.append(_noise(self.times))
+
+    def settled(self) -> bool:
+        return settled(self.times, self.noise)
+
+
 def noise_history(samples: list[dict]) -> list[float]:
-    """A member's cumulative noise after each round it has samples in, in round order: what `interleave` appends a round
-    past its minimum, rebuilt from the samples (`settled`'s stability branch reads it)."""
+    """Rebuild the same history as a live session from a member's accepted samples."""
     by_round: dict[int, list[float]] = {}
     for s in samples:
         by_round.setdefault(s["round"], []).append(s["gpu_ms"])
-    seen: list[float] = []
-    history = []
+    history = _History()
     for rnd in sorted(by_round):
-        seen += by_round[rnd]
-        history.append(_noise(seen))
-    return history
+        history.add_round(by_round[rnd])
+    return history.noise
 
 
 def settled(times: list[float], history: list[float], *, calls_instead_of_time: int | None = CALLS_INSTEAD_OF_TIME) -> bool:

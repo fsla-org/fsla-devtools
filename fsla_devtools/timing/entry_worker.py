@@ -56,6 +56,7 @@ import os
 import sys
 import time
 import traceback
+from dataclasses import dataclass
 
 from ..cells import draw_digest
 from . import isolation, stopwatch
@@ -164,20 +165,31 @@ def _failed() -> dict:
     return reply
 
 
-def _call(ident: str, timed, call, called: set, inputs: isolation.Inputs, learn: bool, trace: bool = False) -> dict:
+@dataclass
+class _Member:
+    """The resources registered and removed together in one worker."""
+
+    timed: object
+    call: object
+    inputs: isolation.Inputs
+    called: bool = False
+
+
+def _call(member: _Member, learn: bool, trace: bool = False) -> dict:
     """One call of a member, its reset before it where a call has run since its set-up, and the checks around both; where
     asked to `trace`, the breakdown's replay after them (its own reset before it)."""
+    timed, call, inputs = member.timed, member.call, member.inputs
     checks = 0.0
     began = time.perf_counter()
     before = isolation.footprint()
     digested = inputs.digests() if learn and inputs.storages else None
     checks += time.perf_counter() - began
     reset_s = 0.0
-    if timed.reset and ident in called:
+    if timed.reset and member.called:
         began = time.perf_counter()
         timed.reset()
         reset_s = time.perf_counter() - began
-    called.add(ident)
+    member.called = True
     began = time.perf_counter()
     if digested is not None:
         reset_digests = inputs.digests()
@@ -208,15 +220,27 @@ def _call(ident: str, timed, call, called: set, inputs: isolation.Inputs, learn:
     return reply
 
 
+def _setup(request, live: dict[str, _Member]) -> dict:
+    """Build in a short-lived frame. Only a fully prepared member passes to the worker's registry."""
+    ident = request["id"]
+    timed = load(request["executor"])(_cell(request["cell"]), request["params"])
+    warm, around = _warm_reads()
+    call, instrument = _timer(timed, around)
+    #: return the build's temporary blocks to the device before digesting the live inputs
+    _release()
+    tracked = isolation.Inputs(timed)
+    ready = {"built": timed.built, "instrument": instrument,
+             "protocol": {**stopwatch.protocol(), "instrument": instrument},
+             "draw": draw_digest(), "loaded": _loaded(request.get("binds", ())), "warm": warm}
+    live[ident] = _Member(timed, call, tracked)
+    return {"ready": ready}
+
+
 def serve() -> None:
     replies = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    live: dict[str, tuple[object, object]] = {}
-    #: each member's inputs, digested at its set-up (`isolation.Inputs`)
-    inputs: dict[str, isolation.Inputs] = {}
-    #: the members a call has run on since their set-up: the ones whose next call follows a reset
-    called: set[str] = set()
+    live: dict[str, _Member] = {}
     for line in sys.stdin:
         request = json.loads(line)
         op = request["op"]
@@ -232,13 +256,7 @@ def serve() -> None:
                 reply = {"unusable": why} if why else {"healthy": True}
             elif op == "setup":
                 try:
-                    timed = load(request["executor"])(_cell(request["cell"]), request["params"])
-                    warm, around = _warm_reads()
-                    call, instrument = _timer(timed, around)
-                    #: the build's own blocks back to the device (a cell drawn in fp64 is gigabytes the entry never
-                    #: reads again): a session holds every member set up at once, and only what each keeps is live
-                    _release()
-                    inputs[request["id"]] = isolation.Inputs(timed)
+                    reply = _setup(request, live)
                 except Moved as moved:
                     reply = {"failed": str(moved)}
                     if moved.unrestored:
@@ -246,29 +264,21 @@ def serve() -> None:
                                              ", ".join(moved.unrestored))
                 except Exception:  # noqa: BLE001 -- the entry's domain failure
                     reply = _failed()
-                else:
-                    live[request["id"]] = (timed, call)
-                    called.discard(request["id"])
-                    reply = {"ready": {"built": timed.built, "instrument": instrument,
-                                       "protocol": {**stopwatch.protocol(), "instrument": instrument},
-                                       "draw": draw_digest(),
-                                       "loaded": _loaded(request.get("binds", ())), "warm": warm}}
+                if "failed" in reply and "poisoned" not in reply:
+                    #: the exception and its traceback have left scope, including any captured fixture
+                    _release()
             elif op == "call":
-                timed, call = live[request["id"]]
                 try:
-                    reply = _call(request["id"], timed, call, called, inputs[request["id"]], request.get("learn", False),
-                                  request.get("trace", False))
+                    reply = _call(live[request["id"]], request.get("learn", False), request.get("trace", False))
                 except Exception:  # noqa: BLE001 -- the entry's domain failure: this entry stops, the session goes on
                     reply = _failed()
             elif op == "inputs":
                 began = time.perf_counter()
-                changed = {ident: inputs[ident].changed() for ident in request["ids"] if ident in inputs}
+                changed = {ident: live[ident].inputs.changed() for ident in request["ids"] if ident in live}
                 reply = {"changed": {ident: names for ident, names in changed.items() if names},
                          "checks_s": time.perf_counter() - began}
             elif op == "drop":
                 live.pop(request["id"], None)
-                inputs.pop(request["id"], None)
-                called.discard(request["id"])
                 _release()
                 reply = {"dropped": True}
             elif op == "memory":

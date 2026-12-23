@@ -144,7 +144,8 @@ def paired_verdict(diffs: list[float], *, alpha: float = ALPHA) -> dict:
                 "reason": f"{len(ranks)} non-zero differences of {len(diffs)} rounds < MIN_ROUNDS={MIN_ROUNDS}"}
     exact = len(ranks) <= EXACT_MAX_N
     p = _exact_two_sided_p(w_plus, ranks) if exact else _normal_two_sided_p(w_plus, ranks)
-    verdict = "same" if p > alpha else ("b_slower" if sum(diffs) > 0 else "b_faster")
+    center = sum(ranks) / 2
+    verdict = "same" if p > alpha or w_plus == center else ("b_slower" if w_plus > center else "b_faster")
     return {"verdict": verdict, "p": p, "n": len(ranks), "w_plus": w_plus, "exact": exact}
 
 

@@ -108,7 +108,8 @@ fire: the session's median ratio is above one plus three sigmas of its per-round
 interquartile range, never below what the stopwatch resolves, never a flat percentage); an exact Wilcoxon signed-rank
 test over its per-round differences (alpha 0.01, at least 8 non-zero differences, the floor the alpha itself sets: a tied
 round is dropped, so fewer is `insufficient_data`, never `same`) says the candidate is slower; and the violation
-persists, a trailing run of at least two sessions over their own limits. Where neither arm shows the stopwatch's
+persists, a trailing run of at least two sessions over their own limits. Direction follows the signed ranks. A
+significant W+ above half the total rank means slower, below means faster, and equality gives no direction. Where neither arm shows the stopwatch's
 resolution (each arm's calls on one value), the gap between the arms is the only floor and the pair is `cannot_resolve`.
 A pair whose medians differ by no more than the larger of its two members' spreads across the processes of their bundles
 (the record's `spread_ms`, a session at two processes a bundle or more) is `within_spread` and never judged -- that

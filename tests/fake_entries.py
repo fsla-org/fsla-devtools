@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import time
+import weakref
 
 from fsla_devtools.timing import Timed, isolation, stopwatch
 
@@ -45,7 +46,10 @@ class _Fake:
 
 
 def _fake_stopwatch(launch, reset=None, around=None):
-    return _Fake(launch, around), _instrument[0]
+    timer = _Fake(launch, around)
+    if launch in _resources:
+        _resources.add(timer)
+    return timer, _instrument[0]
 
 
 stopwatch.stopwatch = _fake_stopwatch
@@ -82,6 +86,36 @@ def timed(launch, instrument: str | None = None, warm: int = 0, **fields) -> Tim
 def both(ms: float) -> tuple[float]:
     """A call's time, the stopwatch's: its GPU time, ms (no SM clock read, no drain)."""
     return (ms,)
+
+
+_resources = weakref.WeakSet()
+
+
+def lifetime(cell, params) -> Timed:
+    """Observe the previous member's fixture and stopwatch as soon as the next builder runs."""
+    if _resources:
+        raise RuntimeError("a previous member is still reachable")
+    if params.get("fail") == "build":
+        raise RuntimeError("build failed")
+
+    def launch():
+        if params.get("fail") == "capture":
+            raise RuntimeError("capture failed")
+        return both(1.0)
+
+    _resources.add(launch)
+    return timed(launch, warm=1)
+
+
+def alternating(cell, params) -> Timed:
+    count = 0
+
+    def call():
+        nonlocal count
+        count += 1
+        return (40.0 if count % 2 else 60.0), (1.0 if count in params.get("discard", ()) else 2.0, 2.0)
+
+    return timed(call)
 
 
 def fixed(cell, params) -> Timed:

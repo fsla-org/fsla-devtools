@@ -61,7 +61,8 @@ sleeping NVBench's recovery (0.05 s, half again past two discards in a row, at m
 ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds it runs rounds until every member is
 settled. Each member needs at least 10 accepted calls and either 500 ms of accepted GPU time or 1,100 accepted calls.
 In both cases its noise (the relative standard deviation, Bessel-corrected) must be at most 0.5% or its noise estimate
-must be stable over its last 8 rounds. Calls count across the member's processes. Warmups and discarded calls do not
+must be stable over its last 8 rounds with accepted calls. Fixed and adaptive sessions and split assembly all
+record cumulative noise from the first round with accepted calls, skipping rounds with none. Calls count across the member's processes. Warmups and discarded calls do not
 count. The session also stops when the wall time since the timed rounds began reaches 15 s
 times the members still live (checked after the minimum rounds, so one member alone has 15 s and each live member adds 15 s); a split
 session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran and HOW THE TIMED
@@ -233,6 +234,10 @@ it reads a one-member session. Nothing is stored from it: the stored record is t
 allowlist's `runs` names a session's program -- [bazel run](../graph/build-graph.md#bazel-run).)
 
 ### <a id="isolation"></a>The members kept apart
+
+A benchmark member owns its resources from successful registration until removal. Failed construction must leave no
+member-owned resources reachable from the worker. A rejected member is removed immediately from every healthy replica.
+A process with an unusable context is restarted.
 
 THE MEMBERS OF A BUNDLE SHARE ITS PROCESSES (Blake, 2026-12-15, below), so a session contains what one member does to the
 others. Each entry worker reads what a member can do to its process (`fsla_devtools/timing/isolation.py`) and the session
