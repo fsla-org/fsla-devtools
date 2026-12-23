@@ -332,7 +332,7 @@ class PairedInputs(unittest.TestCase):
 
     def test_every_dense_layer_cell_of_the_sweep_has_a_partner_of_its_seed(self):
         pairs = self.pairs("layer", "layer", "softmax-", "entmax1.5-")
-        self.assertEqual(sorted(d.seed for d, _ in pairs), [7401, 7410, 7412, 7414])
+        self.assertEqual(sorted(d.seed for d, _ in pairs), [7401, 7410, 7412, 7414, 7430])
         for dense, alt in pairs:
             self.assertEqual((dense.routing.topology, dense.group, dense.H, dense.hidden, dense.dv, dense.gain),
                              (alt.routing.topology, alt.group, alt.H, alt.hidden, alt.dv, alt.gain))
@@ -361,6 +361,15 @@ class PairedInputs(unittest.TestCase):
                 self.assertTrue(torch.equal(a.entry, b.entry), dense.name)
             #: the routing is what differs
             self.assertFalse(all(torch.equal(x, y) for x, y in zip(a.write, b.write, strict=True)), dense.name)
+
+    def test_populated_decode_pairs_differ_only_in_routing_and_note(self):
+        for tokens in (4096, 16384, 65536, 262144, 1048576):
+            dense, alt = (build(central().cells[f"layer-{kind}-16x16x16x16-T{tokens}-q4-h4-g4-dec1-s7430"])
+                          for kind in ("dense-softmax", "alt-entmax1.5"))
+            self.assertEqual(dataclasses.replace(dense, routing=alt.routing, note=alt.note), alt)
+            self.assertEqual(dense.routing.topology, alt.routing.topology)
+            self.assertEqual(dense.routing.write, ("softmax",) * 4)
+            self.assertEqual(dense.routing.read, (dense.routing.write,) * 4)
 
     def test_the_sweeps_dense_decode_cell_is_its_alternating_partners_seed(self):
         dense, alt = (build(central().cells[f"decode-{kind}-16x16x16x16-q4-carried-h4-s7433"])
