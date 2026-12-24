@@ -137,3 +137,28 @@ def syncs(cell, params) -> Timed:
         y.mul_(1.0)
 
     return Timed(launch=launch, built={})
+
+
+def memory_sample(cell, params) -> Timed:
+    """One MiB retained, a two MiB temporary and one MiB output. Reset alone needs eight MiB."""
+    from fsla_devtools.timing.memory import inventory
+
+    unit = 1 << 18
+    x = torch.ones(unit, device="cuda")
+    held = []
+
+    def reset():
+        torch.empty(8 * unit, device="cuda").zero_()
+        x.fill_(1)
+
+    def launch():
+        scratch = torch.empty(2 * unit, device="cuda")
+        scratch[:unit].copy_(x)
+        output = scratch[:unit].clone()
+        if params.get("retain"):
+            held.append(output)
+        return output
+
+    return Timed(launch=launch, reset=reset, built={"pid": os.getpid(),
+                 "inventory": inventory(inputs=x[:1], workspace=x.view(-1), parameters=())},
+                 outside_allocator=lambda: 8192)

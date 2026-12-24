@@ -223,7 +223,8 @@ class Replay:
     those same tensors in place."""
 
     def __init__(self, launch: Callable[[], object], reset: Callable[[], None] | None = None,
-                 around: Callable[[Callable[[], object]], object] | None = None):
+                 around: Callable[[Callable[[], object]], object] | None = None, *,
+                 before_capture: Callable[[], None] | None = None):
         import torch
 
         from . import sm_clock
@@ -238,6 +239,8 @@ class Replay:
         torch.cuda.synchronize()
         #: the stamps' module and output, made before the capture and held (by `sm_clock`) at one address for the graph's life
         self.stamps = sm_clock.driver()
+        if before_capture is not None:
+            before_capture()
         graph = torch.cuda.CUDAGraph(keep_graph=True)
         try:
             with torch.cuda.graph(graph):

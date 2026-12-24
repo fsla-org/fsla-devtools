@@ -100,10 +100,32 @@ bundles' members no larger than that spread ([the verdict](../results/store.md#t
 session it guards. The bench compares at 2 and more; a session whose rows are one bundle's (a lab experiment's) at the
 default 1. The record also splits its own wall time (`split`: the workers' starts, the set-ups, the warm-up, the timed
 calls, the resets, the [checks of the members kept apart](#isolation)), so a session's cost is read from the record, and a reset restores only what a call changed
-(`fsla_devtools.timing.Timed`). THE MEMORY PASS is `device_session(memory = True, calls = N)`: each member alone, the
-caching allocator's peak over its calls (each after the reset of the call before; the launch itself, eager, never a
-graph's pool), what stayed allocated and what it
-holds outside the allocator, stored at its own label.
+(`fsla_devtools.timing.Timed`). The separate memory pass uses
+`device_session(memory = True, calls = N)` and stores one versioned row per member and cell at its own label.
+
+### Memory protocol
+
+`cuda_allocator_v2` starts a fresh worker for every member and cell. The entry uses the same executor,
+parameters, bundle and launch as timing. Its optional `built.inventory` contains byte counts only. Group
+tensor views by device and backing storage. Charge the whole storage to its first declared category,
+list aliases and record the logical bytes of the views separately. Unreported categories remain unknown.
+
+The worker records CUDA allocator setup peaks from a clean baseline. After eager warmup, each sample restores
+entry state, synchronizes, releases unused cache and resets peak counters. Record allocated and reserved
+bytes before launch, at peak, with the return value live and after dropping it. Incremental peak is the
+largest per-call difference between allocated peak and that call's baseline. Drift compares the last release
+with the first baseline. A returned view can share an input, so never deduct its size from the peak.
+
+Graph capture uses the stopwatch's warmup, reset, stamps and instantiation. The prepared baseline is after
+stamp initialization. Record capture high water, post-capture allocated and reserved deltas, replay-only
+samples and storage after graph release. The reservation delta includes graph-pool blocks even when live
+allocated bytes fall back to baseline. Replay omits timing reads, cache flushing and the blocking kernel.
+A capture or replay failure has its own status and phase, leaving valid eager measurements intact.
+The teardown residual includes any process caches and instrumentation still live before the worker exits.
+
+The counters measure PyTorch allocator activity. Record the backend, torch and CUDA versions, device and
+any externally reported storage. Allocator peaks include live fixtures. They cannot establish total device
+usage or an exact temporary-only peak. Read the raw samples beside the declared inventory and the model.
 
 <a id="the-stopwatch"></a><a id="stopwatches"></a>THE STOPWATCH (`fsla_devtools/timing/stopwatch.py`; Blake, 2026-12-15:
 "We should be using gpu time obviously, graph capture is the standard"): every entry, kernel or op, is timed one way, with

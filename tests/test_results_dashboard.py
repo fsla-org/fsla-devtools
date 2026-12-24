@@ -11,7 +11,7 @@ from pathlib import Path
 from test_results_index import isolate_cache
 from test_verdict import plant
 
-from fsla_devtools.results import Store
+from fsla_devtools.results import Store, index
 from fsla_devtools.results.dashboard import render
 
 
@@ -26,11 +26,16 @@ class Dashboard(unittest.TestCase):
         plant(self.root, tip_ms=1.5)
         rows = [{"owner": "tip/carry_forward", "cell": "dense", "status": "ok", "calls": 5,
                  "peak_allocated_bytes": 17_600_000, "peak_reserved_bytes": 52_400_000, "allocated_after_bytes": 1,
-                 "allocated_before_build_bytes": 1, "outside_allocator_bytes": 2_100_000, "built": {"device": "gpu"}}]
+                 "allocated_before_build_bytes": 1, "outside_allocator_bytes": 2_100_000,
+                 "incremental_peak_bytes": 1234, "graph_status": "ok", "capture": {"live": {"reserved": 7000}},
+                 "built": {"device": "gpu"}}]
         run = Store("@fsla//measure:session", self.root).samples()[0]["run"]
         Store("@fsla//measure:memory", self.root).put({"executor": "memory"}, output={"run": run, "rows": rows},
                                                       provenance={"run": run, "checkouts": {"tip": {"git_sha": "a"}}},
                                                       run=run)
+        _, measured = index.query("SELECT incremental_peak_bytes, graph_status, capture_live_reserved_bytes "
+                                  "FROM memory_rows", (), root=self.root)
+        self.assertEqual([tuple(row) for row in measured], [(1234, "ok", 7000)])
         page = render(self.root, reference="master")
         self.assertIn("<h2>session/G/carry_forward+flash</h2>", page)
         self.assertIn(">1.500<", page)

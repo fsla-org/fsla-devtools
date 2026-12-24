@@ -131,31 +131,6 @@ def _warm_reads() -> tuple[dict, object]:
     return warm, around
 
 
-def _memory(timed, calls: int, before: int) -> dict:
-    import torch
-
-    #: the call itself, eager: the memory pass reads what the entry's call allocates, never a graph's pool
-    call = timed.launch
-
-    #: the first call sees the set-up itself; every later call follows one, so its reset restores what that one changed
-    call()
-    torch.cuda.synchronize()
-    #: THE LAUNCH'S RESERVATION, NOT THE DRAW'S: the caching allocator keeps every block the entry's build touched
-    #: (a cell drawn in fp64 on the device is gigabytes it never needs again), and a reset alone starts the peak at
-    #: that high-water. Releasing the cache first makes `peak_reserved` what the calls themselves reserve.
-    torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats()
-    for _ in range(calls):
-        if timed.reset:
-            timed.reset()
-        call()
-    torch.cuda.synchronize()
-    return {"peak_allocated_bytes": torch.cuda.max_memory_allocated(), "peak_reserved_bytes": torch.cuda.max_memory_reserved(),
-            "allocated_after_bytes": torch.cuda.memory_allocated(), "allocated_before_build_bytes": before,
-            "outside_allocator_bytes": int(timed.outside_allocator()) if timed.outside_allocator else 0,
-            "calls": calls, "built": timed.built}
-
-
 def _failed() -> dict:
     """A member's failure, with the device check after it: `poisoned` names why the context is unusable, where it is."""
     reply = {"failed": traceback.format_exc()[-3000:]}
@@ -282,18 +257,12 @@ def serve() -> None:
                 _release()
                 reply = {"dropped": True}
             elif op == "memory":
-                import torch
+                from .memory import measure
 
-                _release()
-                before = torch.cuda.memory_allocated()
-                try:
-                    timed = load(request["executor"])(_cell(request["cell"]), request["params"])
-                    reply = {"memory": _memory(timed, request["calls"], before)}
-                except Exception:  # noqa: BLE001 -- the entry's domain failure
-                    reply = {"failed": traceback.format_exc()[-3000:]}
-                finally:
-                    timed = None
-                    _release()
+                def build(data=request):
+                    return load(data["executor"])(_cell(data["cell"]), data["params"])
+
+                reply = {"memory": measure(build, request["calls"])}
             elif op == "reps":
                 from .reps import run_reps
 

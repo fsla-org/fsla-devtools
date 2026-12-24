@@ -17,6 +17,41 @@ from fsla_devtools.timing import session, stopwatch
 
 
 class MemoryPass(SessionCase):
+    def test_eager_and_graph_high_water_and_isolation(self):
+        def entry(name, executor, **kwargs):
+            return self.entry(name, executor, binds=("fake_device_entries",), module="fake_device_entries", **kwargs)
+
+        entries = [entry("measured", "memory_sample", cells=("t8", "t16")), entry("sync", "syncs"),
+                   entry("growth", "memory_sample", params={"retain": True})]
+        out, semantics, _ = self.measure({"session": "//measure:memory", "mode": "memory", "calls": 3,
+                                         "label": "@ws//measure:memory", "entries": entries})
+        a, b, sync, growth = out["rows"]
+        self.assertEqual(out["protocol"], semantics["protocol"])
+        self.assertNotEqual(a["built"]["pid"], b["built"]["pid"])
+        unit = 1 << 20
+        for row in (a, b):
+            self.assertEqual(row["status"], "ok", row)
+            inv = row["built"]["inventory"]
+            self.assertEqual(inv["physical_bytes"], {"inputs": unit, "workspace": 0, "parameters": 0})
+            self.assertEqual(inv["logical_bytes"]["inputs"], 4)
+            self.assertEqual(inv["shared"], [{"bytes": unit, "categories": ["inputs", "workspace"]}])
+            self.assertEqual(row["outside_allocator_bytes"], 8192)
+            self.assertEqual(row["incremental_peak_bytes"], 3 * unit)
+            self.assertEqual(row["drift_bytes"], 0)
+            self.assertEqual(len(row["eager"]), 3)
+            for sample in row["eager"]:
+                self.assertEqual(sample["returned_storage_bytes"], unit)
+                self.assertEqual(sample["live"]["allocated"] - sample["after_release"]["allocated"], unit)
+            self.assertEqual(row["graph_status"], "ok", row.get("graph_error"))
+            self.assertEqual(len(row["replay"]), 3)
+            self.assertGreaterEqual(row["capture"]["incremental"]["allocated"], 3 * unit)
+            self.assertGreaterEqual(row["graph_reserved_delta_bytes"], 3 * unit)
+            self.assertEqual(row["replay_incremental_peak_bytes"], 0)
+            self.assertLess(row["after_graph_release"]["reserved"], row["capture"]["live"]["reserved"])
+            self.assertLess(row["residual_bytes"], unit)
+        self.assertEqual((sync["status"], sync["graph_status"], sync["graph_phase"]), ("ok", "failed", "capture"))
+        self.assertEqual(growth["drift_bytes"], 3 * unit)
+
     def test_the_memory_pass_takes_each_member_alone_and_records_one_that_cannot_set_up(self):
         manifest = {"session": "//measure:memory", "mode": "memory", "calls": 5, "label": "@ws//measure:memory",
                     "entries": [self.entry("fast", "fixed", params={"ms": 1.0}), self.entry("unbuilt", "unbuilt")]}

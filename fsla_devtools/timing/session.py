@@ -763,34 +763,39 @@ def measure(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_dev
 
 
 def memory(manifest: dict, runfiles: Path, *, run: str, scratch: Path, read_devices=devices) -> tuple[dict, dict, dict]:
-    """THE MEMORY PASS: each entry on each cell alone (its worker holding what its needs name) -- the caching
-    allocator's peak over its `calls` (each after the reset of the call before), what stayed allocated, and the bytes
-    it holds outside the allocator. A member that cannot set up is that row's failure; none that ran fails the pass."""
+    """Run each member and cell in a fresh worker, including after failed setup or capture."""
+    from .memory import PROTOCOL
+
     p = manifest
     entries = [_read(runfiles, path) for path in p["entries"]]
     bundles = {e["owner"]: _read(runfiles, e["bundle"]["manifest"]) for e in entries}
-    portable, pool, cells, rows = _portable(runfiles), Pool(), {}, []
-    try:
-        facts = {"devices": read_devices()}
-        for entry in entries:
-            worker = _worker(pool, runfiles, entry)
-            for cell_path in entry["cells"]:
-                cell = cells.setdefault(cell_path, _read(runfiles, cell_path))
+    portable, cells, rows = _portable(runfiles), {}, []
+    facts = {"devices": read_devices()}
+    for entry in entries:
+        for cell_path in entry["cells"]:
+            cell = cells.setdefault(cell_path, _read(runfiles, cell_path))
+            pool = Pool()
+            try:
+                worker = _worker(pool, runfiles, entry)
                 reply = worker.ask({"op": "memory", "executor": entry["executor"], "params": entry["params"],
                                     "cell": {k: cell[k] for k in ("name", "data", "params")}, "calls": p["calls"]},
                                    f"{entry['owner']} on {cell['name']}")
-                row = {"owner": entry["owner"], "cell": cell["name"], "executor": entry["executor"]}
-                row.update({"status": "failed", "error": portable(reply["failed"])} if "failed" in reply
-                           else {"status": "ok", **reply["memory"]})
-                rows.append(row)
-    finally:
-        pool.close()
-    out = {"session": p["session"], "run": run, "calls": p["calls"], "machine": facts, "bundles": bundles, "rows": rows}
+            finally:
+                pool.close()
+            row = reply["memory"]
+            if row.get("protocol") != PROTOCOL:
+                raise Refused(f"{entry['owner']} does not implement {PROTOCOL}")
+            for field in ("error", "graph_error", "teardown_error"):
+                if field in row:
+                    row[field] = portable(row[field])
+            rows.append(dict(row, owner=entry["owner"], cell=cell["name"], executor=entry["executor"]))
+    out = {"session": p["session"], "run": run, "protocol": PROTOCOL, "calls": p["calls"], "machine": facts,
+           "bundles": bundles, "rows": rows}
     scratch.mkdir(parents=True, exist_ok=True)
     (scratch / "memory.json").write_text(json.dumps(out, sort_keys=True))
     if not any(r["status"] == "ok" for r in rows):
         raise _nothing_set_up(p["session"], rows)
-    semantics = {"session": p["session"], "mode": "memory", "calls": p["calls"], "machine": facts,
+    semantics = {"session": p["session"], "mode": "memory", "protocol": PROTOCOL, "calls": p["calls"], "machine": facts,
                  "entries": [_described(e, bundles, cells) for e in entries]}
     provenance = {"run": run, "checkouts": {owner: bundle["stamp"] for owner, bundle in sorted(bundles.items())}}
     return out, semantics, provenance
@@ -830,7 +835,8 @@ def main(argv: list[str]) -> int:
               file=sys.stderr)
         return 1
     if "rows" in out:
-        statuses = [{k: r.get(k) for k in ("owner", "cell", "status", "error")} for r in out["rows"]]
+        keys = ("owner", "cell", "status", "error", "graph_status", "graph_error")
+        statuses = [{k: r.get(k) for k in keys} for r in out["rows"]]
         for r in out["rows"]:
             print(f"{r['owner']} on {r['cell']}: " + (f"peak {r['peak_allocated_bytes']} bytes" if r["status"] == "ok"
                                                       else f"failed -- {r['error'].splitlines()[-1]}"))
