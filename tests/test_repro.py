@@ -34,6 +34,23 @@ class Repro(unittest.TestCase):
         same = log(spawn("bazel-out/k8/bin/a.o", "aa"), spawn("bazel-out/k8/bin/b.o", "bb", "Genrule"))
         self.assertEqual(self.run_pair(same, same), (0, []))
 
+    def test_order_is_irrelevant_even_for_spawns_larger_than_the_read_buffer(self):
+        small = spawn("lib.so", "abc")
+        large = spawn("lib.o", "def", inputs=[{"path": "a" * 200000}])
+        self.assertEqual(self.run_pair(log(large, small), log(small, large)), (0, []))
+
+    def test_one_path_with_conflicting_digests_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "lib.so has multiple digests"):
+            self.run_pair(log(spawn("lib.so", "aa"), spawn("lib.so", "bb")), log())
+
+    def test_a_truncated_log_is_refused(self):
+        with self.assertRaises(json.JSONDecodeError):
+            self.run_pair(log(spawn("a", "aa")) + '{"inputs": [', log())
+
+    def test_no_executed_outputs_cannot_prove_reproducibility(self):
+        empty = log(spawn("lib.so", "aa", remoteCacheHit=True))
+        self.assertEqual(self.run_pair(empty, empty), (1, []))
+
     def test_a_timestamp_fails_naming_the_mnemonic_and_the_path(self):
         rc, found = self.run_pair(log(spawn("bazel-out/k8/bin/stamp.txt", "11", "Genrule")),
                                   log(spawn("bazel-out/k8/bin/stamp.txt", "22", "Genrule")))

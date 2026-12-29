@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: ${{ inputs.timeout_minutes }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2, by its commit
+        with:
+          persist-credentials: false
       - uses: fsla-org/fsla-devtools/.github/actions/graph@164f5db4069732ef5235072747af7c05b7c9d03d # by its commit
       # the gate's own command, built and not tested, on a fresh output base with no cache; its executed outputs are read before the
       # output base is deleted: one build's disk at a time
@@ -50,6 +52,19 @@ jobs:
           rm -f "$RUNNER_TEMP/exec2.json"
       - name: every executed spawn's outputs, compared by path and digest
         run: bazel --repro compare "$RUNNER_TEMP/outputs1.json" "$RUNNER_TEMP/outputs2.json"
+      - name: runner resources and Bazel diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          df -h "$RUNNER_TEMP"
+          free -h
+          shopt -s nullglob
+          for log in "$RUNNER_TEMP"/exec*.json; do
+            stat --format='%n %s bytes' "$log"
+          done
+          for log in "$RUNNER_TEMP"/ob*/server/jvm.out; do
+            tail -n 80 "$log"
+          done
       - name: both builds' outputs, kept for a difference's reading
         if: failure()
         uses: actions/upload-artifact@v4

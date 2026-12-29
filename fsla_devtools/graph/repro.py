@@ -20,15 +20,32 @@ from pathlib import Path
 
 
 def spawns(path: Path) -> Iterator[dict]:
-    """The spawn objects of a JSON execution log, which Bazel writes one after another with no list around them."""
-    decoder, text, i = json.JSONDecoder(), path.read_text(), 0
-    while True:
-        while i < len(text) and text[i].isspace():
-            i += 1
-        if i >= len(text):
-            return
-        obj, i = decoder.raw_decode(text, i)
-        yield obj
+    """Read adjacent JSON objects with a buffer sized for one spawn, including its input manifest.
+
+    A record may span many lines. Double the read on an incomplete record so a large spawn is decoded
+    in linear total work. At EOF the decoder must consume the final object, including its closing brace.
+    """
+    decoder = json.JSONDecoder()
+    buf = ""
+    with path.open(encoding="utf-8") as stream:
+        while True:
+            chunk = stream.read(max(65536, len(buf)))
+            buf += chunk
+            i = 0
+            while i < len(buf):
+                if buf[i].isspace():
+                    i += 1
+                    continue
+                try:
+                    spawn, i = decoder.raw_decode(buf, i)
+                except json.JSONDecodeError:
+                    if not chunk:
+                        raise
+                    break
+                yield spawn
+            if not chunk:
+                return
+            buf = buf[i:]
 
 
 def executed(spawn: dict) -> bool:
@@ -45,7 +62,10 @@ def digests(log: Path) -> dict[str, list[str]]:
         for f in spawn.get("actualOutputs", []):
             digest = (f.get("digest") or {}).get("hash")
             if digest:
-                out[f["path"]] = [digest, spawn.get("mnemonic", "?")]
+                path = f["path"]
+                if path in out and out[path][0] != digest:
+                    raise SystemExit(f"repro: {path} has multiple digests in {log}")
+                out[path] = [digest, spawn.get("mnemonic", "?")]
     return out
 
 
@@ -79,6 +99,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"repro: {len(found)} outputs of executed spawns -> {a.out}")
         return 0
     first, second = json.loads(a.a.read_text()), json.loads(a.b.read_text())
+    if not first and not second:
+        print("repro: neither log has outputs of executed spawns", file=sys.stderr)
+        return 1
     found = compare(first, second)
     for line in found:
         print(line)
