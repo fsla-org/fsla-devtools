@@ -39,7 +39,8 @@ from pathlib import Path
 
 from fsla_devtools import graph_policy, mirror
 from fsla_devtools.graph_policy import CARGO_HEAVY, CARGO_VALUED, TOOLS
-from fsla_devtools.hooks.shell import HEREDOC
+
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2(?=\s|$)", re.S)
 
 #: a word of source that names a tool as a variable or attribute (`nvcc`, `cuppfilt`), compared as a bare lower-case identifier
 _IDENT = {re.sub(r"\W", "", t): t for t in TOOLS} | {

@@ -10,10 +10,9 @@ in its paths must do; a spec (docs/specs/<topic>/) states what something is and 
 opens with a front matter: id; the one-line statement as rule: or spec:; applies-to, the globs of the paths it governs,
 each matching a tracked file; for a rule enforced-by, the target that enforces it or review: and why it cannot be
 mechanical; optionally guide, the guide holding the how, and order, an integer, the page's place in the reading order of
-the pages it is delivered with (the rules hook's slices take, among docs of one specificity, those with an order first, by
-it). A rule's body holds a Good and a Bad example, a spec's a What
+the matching pages. A rule's body holds a Good and a Bad example, a spec's a What
 and a Why. A spec's why comes from the owner or is approved by the owner, never supplied by its author's guess. The
-statement is shown to an agent on its first call that references the paths, so it stands alone.
+statement appears on its own in the rules listing, so it stands alone.
 
 ## Good
 

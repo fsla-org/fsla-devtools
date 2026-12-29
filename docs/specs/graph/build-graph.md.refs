@@ -1,16 +1,15 @@
 {"python": "3.11"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/hermetic.json"}
-{"pinned_at": "960b34b2e946", "reviewed": true, "sha256": "", "target": "bazel/rules_hook.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "bazel/status.sh"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
-{"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "9205ae5af39e22fd", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "794312cba7b8", "reviewed": true, "sha256": "31f1e2d208df306a", "target": "docs/guides/gate.md#the-tags"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "5293fd87e5731504", "target": "docs/specs/docs/doc-references.md#the-doc-references"}
-{"pinned_at": "2dcc4d95fc4a", "reviewed": true, "sha256": "c010dbf035948621", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "1cdfa6708b49", "reviewed": true, "sha256": "d4c164cae2ae187f", "target": "docs/specs/graph/build-graph.md#the-stub"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "61c4a280d6351f15", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "aad9a7b7ca79be72", "target": "docs/specs/graph/build-graph.md#the-stub"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
-{"pinned_at": "7d341e1edc07", "reviewed": true, "sha256": "c0f4c456bf42c9c0", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "c4a3b52934fe9fbf", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
 {"pinned_at": "75487287841f", "reviewed": true, "sha256": "21a0ce13c752bb8d", "target": "docs/specs/machine/disk.md#the-machines-disk"}
 {"pinned_at": "7d341e1edc07", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "1c0501f70a8f", "reviewed": true, "sha256": "01525c527d2349fd", "target": "docs/specs/measurement/bundles.md#bundles"}

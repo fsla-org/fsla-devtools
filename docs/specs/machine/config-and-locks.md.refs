@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
-{"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
-{"pinned_at": "1cdfa6708b49", "reviewed": true, "sha256": "621408134d623224", "target": "docs/specs/graph/build-graph.md#bazel-run"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "9205ae5af39e22fd", "target": "docs/guides/build-limit.md#the-builds-limit"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "dee50ab1a66409a2", "target": "docs/specs/graph/build-graph.md#bazel-run"}
 {"pinned_at": "f78049695d26", "reviewed": true, "sha256": "3a17bfef6251810a", "target": "docs/specs/graph/remote.md#remote"}
 {"pinned_at": "75487287841f", "reviewed": true, "sha256": "f72699ffafd0855d", "target": "docs/specs/machine/disk.md#the-cache-tiers"}
 {"pinned_at": "75487287841f", "reviewed": true, "sha256": "21a0ce13c752bb8d", "target": "docs/specs/machine/disk.md#the-machines-disk"}
@@ -12,7 +12,7 @@
 {"pinned_at": "2a09cefed63e", "reviewed": true, "sha256": "1a22455b35fac82d", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "75487287841f", "reviewed": true, "sha256": "9ce18e3540d935b4", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "a9bf2723b87effc6", "target": "fsla_devtools/agent/server.py::REFUSED"}
-{"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "101f1927b6d1caa1", "target": "fsla_devtools/config.py::MACHINE"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "8f0bc3246f97e4bb", "target": "fsla_devtools/config.py::MACHINE"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "6db6c0e5b7d614c8", "target": "fsla_devtools/locks/clock.py::locked"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "fsla_devtools/machine.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "c010d544372a251f", "target": "fsla_devtools/needs.py::unmet"}

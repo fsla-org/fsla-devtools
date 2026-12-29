@@ -25,15 +25,10 @@ A repository's docs are three kinds. A GUIDE (`docs/guides/`) is a plain page: h
 - `enforced-by` (a rule's, required): the gate, lint or hook target that enforces it, or `review: <why it cannot be
   mechanical>`.
 - `guide` (optional): the guide that holds the how, a path in the repository (a shared rule's, in the shared folder).
-- `order` (optional): an integer, the page's place in a set's reading order: the rules hook delivers, among the docs of
-  one specificity, the pages that carry it first, by it, then the rest (`hook.ranked`).
-- `subagent` (optional): `full` only (any other value is refused): the rules hook delivers the doc to a subagent in
-  full, in the slices the main thread gets, where every other doc is one line to a subagent.
-- The body: a rule's holds a `## Good` and a `## Bad` example, a spec's a `## What` and a `## Why`.
+- `order` (optional) sets the reading order within each kind in the command-line listing.
 
 THE SHARED RULES live once, in this package's `shared/` folder, and apply in every repository beside its own; a shared
-glob that matches nothing in a repository does not apply there. The gate's check is `check.py`, the edit hook
-`hook.py`, the command line `__main__.py`. Standard library only.
+glob that matches nothing in a repository does not apply there. The gate uses `check.py`. The CLI uses `__main__.py`.
 """
 from __future__ import annotations
 
@@ -48,8 +43,8 @@ SHARED = Path(__file__).resolve().parent / "shared"
 #: each kind's folder in a repository
 FOLDERS = {"rule": "docs/rules", "spec": "docs/specs"}
 #: the front matter's keys: every kind's, and each kind's own
-KEYS = {"rule": ("id", "rule", "applies-to", "enforced-by", "guide", "order", "subagent"),
-        "spec": ("id", "spec", "applies-to", "guide", "order", "subagent")}
+KEYS = {"rule": ("id", "rule", "applies-to", "enforced-by", "guide", "order"),
+        "spec": ("id", "spec", "applies-to", "guide", "order")}
 REQUIRED = {"rule": ("id", "rule", "applies-to", "enforced-by"), "spec": ("id", "spec", "applies-to")}
 #: the headings each kind's body holds
 SECTIONS = {"rule": ("Good", "Bad"), "spec": ("What", "Why")}
@@ -59,8 +54,6 @@ KEY = re.compile(r"([a-z][a-z-]*):(?:\s+(.*))?$")
 ITEM = re.compile(r"\s*-\s+(.+)$")
 ORDER = re.compile(r"-?[0-9]+")
 REVIEW = "review:"
-#: the values of `subagent:`
-SUBAGENT = ("full",)
 
 
 class FormError(ValueError):
@@ -81,14 +74,11 @@ class Doc:
     shared: bool
     #: the page's place in its set's reading order (`order:`), or None
     order: int | None = None
-    #: `full` where the doc is delivered to a subagent whole (`subagent: full`), else ''
-    subagent: str = ""
 
     @property
     def digest(self) -> str:
         """The content's short digest: a doc changed since it was shown is shown again."""
         text = "\n".join((self.kind, self.id, self.statement, self.enforced_by, self.guide, self.body))
-        text += f"\nsubagent: {self.subagent}" if self.subagent else ""
         return hashlib.sha256(text.encode()).hexdigest()[:12]
 
     def applies(self, path: str) -> bool:
@@ -150,9 +140,6 @@ def parse(text: str, path: str, shared: bool = False) -> Doc:
     order = fields.get("order")
     if order is not None and not ORDER.fullmatch(order):
         raise FormError(f"{path}:1: `order: {order}` is not an integer")
-    subagent = fields.get("subagent", "")
-    if "subagent" in fields and subagent not in SUBAGENT:
-        raise FormError(f"{path}:1: `subagent: {subagent}` is not `full` (the only value; leave the key out otherwise)")
     body = "\n".join(lines[end + 1:]).strip()
     headings = set(re.findall(r"^##\s+(\w+)", body, re.M))
     missing = [s for s in SECTIONS[kind] if s not in headings]
@@ -161,7 +148,7 @@ def parse(text: str, path: str, shared: bool = False) -> Doc:
                         + f" (missing {', '.join(missing)})")
     return Doc(path=path, kind=kind, id=fields["id"], statement=fields[kind], applies_to=tuple(fields["applies-to"]),
                enforced_by=enforced, guide=fields.get("guide", ""), body=body, shared=shared,
-               order=None if order is None else int(order), subagent=subagent)
+               order=None if order is None else int(order))
 
 
 def _translate(glob: str) -> str:

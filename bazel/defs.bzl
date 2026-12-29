@@ -23,7 +23,7 @@ macro with a `private/build/` file, the macro is in `private/macro/` and the rul
 - a committed file the graph writes and the lock's update (`committed_file`, `lock_update`): `private/build/committed.bzl`
 - the host toolchain held to its pin (`host_toolchain_test`): `private/macro/host.bzl`
 - a workspace's Bazel release (`bazel_version_test`): `private/build/bazel_version.bzl`
-- a workspace's front door stub, git hooks and rules hook script (`stub_test`, `copy_test`): `private/build/stub.bzl`
+- a workspace's front door stub, and Git hooks (`stub_test`, `copy_test`): `private/build/stub.bzl`
 - the hermetic check (`hermetic_test`, and a package's tests' `package_hermetic_test`): `private/build/hermetic.bzl`
 - the Starlark layout lint (`starlark_layout_test`): `private/build/layout.bzl`
 - the measurement rules: a cell (`cell.bzl`), bundles and entries (`timing.bzl`), device sessions

@@ -302,9 +302,6 @@ MACHINE: dict[str, dict[str, Key]] = {
                         "unset, each checkout runs and links its pin's checkout under the build cache"),
         "worktrees": Key("path?", None, "the one folder every worktree and its venv live in; null: `worktrees/` beside the "
                          "repository's main checkout"),
-        "hook_roots": Key("argv?", None, "the folders under which the action-hook dispatcher runs a checkout's tracked hooks; "
-                          "`bazel --machine init` writes them to the user's `~/.claude/repo_hooks_roots.json`, which is "
-                          "derived and rewritten on every `init`. Null: the repository's checkouts and the worktrees folder"),
     },
     "store": {
         "root": Key("path?", None, "the measurements store: a checkout of the data repository (fsla-results), its "

@@ -34,8 +34,8 @@ MemoryHigh is throttled and reclaimed, a kill comes only past MemoryMax. Each se
 alone it is the fastest build, and beside others the slice, not a guess at how many there are, keeps the machine safe.
 
 HEAVY WORK THAT IS NO BAZEL ACTION runs in the slice too (`in_slice`): `bazel --heavy -- <command...>` (the front
-door's, `fsla_devtools.locks.host`'s runner: the quiet lock shared, niced, in a scope of the slice), the route fsla's
-action hook names for a bare `cargo build`/`cargo test` for the NativeLink fork, which builds outside Bazel.
+door's, `fsla_devtools.locks.host`'s runner: the quiet lock shared, niced, in a scope of the slice).
+Use it for `cargo build`/`cargo test` for the NativeLink fork, which builds outside Bazel.
 
 THE ROUTER IS PROTECTED (`ROUTER_SLICE`, `in_router_slice`): under "machine" its supervisor -- and so NativeLink, the
 placer and the desk worker's relays -- runs in a scope of `fsla-router.slice`, whose MemoryLow (`ROUTER_LOW_MB`, on the

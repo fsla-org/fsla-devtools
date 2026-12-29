@@ -1,5 +1,4 @@
 {"python": "3.11"}
-{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": ".claude/action-hooks.json"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": ".github/declarations.json"}
 {"pinned_at": "2aecf0db7f63", "reviewed": true, "sha256": "", "target": ".github/workflows/gate.yml"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": ".github/workflows/repro.yml"}
@@ -7,10 +6,10 @@
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "docs/README.md"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
-{"pinned_at": "3370a5509cd6", "reviewed": true, "sha256": "eb8740230c4cbd19", "target": "docs/specs/docs/rules-and-specs.md#the-rules-and-specifications"}
-{"pinned_at": "2dcc4d95fc4a", "reviewed": true, "sha256": "c010dbf035948621", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "2dcc4d95fc4a", "reviewed": true, "sha256": "7ae909cb7b76b3a9", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
-{"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "c83d5fe3e4bae8a9", "target": "docs/specs/machine/config-and-locks.md#the-machine-commands"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "b45c094f9d74bb03", "target": "docs/specs/docs/rules-and-specs.md#the-rules-and-specifications"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "61c4a280d6351f15", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "2948712d11a71660", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "817eb0db0c6188bf", "target": "docs/specs/machine/config-and-locks.md#the-machine-commands"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "f53089780d33", "reviewed": true, "sha256": "d7d174db72b6d8f1", "target": "docs/specs/measurement/comparison.md#the-comparison"}
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "c5208dc0eb79d916", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
@@ -35,7 +34,6 @@
 {"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph_only.py"}
 {"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/graph_policy.py"}
 {"pinned_at": "eb83074961e5", "reviewed": true, "sha256": "", "target": "fsla_devtools/hermetic.py"}
-{"pinned_at": "a5fd9277ec89", "reviewed": true, "sha256": "", "target": "fsla_devtools/hooks/__init__.py"}
 {"pinned_at": "b25ada8eec4e", "reviewed": true, "sha256": "", "target": "fsla_devtools/instrument.py"}
 {"pinned_at": "8941d7d91b2a", "reviewed": true, "sha256": "", "target": "fsla_devtools/locks/__init__.py"}
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "", "target": "fsla_devtools/machine.py"}

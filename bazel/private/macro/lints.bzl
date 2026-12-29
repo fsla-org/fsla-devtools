@@ -46,7 +46,7 @@ def _graph_only_test_impl(name, visibility, declaration, **kwargs):
 graph_only_test = macro(
     doc = """THE GRAPH-ONLY GATE (fsla_devtools.graph_only): no tracked code runs a toolchain, an install, a pytest or a
     hand-made temporary directory, but the sites the repository's `declaration` (a path from the root, fsla_devtools.graph_policy's
-    form) lists, which the editor hook reads for its redirects.""",
+    form) lists.""",
     implementation = _graph_only_test_impl,
     inherit_attrs = tree_test,
     attrs = {

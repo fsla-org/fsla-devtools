@@ -11,7 +11,6 @@ exports_files([
     "bazel",
     "pre-commit",
     "pre-push",
-    "rules_hook.py",
     "data.BUILD",
     "defs.bzl",
     "extensions.bzl",

@@ -36,13 +36,13 @@ load(":stub.bzl", "stub_test")
 load(":tree.bzl", "stray_files_test", "tree_test")
 
 #: every check the macro declares, by its suffix
-CHECKS = ["bazelversion", "stub", "hook_pre_commit", "hook_pre_push", "hook_rules", "ruff", "declarations", "rules", "docrefs", "starlark_layout", "stray_files", "aggregates",
+CHECKS = ["bazelversion", "stub", "hook_pre_commit", "hook_pre_push", "ruff", "declarations", "rules", "docrefs", "starlark_layout", "stray_files", "aggregates",
           "results"]
 
 #: THE CHECKS THE COMMIT HOOK RUNS (the `commit` tag): source-level lints that read the tree alone, cheap and never red
 #: mid-work; not ruff (a file half written) nor the stray files (a file before its target), nor the doc references (an edit
 #: near a cited section trips them mid-work), nor the hermetic check (it analyses the whole graph): those stay the gate's
-COMMIT = ["bazelversion", "stub", "hook_pre_commit", "hook_pre_push", "hook_rules", "declarations", "rules", "starlark_layout", "aggregates"]
+COMMIT = ["bazelversion", "stub", "hook_pre_commit", "hook_pre_push", "declarations", "rules", "starlark_layout", "aggregates"]
 
 def _tags(check):
     """A standard check's tags: `lint`, and `commit` for one the commit hook runs."""
@@ -77,11 +77,10 @@ def _repo_checks_impl(
         aggregates,
         with_aggregates,
         hooks,
-        rules_hook,
         skip):
     tree = tree or ":tree"
     declared = [check for check in CHECKS if check not in skip and (check != "ruff" or ruff) and
-                (check != "aggregates" or with_aggregates) and (check != "hook_rules" or rules_hook) and
+                (check != "aggregates" or with_aggregates) and
                 (check not in ["hook_pre_commit", "hook_pre_push"] or hooks)]
     here = lambda check: "%s.%s" % (name, check)
     if "bazelversion" in declared:
@@ -89,8 +88,7 @@ def _repo_checks_impl(
     if "stub" in declared:
         stub_test(name = here("stub"), size = "small", stub = "//bazel:bazel", tags = _tags("stub"))
     for check, label, canonical in [("hook_pre_commit", hooks and hooks + "/pre-commit", "//bazel:pre-commit"),
-                                    ("hook_pre_push", hooks and hooks + "/pre-push", "//bazel:pre-push"),
-                                    ("hook_rules", rules_hook, "//bazel:rules_hook.py")]:
+                                    ("hook_pre_push", hooks and hooks + "/pre-push", "//bazel:pre-push")]:
         if check in declared:
             copy_test(name = here(check), size = "small", copy = label, canonical = Label(canonical), tags = _tags(check))
     if "ruff" in declared:
@@ -155,7 +153,6 @@ repo_checks = macro(
         "aggregates": attr.string_dict(configurable = False, doc = "the aggregates the repository keeps, each key (`//pkg:name`, or `<file>:<macro>`) with why (fsla_devtools.aggregates)"),
         "with_aggregates": attr.bool(configurable = False, doc = "declare the aggregates check"),
         "hooks": attr.string(configurable = False, doc = "the label of the folder `core.hooksPath` names (`\"//:.githooks\"`); none declares no hook checks"),
-        "rules_hook": attr.label(allow_single_file = True, doc = "the script the rules hook runs; none declares no check"),
         "skip": attr.string_list(configurable = False, doc = "suffixes of `CHECKS` the repository does not declare through this macro"),
     },
 )

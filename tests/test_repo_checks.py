@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 CHECKS_BZL = Path(__file__).resolve().parents[1] / "bazel" / "private" / "macro" / "checks.bzl"
-HOOKS = ["hook_pre_commit", "hook_pre_push", "hook_rules"]
 
 
 def declared(**given):
@@ -20,7 +19,7 @@ def declared(**given):
             constants["CHECKS"] = ast.literal_eval(node.value)
         if isinstance(node, ast.FunctionDef) and node.name == "_repo_checks_impl":
             #: the attributes a call states nothing of: the macro's own defaults (an empty list, string or none)
-            parameters = {"skip": [], "ruff": [], "with_aggregates": False, "hooks": "", "rules_hook": None}
+            parameters = {"skip": [], "ruff": [], "with_aggregates": False, "hooks": ""}
             for statement in node.body:
                 if isinstance(statement, ast.Assign) and statement.targets[0].id == "declared":
                     expression = statement.value
@@ -38,8 +37,6 @@ class RepoChecks(unittest.TestCase):
     def test_each_hook_check_follows_its_argument(self):
         self.assertEqual([n for n in declared(hooks = "//:.githooks") if n.startswith("hook_")],
                          ["hook_pre_commit", "hook_pre_push"])
-        self.assertEqual([n for n in declared(rules_hook = "//:r.py") if n.startswith("hook_")], ["hook_rules"])
-        self.assertEqual([n for n in declared(hooks = "//:h", rules_hook = "//:r.py") if n.startswith("hook_")], HOOKS)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "1cdfa6708b49", "reviewed": true, "sha256": "621408134d623224", "target": "docs/specs/graph/build-graph.md#bazel-run"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "dee50ab1a66409a2", "target": "docs/specs/graph/build-graph.md#bazel-run"}
 {"pinned_at": "65d67b96def5", "reviewed": true, "sha256": "201e7305fba8ee0b", "target": "docs/specs/measurement/instruments.md#the-store-step"}
 {"pinned_at": "492fe0b9393a", "reviewed": true, "sha256": "d4f76208be488529", "target": "docs/specs/measurement/timing.md#isolation"}
 {"pinned_at": "e1b674fe2690", "reviewed": true, "sha256": "b4e29400ceedae0a", "target": "docs/specs/measurement/timing.md#the-stopwatch"}

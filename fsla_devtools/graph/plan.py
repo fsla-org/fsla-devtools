@@ -155,7 +155,13 @@ def expression(positive: list[str], negative: list[str], closure: bool = True) -
     base = " + ".join(parts)
     if negative:
         base = f"({base}) - ({' + '.join(quoted(p) for p in negative)})"
-    return f'attr(exec_group_compatible_with, "platforms:", {"deps(" + base + ")" if closure else base})'
+    if not closure:
+        return f'attr(exec_group_compatible_with, "platforms:", {base})'
+    # A hermeticity check visits its targets through an analysis aspect. It consumes
+    # action metadata only. Drop those roots before walking executable dependencies,
+    # so an independently requested target stays in the plan even if also inspected.
+    return (f'let roots = {base} in attr(exec_group_compatible_with, "platforms:", '
+            'deps($roots - kind("^_hermetic_test rule$", $roots)))')
 
 
 def parse(text: str) -> list[Step]:

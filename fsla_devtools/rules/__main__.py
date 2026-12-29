@@ -3,7 +3,6 @@
     python -m fsla_devtools.rules check            the gate's check (check.py): exit 1 naming each refusal
     python -m fsla_devtools.rules for PATH...      the one-line statement of every rule and spec applying to the paths
                                                    (a directory: any tracked file under it), for a brief
-    python -m fsla_devtools.rules hook             the edit hook (hook.py): the call on stdin
 """
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fsla_devtools.rules import check, hook, load, tracked
+from fsla_devtools.rules import check, load, tracked
 
 
 def top(start: Path) -> Path:
@@ -35,7 +34,7 @@ def statements(root: Path, named: list[str]) -> list[str]:
         under = [f for f in files if f.startswith(path.rstrip("/") + "/")] if path != "." else files
         for doc in docs:
             if any(doc.applies(p) for p in [path, *under]):
-                found[(doc.kind != "rule", doc.id)] = f"{doc.kind} {doc.id}: {doc.statement}"
+                found[(doc.kind != "rule", doc.order is None, doc.order, doc.id)] = f"{doc.kind} {doc.id}: {doc.statement}"
     return [found[k] for k in sorted(found)]
 
 
@@ -43,14 +42,12 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m fsla_devtools.rules", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, help="the repository (default: the one holding the working directory)")
-    parser.add_argument("command", choices=("check", "for", "hook"))
+    parser.add_argument("command", choices=("check", "for"))
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
     root = (args.root or top(Path.cwd())).resolve()
     if args.command == "check":
         return check.main(root)
-    if args.command == "hook":
-        return hook.main(root)
     if not args.paths:
         parser.error("`for` names at least one path")
     for line in statements(root, args.paths):

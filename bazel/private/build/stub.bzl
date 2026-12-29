@@ -1,5 +1,5 @@
 """A WORKSPACE'S COPIES OF THE MODULE'S ONE FILES are the module's, byte for byte: the front door stub (`stub_test`), the git
-hooks and the rules hook's script (`copy_test`).
+hooks (`copy_test`).
 """
 
 load("@bazel_skylib//lib:shell.bzl", "shell")

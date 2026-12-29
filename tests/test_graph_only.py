@@ -96,7 +96,6 @@ bazel --heavy -- cargo build
 cargo fmt
 echo "cargo test"
 '''
-REDIRECTS = dict.fromkeys((*graph_policy.HOOK_TOOLS, *graph_policy.EXTRA_REDIRECTS), "x")
 
 
 class Scan(unittest.TestCase):
@@ -123,7 +122,7 @@ class Judge(unittest.TestCase):
     def declaration(self, allowlist: list[dict]) -> graph_policy.Declaration:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "d.json"
-            path.write_text(json.dumps({"doc": "docs/graph-only.md", "skip": ["fixtures/"], "redirects": REDIRECTS,
+            path.write_text(json.dumps({"doc": "docs/graph-only.md", "skip": ["fixtures/"],
                                         "allowlist": allowlist}))
             return graph_policy.load(path, "tools/graph_only.json")
 
@@ -138,18 +137,12 @@ class Judge(unittest.TestCase):
     def test_a_stale_entry_fails(self) -> None:
         self.assertTrue(graph_only.judge([], self.declaration([self.ENTRY])))
 
-    def test_a_declaration_missing_a_redirect_or_a_field_is_refused(self) -> None:
+    def test_a_declaration_missing_a_field_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "d.json"
-            path.write_text(json.dumps({"doc": "d", "redirects": {"nvcc": "x"}}))
-            with self.assertRaisesRegex(SystemExit, "lacks"):
-                graph_policy.load(path)
-            path.write_text(json.dumps({"doc": "d", "redirects": REDIRECTS, "allowlist": [{"path": "a"}]}))
+            path.write_text(json.dumps({"doc": "d", "allowlist": [{"path": "a"}]}))
             with self.assertRaisesRegex(SystemExit, "allowlist entry needs"):
                 graph_policy.load(path)
-
-    def test_the_lint_and_the_hook_refuse_the_same_toolkit(self) -> None:
-        self.assertEqual(set(graph_policy.HOOK_TOOLS) | set(graph_policy.LINT_ONLY), set(graph_policy.TOOLS))
 
 
 if __name__ == "__main__":

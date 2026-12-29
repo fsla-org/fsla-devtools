@@ -52,7 +52,6 @@ repo_checks(
     name = "checks",
     docrefs_packages = {"fsla_devtools": "", "tests": ""},
     hooks = "//:.githooks",
-    rules_hook = "//:.claude/hooks/rules.py",
     ruff = ["fsla_devtools", "tests"],
     starlark_srcs = [":tree", "//bazel:starlark"],
     exempt = {
@@ -67,7 +66,6 @@ repo_checks(
         "**/*.refs": "the doc references' pins, read by the docrefs check",
         "docs/**": "docs/ is the repository's documentation",
         "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
-        ".claude/**": "the agent files, read by Claude Code",
         ".githooks/*": "the git hooks the front door wires into each checkout",
         ".github/**": "CI's workflows and actions, read by GitHub",
     },

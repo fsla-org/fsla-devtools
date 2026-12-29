@@ -30,39 +30,18 @@ checkout and from the graph's environment).
 - `fsla_devtools` linked into each checkout's own venv (a one-line `.pth` file naming the checkout's own pin's devtools).
 - Each checkout's commit hooks (`hooks`): `core.hooksPath` per worktree, in every worktree that carries the tracked hook; a checkout with no venv of its own is named and left as it is. The
   repository's shared hook becomes a refusal (a checkout reaches it only unwired).
-- The action-hook dispatcher, on a machine that has `~/.claude` ([below](#action-hooks)).
 - The clock is not set by `init`, because locking it asks for administrator consent once. `init` ends with `check`.
 
 **`check`** prints one row per dependency and exits 1 on any red: the config parses (an undeclared file is red, naming it);
 the graph's nvcc reports the toolkit pin's version; each pinned tool its pin's; bazelisk its pin's and `bazel` on PATH is it; the
-commit hooks are wired; the dispatcher is installed, wired and rooted; `machine.scratch` is writable; the host agent's rows
+commit hooks are wired; `machine.scratch` is writable; the host agent's rows
 (`fsla_devtools.agent.checks`: it answers, started where none does, what it offers, its installed root copy); the build's limit
 (`build_limit.checks`); `machine.devices` names exactly the devices nvidia-smi names (`devices.checks`; red prints the line to set);
 the clock is set or the host is marked unlocked; the worktrees folder exists; and `fsla_devtools` imports in the checkout's own
 venv from the devtools its front door runs.
 
-<a id="action-hooks"></a>
-**The action-hook dispatcher** (`fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`). A rule enforced by
-a hook holds only in a session that fires it, and a session may start in any checkout, so `init` installs the one generic
-dispatcher at the user level and `check` has a row that it is current, wired and rooted. It runs a checkout's tracked
-`.claude/action-hooks.json` entries in two kinds of checkout. A checkout a call WORKS IN (a Bash command's directory, each `cd` and
-`git -C` in it, an edited file's path) runs every entry whose `matcher` matches the tool, the refusing hooks among them. A
-checkout a call merely REFERENCES -- a path the call uses as a parameter (a Read's path, a Grep's `path` or `glob`, a command's
-arguments and redirections; not the program a command runs, a subcommand, the body of a heredoc or an inline script, a message,
-a word of prose or a Bazel label) -- runs only the entries that declare `"references": true`, the hooks
-that add context (the rules hook); a referenced checkout's refusing hooks never run for a call that does not
-work there. Claude Code saves a hook's added context over 10,000 characters to a file and shows a preview, each hook output measured on its
-own: so `init` registers the dispatcher N times in the user's settings (`--part I --parts N`), an entry marked `"parts": true`
-delivers its block in N slices (one a run; the other entries run in part 0 only), and N is computed from the docs of every
-repository of the machine (the largest block a file gets, in slices of 6,000 characters, plus one); `check` has a row for the
-installed N against the needed one. An entry that has no slice prints nothing. A worktree is a checkout: a tool call, a sub-agent's included, that references a file of one gets the rules of that
-worktree's own tracked hooks, from the fsla-devtools commit the worktree pins.
-
-The roots it may run code under are `workspace.hook_roots` (null: the checkouts and linked worktrees of every FSLA repository of the
-machine, `front_door.repositories`, this repository's own, and the worktrees folder, `workspace.worktrees`);
-`~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited. A checkout outside every root runs nothing, and
-`check` names it (`no listed root holds <checkout>`): a worktree created outside the roots needs `init` again, one created in the
-worktrees folder does not. `init` does nothing where `~/.claude` is absent.
+Machine setup wires repository Git checks. It leaves personal editor and agent settings untouched.
+Run `python -m fsla_devtools.rules for PATH` to look up the rules that apply to a file.
 
 **`clock --mhz N`** locks the SM clock, reads the driver's clock under the lock, and releases it: the round trip a worker makes for
 an action that declares `gpu_clock_lock`. Only after the lock is proven does it write `clock.json`.

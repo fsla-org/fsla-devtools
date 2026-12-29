@@ -41,7 +41,7 @@ MemoryHigh they are throttled, and only a build is killed, past MemoryMax with i
   **Heavy work that is no Bazel action** runs in the slice too: `bazel --heavy [-C DIR] -- <command...>`, from any
   FSLA checkout, runs the command in `DIR` as an action runs -- the quiet lock shared, niced, in a scope of the slice
   -- so its memory is the builds' budget's. It is the route for a cargo build of the NativeLink fork, which builds outside
-  Bazel: fsla's action hook (`graph_only`) names it when it refuses a bare `cargo build` or `cargo test`.
+  Bazel.
 
   **The router is protected**: its supervisor -- NativeLink, the placer and the desk worker's relays with it -- starts
   in a scope of `fsla-router.slice`, which with its scope and `fsla.slice` above holds the router's MemoryLow

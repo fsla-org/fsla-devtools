@@ -43,8 +43,7 @@ class Patterns(unittest.TestCase):
 
     def test_the_query_drops_a_manual_target_a_wildcard_matched_and_keeps_one_named(self):
         expr = plan.expression(["//...", "//measure:session"], ["//b:slow"])
-        self.assertEqual(expr, 'attr(exec_group_compatible_with, "platforms:", deps(((("//...") - '
-                               'attr(tags, "\\bmanual\\b", "//...")) + "//measure:session") - ("//b:slow")))')
+        self.assertIn('((("//...") - attr(tags, "\\bmanual\\b", "//...")) + "//measure:session") - ("//b:slow")', expr)
         self.assertEqual(plan.expression(["//:run_me"], [], closure=False),
                          'attr(exec_group_compatible_with, "platforms:", "//:run_me")')
 
@@ -227,6 +226,11 @@ class DeviceWork(unittest.TestCase):
         found, asked = self.work("test", ["//tests/floor:h100_test", "-k"])
         self.assertTrue(found)
         self.assertEqual(asked, [plan.expression(["//tests/floor:h100_test"], [])])
+
+    def test_hermetic_checks_only_inspect_the_actions_of_their_inputs(self):
+        _, [expr] = self.work("test", ["//:checks.hermetic", "//tests:direct"])
+        self.assertIn('let roots = "//:checks.hermetic" + "//tests:direct" in', expr)
+        self.assertIn('deps($roots - kind("^_hermetic_test rule$", $roots))', expr)
 
     def test_a_wildcard_names_no_device_work_and_queries_nothing(self):
         for rest in (["//..."], ["//csrc/...", "//tests:a"], ["//tests:all"], ["//tests:*"], ["//a/...:all"],

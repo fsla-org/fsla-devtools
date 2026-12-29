@@ -100,11 +100,10 @@ class Declarations(unittest.TestCase):
         self.git("add", "-A")
         self.assertEqual(mirror.main(["--check"]), 1)
 
-    def test_the_retired_fields_are_no_declarations(self):
-        for retired in ({"public": "owner/repo"}, {"private": []}):
-            (self.repo / ".github" / "declarations.json").write_text(json.dumps({**DECLARED, **retired}))
-            with self.assertRaisesRegex(SystemExit, "fields must be"):
-                mirror.declarations()
+    def test_unknown_declaration_keys_are_rejected(self):
+        (self.repo / ".github" / "declarations.json").write_text(json.dumps({**DECLARED, "unexpected": []}))
+        with self.assertRaisesRegex(SystemExit, "fields must be"):
+            mirror.declarations()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "5038cfb347e2", "reviewed": true, "sha256": "c766a6cda14f94c9", "target": "docs/guides/build-limit.md#the-builds-limit"}
+{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "9205ae5af39e22fd", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "19058c1374dd1284", "target": "docs/specs/router/gpu-boxes.md#a-commands-idle-hold"}
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "8679c890482196e2", "target": "docs/specs/router/gpu-boxes.md#budget"}
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "c5208dc0eb79d916", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}

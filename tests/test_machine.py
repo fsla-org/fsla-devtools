@@ -124,26 +124,23 @@ class Hooks(Machine):
 
 class Init(Machine):
     def init(self, *, linked=(), force=False):
-        with mock.patch.object(machine.hooks_install, "install") as install, \
-                mock.patch.object(machine, "cmd_check", return_value=0), \
-                mock.patch.object(machine, "slices_needed", return_value=(3, 0, "")), \
+        with mock.patch.object(machine, "cmd_check", return_value=0), \
                 mock.patch.object(machine.pinned, "ensure") as ensure, \
                 mock.patch.object(machine, "link_packages", return_value=list(linked)):
             code, text = self.run_quiet(machine.cmd_init, self.root, force)
-        return code, text, install, ensure
+        return code, text, ensure
 
-    def test_init_installs_the_declared_tools_the_dispatcher_and_the_unwired_hook(self):
+    def test_init_installs_the_declared_tools_and_the_unwired_hook(self):
         hooks = self.root / "tools" / "git-hooks"
         hooks.mkdir(parents=True)
         (hooks / "pre-commit").write_text("#!/bin/sh\n")
         (hooks / "pre-commit").chmod(0o755)
         self.declare(hooks="tools/git-hooks", tools=["nsight_systems"])
-        code, text, install, ensure = self.init()
+        code, text, ensure = self.init()
         self.assertEqual(code, 0)
         ensure.assert_called_once_with("nsight_systems")
         self.assertIn("no venv of its own", text)
         self.assertTrue(os.access(self.root / ".git" / "hooks" / "pre-commit", os.X_OK))
-        install.assert_called_once_with(machine.dispatcher_roots(self.root), 3)
         written = json.loads((self.config / "store.json").read_text())
         self.assertEqual(written, {"root": str(self.tmp / "fsla-results")})
 
@@ -171,22 +168,15 @@ class Init(Machine):
         self.init(force=True)
         self.assertEqual(json.loads((self.config / "store.json").read_text()), {"root": str(self.tmp / "fsla-results")})
 
-    def test_the_dispatcher_roots_are_the_checkouts_and_the_worktrees_folder_unless_configured(self):
-        self.assertEqual(machine.dispatcher_roots(self.root), sorted({str(self.root), str(self.tmp / "worktrees")}))
-        (self.config / "workspace.json").write_text(json.dumps({"hook_roots": ["/b", "/a"]}))
-        config.reload()
-        self.assertEqual(machine.dispatcher_roots(self.root), ["/a", "/b"])
-
-    def test_the_dispatcher_roots_hold_every_repository_s_checkouts_and_worktrees_wherever_they_are(self):
-        other = self.tmp / "warpline"
-        other.mkdir()
-        git(other, "init", "-q")
-        git(other, "remote", "add", "origin", "https://github.com/fsla-org/warpline.git")
-        git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start")
-        git(other, "worktree", "add", "-q", "--detach", str(self.tmp / "elsewhere" / "w1"))
-        roots = machine.dispatcher_roots(self.root)
-        for want in (self.root, other, self.tmp / "elsewhere" / "w1", self.tmp / "worktrees"):
-            self.assertIn(str(want), roots)
+    def test_init_leaves_personal_configuration_untouched(self):
+        home = self.tmp / "home"
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"theme": "dark"}')
+        with mock.patch.object(Path, "home", return_value=home):
+            self.init()
+        self.assertEqual(settings.read_text(), '{"theme": "dark"}')
+        self.assertEqual(list(settings.parent.iterdir()), [settings])
 
 
 class Settings(Machine):
