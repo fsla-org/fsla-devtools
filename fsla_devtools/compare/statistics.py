@@ -59,18 +59,30 @@ def _summary(per) -> dict:
     n = values.numel()
     if not n:
         return {"count": 0, "median": None, "p99": None, "max": None}
-    median = float((values[(n - 1) // 2] + values[n // 2]) / 2)
+    lo, hi = values[(n - 1) // 2], values[n // 2]
+    median = float(lo + (hi - lo) / 2)
     return {"count": n, "median": median, "p99": _nearest_rank(values, 0.99), "max": float(values[-1])}
 
 
-def _norms(d, r) -> dict:
+def _norm(values, dim=None):
+    """Scale each reduction independently so squaring finite FP64 values preserves their range."""
     import torch
 
-    num = float(torch.sqrt((d * d).sum()))
-    den = float(torch.sqrt((r * r).sum()))
+    if not values.numel():
+        return values.sum(dim=dim)
+    peak = values.abs().amax(dim=dim, keepdim=True)
+    scaled = values / torch.where(peak == 0, 1.0, peak)
+    return torch.linalg.vector_norm(scaled, dim=dim) * (peak.reshape(()) if dim is None else peak.squeeze(dim))
+
+
+def _norms(d, r) -> dict:
+    num, den = float(_norm(d)), float(_norm(r))
     absolute = den == 0.0
-    return {"relative_l2": num if absolute else num / den, "relative_l2_is_absolute": absolute,
-            "absolute_l2": num, "reference_l2": den}
+    relative = num if absolute else num / den
+    if not all(map(math.isfinite, (num, den, relative))):
+        raise OverflowError("comparison norm or ratio outside FP64 range")
+    return {"relative_l2": relative, "relative_l2_is_absolute": absolute, "absolute_l2": num,
+            "reference_l2": den, "max_abs": float(d.abs().max()) if d.numel() else 0.0}
 
 
 def _nonfinite(a, r) -> dict:
@@ -84,7 +96,7 @@ def _token_head(d, layout: Layout):
     token, head = layout.token_axis, layout.head_axis
     d = d.movedim(token, 0).unsqueeze(1) if head is None else d.movedim((token, head), (0, 1))
     t, h = d.shape[0], d.shape[1]
-    return (d.reshape(t, h, -1) ** 2).sum(dim=2).sqrt()
+    return _norm(d.reshape(t, h, -1), dim=2)
 
 
 def error_statistics(actual, reference, layout: Layout | None = None) -> dict:

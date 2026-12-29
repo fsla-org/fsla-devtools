@@ -317,6 +317,11 @@ def _cell_failure(o: dict, refuses: str | None) -> Failure | None:
                                          f"{error['message']}", detail=error.get("traceback", ""))
     if error is not None:
         return _raised(error)
+    if not o["slots"]:
+        return Failure("ComparisonError", f"{cell}: no slots compared")
+    broken = [s for s in o["slots"] if s["failed"] is None]
+    if broken:
+        return Failure("ComparisonError", "\n".join(s["message"] or f"{s['slot']}: missing verdict" for s in broken))
     failed = [s for s in o["slots"] if s["message"]]
     if failed:
         return Failure("SlotsFailed", "\n".join(s["message"] for s in failed), slots=tuple(s["slot"] for s in failed))
@@ -379,6 +384,8 @@ def _relation_outcome(arm: Arm, outcome: dict) -> tuple[Verdict | None, dict | N
     if record["error"]:
         failure = _raised(record["error"])
         return Verdict(False, failure.text, detail=failure.detail), None
+    if not record["slots"]:
+        return Verdict(False, f"{arm.cell}: no slots compared"), None
     cell = {"cell": arm.cell, "serves": None, "error": None, "slots": record["slots"]}
     if not arm.measure:
         if not relation.get("rules"):
@@ -396,8 +403,14 @@ def _relation_outcome(arm: Arm, outcome: dict) -> tuple[Verdict | None, dict | N
     bad = {s["slot"]: s["statistics"]["nonfinite"] for s in record["slots"] if sum(s["statistics"]["nonfinite"].values())}
     if bad:
         return Verdict(False, f"NonfiniteOutput: {arm.cell} {arm.relation}: nonfinite slots {bad}"), None
-    worst = max((s["statistics"]["relative_l2"], s["slot"]) for s in record["slots"])
-    return Verdict(True, f"measured: {arm.relation} relative L2 {worst[0]:.3g} (slot {worst[1]})"), None
+    summaries = []
+    for absolute, unit in ((False, "relative"), (True, "absolute (zero reference)")):
+        group = [(s["statistics"]["relative_l2"], s["slot"]) for s in record["slots"]
+                 if s["statistics"]["relative_l2_is_absolute"] == absolute]
+        if group:
+            worst, slot = max(group)
+            summaries.append(f"{unit} L2 {worst:.3g} (slot {slot})")
+    return Verdict(True, f"measured: {arm.relation} " + ", ".join(summaries)), None
 
 
 def judge(arm: Arm, outcome: dict | None, process: dict | None = None) -> Verdict:
@@ -419,6 +432,8 @@ def judge(arm: Arm, outcome: dict | None, process: dict | None = None) -> Verdic
         if outcome.get("error"):
             failure = _raised(outcome["error"])
             return Verdict(False, failure.text, detail=failure.detail)
+        if not outcome["cells"]:
+            return Verdict(False, f"{arm.cells}: empty derived set")
         failures = [(c["cell"], f) for c in outcome["cells"] if (f := _cell_failure(c, None))]
         if failures:
             text = f"AssertionError: {len(failures)} cells of {arm.cells} failed:\n" + "\n".join(

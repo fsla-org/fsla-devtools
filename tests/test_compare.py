@@ -29,6 +29,7 @@ from fsla_devtools.compare import (
     assert_slots_close,
     describe,
 )
+from fsla_devtools.compare.evidence import Outcomes, complete
 from fsla_devtools.compare.pair import ARM_ENV, RUNS, Arm, check, judge, relation_name, run_paths
 from fsla_devtools.compare.statistics import Layout, error_statistics
 
@@ -43,6 +44,25 @@ HAND = Rule("hand", clauses=(Clause(atol=1e-3, rtol=1e-2), Clause(atol=0.03)))
 
 def slots(values) -> torch.Tensor:
     return torch.tensor(values, dtype=torch.float64)
+
+
+class Evidence(unittest.TestCase):
+    def test_selected_tests_and_case_identities_must_both_be_complete(self):
+        outcomes = Outcomes()
+        item = types.SimpleNamespace(nodeid="case", name="row", fixturenames=["evidence"],
+                                     module=types.SimpleNamespace(NUMERICAL_CASES={"read"}))
+        outcomes.pytest_collection_finish(types.SimpleNamespace(items=[item]))
+        cases = {"read": {"status": "failed"}, "row": {}}
+        self.assertFalse(complete(outcomes.tests, outcomes.expected, cases))
+        report = types.SimpleNamespace(nodeid="case", failed=False, skipped=False, when="call", outcome="passed")
+        outcomes.pytest_runtest_logreport(report)
+        self.assertTrue(complete(outcomes.tests, outcomes.expected, cases))
+        self.assertFalse(complete(outcomes.tests, outcomes.expected, {"read": {}, "other": {}}))
+        report.wasxfail = "missing implementation"
+        outcomes.pytest_runtest_logreport(report)
+        self.assertFalse(complete(outcomes.tests, outcomes.expected, cases))
+        self.assertTrue(complete({"plan": "passed"}, [], {}))
+        self.assertFalse(complete({}, [], {}))
 
 
 class RuleForm(unittest.TestCase):
@@ -194,6 +214,14 @@ class TheOneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             arm(failing=("y",))
 
+    def test_empty_derived_set_and_an_owed_slot_that_never_compared_fail(self):
+        derived = Arm(pair="fake_pair:PAIR", cells="fake_pair:derived_set")
+        self.assertFalse(judge(derived, {"cells": [], "error": None}).passed)
+        arm = Arm(pair="fake_pair:PAIR", cell=fake_pair.SERVED, owed="numerical", failing=["y"])
+        outcome = {"cell": arm.cell, "serves": None, "error": None,
+                   "slots": [{"slot": "y", "message": "shape mismatch", "failed": None}]}
+        self.assertFalse(judge(arm, outcome).passed)
+
     def test_a_derived_set_runs_each_cell_against_the_contract_and_names_each_that_fails(self):
         check(Arm(pair="fake_pair:PAIR", cells="fake_pair:derived_set"))
         with self.assertRaises(AssertionError) as raised:
@@ -244,6 +272,19 @@ class TheStatistics(unittest.TestCase):
         self.assertEqual((got["absolute_l2"], got["reference_l2"], got["relative_l2_is_absolute"]), (1.0, 5.0, False))
         zero = error_statistics(slots([0.0, 2.0]), slots([0.0, 0.0]))
         self.assertEqual((zero["relative_l2"], zero["relative_l2_is_absolute"]), (2.0, True))
+
+    def test_extreme_finite_magnitudes_and_nonfinite_failure_records(self):
+        for x in (1e200, 1e-200):
+            stats = error_statistics(slots([2*x]), slots([x]), Layout(token_axis=0))
+            self.assertEqual(stats["relative_l2"], 1)
+            self.assertEqual(stats["max_abs"], x)
+            self.assertEqual(stats["token_head_l2"]["max"], x)
+            json.dumps(stats, allow_nan=False)
+        with self.assertRaises(OverflowError):
+            error_statistics(slots([-1e308]), slots([1e308]))
+        failure = compare.slots_close(slots([math.inf]), slots([1]), rule=HAND, what="finite")
+        self.assertEqual(failure["failed"], 1)
+        json.dumps(failure, allow_nan=False)
 
     def test_a_nonfinite_slot_is_counted_on_its_side_and_leaves_the_norms_of_the_rest(self):
         got = error_statistics(slots([1.0, math.nan, 3.0]), slots([1.0, 2.0, math.inf]))
@@ -385,6 +426,18 @@ class ThePathsForm(unittest.TestCase):
             slot.update(slots=None, failed=None, worst=None, message="AssertionError: shapes differ")
         for measured in (True, False):
             self.assertFalse(judge(paths_arm(fake_pair.SERVED, "A-C", measure=measured), out).passed)
+
+    def test_owed_slots_require_a_comparison_and_zero_references_keep_their_units(self):
+        arm = paths_arm(fake_pair.SERVED, "A-B", owed="numerical", failing=["y"])
+        out = run_paths(arm)
+        slot = out["relations"]["A-B"]["slots"][0]
+        slot.update(failed=None, message="bad shape")
+        self.assertFalse(judge(arm, out).passed)
+        out = run_paths(arm)
+        out["relations"]["A-C"]["slots"][0]["statistics"] = error_statistics(slots([2]), slots([0]))
+        verdict = judge(paths_arm(fake_pair.SERVED, "A-C", measure=True), out)
+        self.assertIn("absolute (zero reference) L2 2", verdict.text)
+        self.assertIn("relative L2", verdict.text)
 
     def test_a_judged_relation_with_empty_rules_or_rules_that_resolve_to_nothing_is_refused(self):
         arm = paths_arm(fake_pair.SERVED, "A-B")

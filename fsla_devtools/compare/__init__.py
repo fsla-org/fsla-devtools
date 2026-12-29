@@ -193,7 +193,13 @@ def slots_close(actual, reference, *, rule, what, cell=None) -> dict:
             f"{what}: {judged.failed} of {judged.err.numel()} slots are off the oracle ({rule.name}); the worst, at "
             f"{tuple(w['at'])}, is off by {w['error']:.4g} against an allowance of {w['allowance']:.4g} set by "
             f"{named} (kernel {w['kernel']:.6g}, oracle {w['oracle']:.6g})")
+    out["worst"] = {k: _finite(v) for k, v in out["worst"].items()}
     return out
+
+
+def _finite(value):
+    """Keep the failure message, with JSON null for an unrepresentable diagnostic number."""
+    return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
 def slots_measured(actual, reference, *, what, cell=None) -> dict:
@@ -233,12 +239,12 @@ def _margins(rule, clauses, what, err, reference, ratio, bad, binding) -> dict:
     rel = torch.where(err == 0, 0.0, err / reference.abs()).nan_to_num(nan=math.inf, posinf=math.inf)
     passing = ratio[~bad]
     counts = torch.bincount(binding.flatten(), minlength=clauses).tolist()
-    frontier = {f"{r:g}": float(err[rel > r].max()) if bool((rel > r).any()) else 0.0 for r in frontier_rtols(rule)}
+    frontier = {f"{r:g}": _finite(float(err[rel > r].max())) if bool((rel > r).any()) else 0.0 for r in frontier_rtols(rule)}
     row = {"output": rule.name, "what": what, "slots": reference.numel(), "failed": int(bad.sum()),
            "worst": float(passing.max()) if passing.numel() else None, "binding": counts, "frontier": frontier}
     if MARGINS_FILE:
         with open(MARGINS_FILE, "a") as f:
-            f.write(json.dumps(row) + "\n")
+            f.write(json.dumps(row, allow_nan=False) + "\n")
     return row
 
 

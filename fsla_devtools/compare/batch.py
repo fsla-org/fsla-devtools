@@ -194,7 +194,7 @@ def run_arm(pair, spec: dict, scratch: Path, *, device: bool) -> dict:
                     part.write_text(json.dumps({"infrastructure": broken}))
                 else:
                     outcome = run(pair, arm)
-                    part.write_text(json.dumps({"outcome": _synchronized(outcome) if device else outcome}))
+                    part.write_text(json.dumps({"outcome": _synchronized(outcome) if device else outcome}, allow_nan=False))
             except BaseException:  # noqa: BLE001 -- the child reports nothing else: its parent records its end
                 traceback.print_exc()
                 code = 1
@@ -245,7 +245,7 @@ def run_arms(manifest: dict, *, device: bool) -> int:
     with tempfile.TemporaryDirectory(prefix="arms-") as scratch:
         for spec in manifest["arms"]:
             result = run_arm(pair, spec, Path(scratch), device=device)
-            Path(spec["result"]).write_text(json.dumps(result, indent=1) + "\n")
+            Path(spec["result"]).write_text(json.dumps(result, indent=1, allow_nan=False) + "\n")
             ended = result["process"] or "an outcome"
             print(f"comparison batch: {spec['key']}: {ended} in {result['wall_s']} s", flush=True)
     return 0

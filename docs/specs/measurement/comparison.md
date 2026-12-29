@@ -27,6 +27,16 @@ batch result carries them, and where `fsla_devtools.compare.MARGINS_FILE` is set
 A workspace's rules, their derivations and the cells that feed them are its own, beside its kernels; the form and the
 comparison are this module's. The diff's `per-slot` strategy is the same primitive ([the diff](diff.md#the-diff)).
 
+Compare the declared difference on a common draw. Each path owns any mutable state and returns
+stable outputs. A path must preserve shared operands for the next path. Document which inputs vary
+and which stay fixed. Match immutable inputs directly and copy only the state each path advances.
+
+A comparison error cannot satisfy an expected numerical miss. An empty derived set fails. Measured
+relations report absolute L2 separately for zero references. A diagnostic number outside the JSON
+number range is null or a recorded comparison error. A device suite records every selected test and
+the expected case identities. Completion requires every test to pass and every declared observation
+to appear. A completed diagnostic can still report a numerical failure.
+
 **A PAIR** (`fsla_devtools.compare.pair.Pair`) is a workspace's declaration of two things compared, written once,
 beside its kernel's tests:
 
