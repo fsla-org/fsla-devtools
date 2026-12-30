@@ -181,6 +181,12 @@ class Stopwatch(unittest.TestCase):
         self.use()
         from fsla_devtools.timing import stopwatch
 
+        # Upload enqueues work on the current stream. Setup must wait for it before the first block.
+        def synchronize():
+            if self.log and self.log[-1] == ("upload", 31, 52):
+                self.log.append("upload complete")
+
+        sys.modules["torch"].cuda.synchronize = synchronize
         around = []
         timed, instrument = stopwatch.stopwatch(self.call, self.reset, lambda launch: (around.append(1), launch()))
         self.assertEqual(instrument, stopwatch.INSTRUMENT)
@@ -189,7 +195,7 @@ class Stopwatch(unittest.TestCase):
         # runs the launch bare (never `around`), once
         # the stamps inside it, around the call: stamp 0, the call, stamp 1
         self.assertEqual(self.log, warm + ["reset", "graph keep=True", "capture", "stamp 0", "call", "stamp 1", "captured",
-                                           "instantiate", ("upload", 31, 52)])
+                                           "instantiate", ("upload", 31, 52), "upload complete"])
         self.assertEqual(len(around), stopwatch.WARMUP_FLOOR)
 
     def test_graph_upload_failure_precedes_any_blocked_replay(self):
@@ -370,15 +376,6 @@ class Stopwatch(unittest.TestCase):
             with self.assertRaisesRegex(stopwatch.StopwatchError, "captured no work"):
                 stopwatch.stopwatch(self.call)
         #: one node of work beside the stamps (a kernel, a copy or a fill) is a capture of work
-        self.upload_status = 0
-
-        def upload(executable, stream):
-            self.log.append(("upload", executable.value, stream.value))
-            return self.upload_status
-
-        loader = patch.object(stopwatch.ctypes, "CDLL", return_value=types.SimpleNamespace(cuGraphUpload=upload))
-        loader.start()
-        self.addCleanup(loader.stop)
         self.nodes = stopwatch.STAMP_NODES + 1
         stopwatch.stopwatch(self.call)
 
