@@ -8,6 +8,7 @@ import sys
 import types
 import unittest
 from contextlib import contextmanager
+from unittest.mock import patch
 
 
 def fake_torch(log, spans, with_warm=True):
@@ -15,6 +16,8 @@ def fake_torch(log, spans, with_warm=True):
     (microseconds) and one host event."""
     cuda = types.SimpleNamespace(synchronize=lambda: None, _sleep=lambda cycles: log.append("warm"), current_device=lambda: 0,
                                  get_device_properties=lambda d: types.SimpleNamespace(L2_cache_size=50 << 20))
+
+    cuda.current_stream = lambda: types.SimpleNamespace(cuda_stream=52)
 
     class Scrub:
         def __init__(self, size):
@@ -42,6 +45,9 @@ def fake_torch(log, spans, with_warm=True):
 
         def instantiate(self):
             log.append("instantiate")
+
+        def raw_cuda_graph_exec(self):
+            return 31
 
         def replay(self):
             log.append("replay")
@@ -137,6 +143,15 @@ class Stopwatch(unittest.TestCase):
         self.blocker = blocker._blocker = Blocker(self.log)
         self.addCleanup(setattr, blocker, "_blocker", None)
         #: the captured graph's nodes, which the driver counts: the two stamps and one of work, unless a test says other
+        self.upload_status = 0
+
+        def upload(executable, stream):
+            self.log.append(("upload", executable.value, stream.value))
+            return self.upload_status
+
+        loader = patch.object(stopwatch.ctypes, "CDLL", return_value=types.SimpleNamespace(cuGraphUpload=upload))
+        loader.start()
+        self.addCleanup(loader.stop)
         self.nodes = stopwatch.STAMP_NODES + 1
         self.addCleanup(setattr, stopwatch, "_nodes", stopwatch._nodes)
         stopwatch._nodes = lambda graph: self.nodes
@@ -174,8 +189,18 @@ class Stopwatch(unittest.TestCase):
         # runs the launch bare (never `around`), once
         # the stamps inside it, around the call: stamp 0, the call, stamp 1
         self.assertEqual(self.log, warm + ["reset", "graph keep=True", "capture", "stamp 0", "call", "stamp 1", "captured",
-                                           "instantiate"])
+                                           "instantiate", ("upload", 31, 52)])
         self.assertEqual(len(around), stopwatch.WARMUP_FLOOR)
+
+    def test_graph_upload_failure_precedes_any_blocked_replay(self):
+        self.use()
+        from fsla_devtools.timing import stopwatch
+
+        self.upload_status = 1
+        with self.assertRaisesRegex(stopwatch.StopwatchError, "cuGraphUpload: CUresult 1"):
+            stopwatch.stopwatch(self.call)
+        self.assertNotIn("block", self.log)
+        self.assertNotIn("replay", self.log)
 
     def test_a_timed_call_is_one_replay_its_gpu_time_the_graphs_stamps_span(self):
         self.use()
@@ -345,6 +370,15 @@ class Stopwatch(unittest.TestCase):
             with self.assertRaisesRegex(stopwatch.StopwatchError, "captured no work"):
                 stopwatch.stopwatch(self.call)
         #: one node of work beside the stamps (a kernel, a copy or a fill) is a capture of work
+        self.upload_status = 0
+
+        def upload(executable, stream):
+            self.log.append(("upload", executable.value, stream.value))
+            return self.upload_status
+
+        loader = patch.object(stopwatch.ctypes, "CDLL", return_value=types.SimpleNamespace(cuGraphUpload=upload))
+        loader.start()
+        self.addCleanup(loader.stop)
         self.nodes = stopwatch.STAMP_NODES + 1
         stopwatch.stopwatch(self.call)
 

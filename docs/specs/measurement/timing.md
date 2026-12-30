@@ -142,6 +142,10 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
   clock's stamps kernel (`sm_clock.py`) is initialized and its output allocated before the capture and kept at one
   address for the graph's lifetime. Its reset restores what a call changed, in place, between replays, as between calls.
   Programmatic dependent launch edges of the call are kept by the capture (CUDA 12.3 and later).
+  During setup the worker instantiates the graph, uploads the executable to the replay stream with
+  `cuGraphUpload` and waits for completion. This prepares large graphs without executing the call or
+  modifying its state. Deferring the upload until the first blocked launch can make host submission
+  wait for work queued behind the blocker. Upload failure rejects setup.
 - THE STAMPS ARE NORMAL LAUNCHES, never programmatic dependents (`cuLaunchKernel`, no launch attribute, no
   `griddepcontrol` in the kernel): the end stamp starts only once the call's last kernel has finished whole, even where
   that kernel lets its dependents start early, and the start stamp finishes before the call's first kernel starts. A test

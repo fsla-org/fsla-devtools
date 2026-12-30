@@ -138,6 +138,14 @@ def _nodes(graph) -> int:
     return count.value
 
 
+def _upload(graph, stream) -> None:
+    """The first launch can wait for graph upload behind the blocker. Upload before any blocked replay."""
+    cuda = ctypes.CDLL("libcuda.so.1")
+    status = cuda.cuGraphUpload(ctypes.c_void_p(graph.raw_cuda_graph_exec()), ctypes.c_void_p(stream.cuda_stream))
+    if status:
+        raise StopwatchError(f"the executable graph could not be uploaded (cuGraphUpload: CUresult {status})")
+
+
 #: THE WARM LAUNCH'S KERNEL by its name (torch's `_sleep`): the tracer sets itself up at its first launch, and one launch of
 #: it, finished before the traced window, takes that set-up out of the window; dropped by name, never by position
 WARM = "spin_kernel"
@@ -253,6 +261,7 @@ class Replay:
             raise StopwatchError("the call captured no work: it launched nothing on the stream it was called on, so its "
                                  "replay runs nothing but the stamps")
         graph.instantiate()
+        _upload(graph, torch.cuda.current_stream())
         torch.cuda.synchronize()
         self.graph = graph
 
