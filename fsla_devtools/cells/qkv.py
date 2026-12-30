@@ -1,10 +1,11 @@
 """QKV CELLS: attention's input as data -- queries, keys and values after their projections.
 
 A QKV cell (`fsla_devtools.cells.form.Cell`, kind `qkv`) is ``B`` sequences of ``tokens`` tokens, ``H`` heads of width
-``dv``, in ``dtype``, whether the problem is causal, and the seed of the device generator its queries, keys and values
-are drawn from, in that order.
+``dv``, in ``dtype``, whether the problem is causal, and the root seed for independent query, key and value streams.
 """
 from __future__ import annotations
+
+from .streams import Stream
 
 
 def check(cell) -> None:
@@ -16,9 +17,9 @@ def realize(cell, device: str = "cuda"):
     """``(q, k, v)``, each ``[B, H, tokens, dv]``."""
     import torch
 
-    generator = torch.Generator(device=device).manual_seed(cell.seed)
     return tuple(torch.randn(cell.B, cell.H, cell.tokens, cell.dv, device=device, dtype=cell.torch_dtype,
-                             generator=generator) for _ in range(3))
+                             generator=role.generator(cell.seed, device))
+                 for role in (Stream.QUERY, Stream.KEY, Stream.VALUE))
 
 
 __all__ = ["check", "realize"]

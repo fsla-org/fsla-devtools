@@ -6,17 +6,15 @@ A layer cell (`fsla_devtools.cells.form.Cell`, kind `layer`) is a batch of ``B``
 that comes first and leaves the state the ``tokens`` continue), hidden states of width ``hidden`` and values of
 ``H`` write heads of width ``dv``, in one dtype; its ROUTING in FSLA's own terms (the topology, a write activation a
 level, a read tuple a read head of its ``group``) and its logit ``gain``, the factor the layer's routing projection is
-scaled by. How a package's layer is constructed from that is the package's (fsla's `measure.cells.layer`). ``seed`` is
-the cell's: an arm that initializes parameters seeds them from it (`torch.manual_seed(seed)` immediately before
-construction), and the inputs come from a device generator at ``seed + 500``, so a construction never moves them and
-two cells that differ only in how the layer is built read the same tensors.
+scaled by. How a package's layer is constructed from that is the package's (fsla's `measure.cells.layer`).
+Each operand has its own stream
+derived from the cell seed. A populated call draws its prefix separately from the timed input.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-#: the offset of the input generator's seed from the parameter seed
-INPUT_SEED_OFFSET = 500
+from .streams import Stream
 
 
 def check(cell) -> None:
@@ -52,11 +50,19 @@ class RealizedLayer:
 def realize(cell, device: str = "cuda") -> RealizedLayer:
     import torch
 
-    gen = torch.Generator(device=device).manual_seed(cell.seed + INPUT_SEED_OFFSET)
+    prefix = cell.tokens if cell.decode_steps else cell.context
     total = cell.context + cell.tokens + cell.decode_steps
-    x = torch.randn((cell.B, total, cell.hidden_size), device=device, dtype=cell.torch_dtype, generator=gen)
-    v = torch.randn((cell.B, total, cell.H, cell.dv), device=device, dtype=cell.torch_dtype, generator=gen)
+
+    def draw(shape, history, current):
+        data = torch.empty((cell.B, total, *shape), device=device, dtype=cell.torch_dtype)
+        if prefix:
+            data[:, :prefix].normal_(generator=history.generator(cell.seed, device))
+        data[:, prefix:].normal_(generator=current.generator(cell.seed, device))
+        return data
+
+    x = draw((cell.hidden_size,), Stream.PREFIX_HIDDEN, Stream.HIDDEN)
+    v = draw((cell.H, cell.dv), Stream.PREFIX_VALUES, Stream.VALUES)
     return RealizedLayer(cell, x, v)
 
 
-__all__ = ["INPUT_SEED_OFFSET", "RealizedLayer", "check", "realize"]
+__all__ = ["RealizedLayer", "check", "realize"]

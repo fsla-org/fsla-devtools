@@ -45,7 +45,7 @@ class Realized(unittest.TestCase):
                 torch.cuda.empty_cache()
 
     def test_a_layer_cell_and_a_qkv_cell_realize_their_shapes(self):
-        drawn = layer.realize(cell("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"))
+        drawn = layer.realize(cell("layer-alt-entmax1.5-16x16-T128-w128-b2-h2-dec8-fp32-s4"))
         self.assertEqual((tuple(drawn.x.shape), tuple(drawn.v.shape)), ((2, 136, 128), (2, 136, 2, 64)))
         self.assertEqual(tuple(drawn.prefill[1].shape), (2, 128, 2, 64))
         q, k, v = qkv.realize(cell("qkv-L256-dv64"))

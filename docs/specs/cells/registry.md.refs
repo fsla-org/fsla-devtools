@@ -5,5 +5,6 @@
 {"pinned_at": "8fa1164c9875", "reviewed": true, "sha256": "e8c8c7f6ac424b22", "target": "fsla_devtools/cells/carry.py::realize"}
 {"pinned_at": "54570cc8f839", "reviewed": true, "sha256": "da3915e2801af929", "target": "fsla_devtools/cells/form.py::Cell"}
 {"pinned_at": "0b29ad39a9f1", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/renames.json"}
+{"pinned_at": "11bb9c2a914a", "reviewed": true, "sha256": "", "target": "fsla_devtools/cells/streams.py"}
 {"pinned_at": "b4e1978dc23f", "reviewed": true, "sha256": "", "target": "tests/test_cell_generators.py"}
 {"pinned_at": "7922ae0b8b76", "reviewed": true, "sha256": "", "target": "tests/test_central_cells.py"}

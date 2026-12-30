@@ -13,7 +13,7 @@ from pathlib import Path
 
 import torch
 
-from fsla_devtools.cells import FILES, build, carry, cell, central, decode, form, layer, producer
+from fsla_devtools.cells import FILES, build, carry, cell, central, decode, form, layer, producer, qkv
 
 #: THE CORNERS, frozen: a named region of the distribution, once a cell, never leaves the registry.
 CORNERS = ("carry-tied-k4-256x256-T1024-s35906", "carry-concentrated-256x256-T1024-s24995",
@@ -140,14 +140,19 @@ class Names(unittest.TestCase):
         self.assertEqual(cell("carry-cohort-k16-c64-256x256-T1024-s61237").cohort, 64)
         self.assertEqual(cell("carry-dense-64x64-T256-sup0.25-carried-s48269").support, 0.25)
         self.assertEqual(cell("carry-alt-k4-256x256-T65536-h4-s28843").H, 4)
-        decode = cell("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4")
+        decode = cell("layer-alt-entmax1.5-16x16-T128-w128-b2-h2-dec8-fp32-s4")
         self.assertEqual((decode.H, decode.decode_steps, decode.dtype, decode.gain), (2, 8, "fp32", 1.0))
-        continued = cell("layer-alt-entmax1.5-16x16x16x16-T4096-q4-h4-g4-ctx65536-s7431")
+        continued = cell("layer-alt-entmax1.5-16x16x16x16-T4096-w2048-q4-h4-g4-ctx65536-s7431")
         self.assertEqual((continued.context, continued.tokens, continued.decode_steps), (65536, 4096, 0))
-        self.assertEqual(cell("layer-dense-softmax-256-T128-h2-dec8-fp32-s10").routing.write, ("softmax",))
-        self.assertEqual(cell("layer-alt-entmax1.5-8x8x8x8-T512-g8-s3").gain, 8.0)
+        self.assertEqual(cell("layer-dense-softmax-256-T128-w128-b2-h2-dec8-fp32-s10").routing.write, ("softmax",))
+        self.assertEqual(cell("layer-alt-entmax1.5-8x8x8x8-T512-w512-b2-g8-s3").gain, 8.0)
         self.assertEqual(cell("producer-w16-s30-masked-a2").routing.write, ("entmax2",))
-        self.assertEqual(cell("qkv-L65536-dv64-h4").H, 4)
+        for power in range(12, 21):
+            tokens = 1 << power
+            qkv = cell(f"qkv-L{tokens}-dv64-h4")
+            layer = cell(f"layer-alt-entmax1.5-16x16x16x16-T{tokens}-w2048-h4-g4-s7401")
+            self.assertEqual((qkv.H, qkv.tokens, qkv.seed), (4, tokens, 0))
+            self.assertEqual((layer.H, layer.group, layer.tokens, layer.gain, layer.seed), (4, 1, tokens, 4, 7401))
         step = cell("decode-alt-k4-256x256-q4-carried-h4-s7106")
         self.assertEqual((step.group, step.H, step.state, step.tokens, step.dv), (4, 4, "carried", 1, 64))
         self.assertEqual(cell("decode-alt-k4-64x64-q2-dv32-s7102").dv, 32)
@@ -161,7 +166,6 @@ class Names(unittest.TestCase):
         self.assertFalse(set(moved) & set(central().cells), "an old name is a cell again")
         self.assertFalse(set(moved) & set(moved.values()))
         for old, new in moved.items():
-            self.assertEqual(old, new.rsplit("-s", 1)[0], "a rename only adds the seed")
             self.assertEqual(canonical(old), new)
             self.assertEqual(canonical(new), new)
 
@@ -247,8 +251,8 @@ class Decodes(unittest.TestCase):
         self.assertEqual(form.cell(None, **dict(STEP, group=2, routing=heads)).name,
                          "decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q2-s0")
         tied = {"topology": [4, 5], "write": ["entmax1.5", "softmax"], "read": [["tied", "softmax"]]}
-        self.assertEqual(form.cell(None, kind="layer", seed=7, tokens=40, H=2, dv=32, routing=tied).name,
-                         "layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7")
+        self.assertEqual(form.cell(None, kind="layer", seed=7, tokens=40, hidden=96, B=3, H=2, dv=32, routing=tied).name,
+                         "layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-w96-b3-dv32-h2-s7")
 
     def test_a_decode_cell_draws_its_counts_on_each_head_and_its_state_after_its_operands(self):
         made = form.cell(None, **dict(STEP, group=2, H=2, B=2))
@@ -332,7 +336,9 @@ class PairedInputs(unittest.TestCase):
 
     def test_every_dense_layer_cell_of_the_sweep_has_a_partner_of_its_seed(self):
         pairs = self.pairs("layer", "layer", "softmax-", "entmax1.5-")
-        self.assertEqual(sorted(d.seed for d, _ in pairs), [7401, 7410, 7412, 7414, 7430])
+        self.assertEqual({(d.routing.N, d.decode_steps) for d, _ in pairs},
+                         {(256, 0), (4096, 0), (65536, 0), (1048576, 0), (65536, 1)})
+        self.assertTrue(all(d.seed == (7430 if d.decode_steps else 7401) for d, _ in pairs))
         for dense, alt in pairs:
             self.assertEqual((dense.routing.topology, dense.group, dense.H, dense.hidden, dense.dv, dense.gain),
                              (alt.routing.topology, alt.group, alt.H, alt.hidden, alt.dv, alt.gain))
@@ -345,6 +351,36 @@ class PairedInputs(unittest.TestCase):
             self.assertEqual((dense.routing.topology, dense.group, dense.H, dense.dv, dense.state),
                              (alt.routing.topology, alt.group, alt.H, alt.dv, alt.state))
             self.assertNotEqual(dense.routing, alt.routing)
+
+    def test_operand_seeds_are_distinct_between_roles_and_adjacent_roots(self):
+        from fsla_devtools.cells.streams import Stream
+
+        seeds = [role.seed(root) for role in Stream for root in (7401, 7402)]
+        self.assertEqual(len(set(seeds)), len(seeds))
+
+    def test_forward_draws_are_independent_of_unrelated_geometry(self):
+        base = cell("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401")
+
+        def draw(**kwargs):
+            return layer.realize(dataclasses.replace(base, tokens=16, **kwargs), device="cpu")
+
+        a, b = draw(context=17), draw(context=39)
+        self.assertTrue(torch.equal(a.prefill[0], b.prefill[0]))
+        self.assertTrue(torch.equal(a.prefill[1], b.prefill[1]))
+        self.assertTrue(torch.equal(a.v, draw(context=17, hidden=384).v))
+        self.assertFalse(torch.equal(a.x[:, :16], a.prefill[0]))
+        self.assertFalse(torch.equal(a.x, draw(context=17, seed=91).x))
+        q, k, v = qkv.realize(form.Cell(kind="qkv", seed=0, tokens=16), device="cpu")
+        self.assertFalse(torch.equal(q, k) or torch.equal(q, v) or torch.equal(k, v))
+
+    def test_layer_gain_control_holds_the_draw_fixed(self):
+        stem = "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4"
+        controls = [cell(f"{stem}{suffix}-s7401") for suffix in ("", "-g4", "-g8", "-g16")]
+        self.assertEqual([c.gain for c in controls], [1, 4, 8, 16])
+        draws = [layer.realize(dataclasses.replace(c, tokens=64), device="cpu") for c in controls]
+        for draw in draws[1:]:
+            self.assertTrue(torch.equal(draw.x, draws[0].x))
+            self.assertTrue(torch.equal(draw.v, draws[0].v))
 
     def test_a_pair_of_layer_cells_draws_the_same_hidden_states_and_values(self):
         for dense, alt in self.pairs("layer", "layer", "softmax-", "entmax1.5-"):
@@ -364,7 +400,7 @@ class PairedInputs(unittest.TestCase):
 
     def test_populated_decode_pairs_differ_only_in_routing_and_note(self):
         for tokens in (4096, 16384, 65536, 262144, 1048576):
-            dense, alt = (build(central().cells[f"layer-{kind}-16x16x16x16-T{tokens}-q4-h4-g4-dec1-s7430"])
+            dense, alt = (build(central().cells[f"layer-{kind}-16x16x16x16-T{tokens}-w2048-q4-h4-g4-dec1-s7430"])
                           for kind in ("dense-softmax", "alt-entmax1.5"))
             self.assertEqual(dataclasses.replace(dense, routing=alt.routing, note=alt.note), alt)
             self.assertEqual(dense.routing.topology, alt.routing.topology)

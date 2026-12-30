@@ -49,7 +49,7 @@ corner its word. A layer's or a decode cell's routing no wiring word spells -- i
 sparse at an inner level alone, read heads that differ -- is SPELLED PER LEVEL, the write side then each read side, each
 level-side's entry in level order: `w.k3.k5-r.k7.k2` (a stated read tuple a `-r.` part where they differ); a carry routing no
 wiring spells is refused. `widths` is the topology, `256x256`. A field at its kind's STANDARD (`STANDARD`) is not
-named; a field the grammar does not spell (`UNNAMED`: the batch, the tier, a layer's hidden width, the note) is
+named; a field the grammar does not spell (`UNNAMED`: the tier, the note and batch outside layer and QKV cells) is
 not named either, and two cells whose names agree are refused when the registry loads. THE SEED is a named field,
 `-s<seed>`, last: a kind whose cells all state one seed holds it as its standard (a producer's, a QKV cell's), so its
 names do not carry it. A producer is `producer-w<width>-s<gain>-<dense|masked>-a<alpha>[-s<seed>]` and a QKV cell
@@ -190,7 +190,7 @@ PER_LEVEL = ("layer", "decode")
 #: seed, a decode step's one token
 STANDARD = {"carry": {}, "layer": {"H": 8}, "producer": {"tokens": 8, "seed": 20260915}, "qkv": {"seed": 0},
             "decode": {"tokens": 1}}
-#: what a name never spells: the batch, who a cell is sized for, a layer's hidden width, and the note
+#: Geometry is spelled separately for layer and QKV cells. Other kinds may omit the batch.
 UNNAMED = ("kind", "B", "tier", "hidden", "note")
 
 
@@ -257,7 +257,8 @@ def name(cell: Cell) -> str:
         parts += _seed(cell)
     elif cell.kind == "qkv":
         heads = [f"h{cell.H}"] if _standard(cell, "H") != cell.H else []
-        parts = [f"L{cell.tokens}", f"dv{cell.dv}", *heads, *_seed(cell)]
+        batch = [f"b{cell.B}"] if cell.B != 1 else []
+        parts = [f"L{cell.tokens}", f"dv{cell.dv}", *heads, *batch, *_seed(cell)]
         spelled = {"tokens", "dv", "H", "seed"}
     else:
         parts = [_routing_word(cell), "x".join(map(str, cell.routing.topology))]
@@ -266,6 +267,11 @@ def name(cell: Cell) -> str:
         if cell.kind != "decode" or cell.tokens != _standard(cell, "tokens"):
             parts.append(f"T{cell.tokens}")
         spelled.add("tokens")
+        if cell.kind == "layer":
+            if cell.hidden:
+                parts.append(f"w{cell.hidden}")
+            if cell.B != 1:
+                parts.append(f"b{cell.B}")
         for field, spell in _SUFFIXES:
             spelled.add(field)
             if getattr(cell, field) != _standard(cell, field):
