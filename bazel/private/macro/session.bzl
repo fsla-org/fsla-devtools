@@ -22,7 +22,7 @@ def _member_targets(name, visibility, members, measured, venv, compatible):
         session_member_rule(name = name + "." + key, visibility = visibility, measured = measured, entry = label, venv = venv,
                             tags = ["manual"], target_compatible_with = compatible)
 
-def _device_session_impl(name, visibility, entries, members, needs, venv, workspace, clock, claim, processes_per_bundle, memory, calls,
+def _device_session_impl(name, visibility, entries, members, needs, venv, workspace, clock, claim, processes_per_member, memory, calls,
                          rounds, reps, warmup, timeout_s, clock_mhz, actions, split_store, trace, requires, tags, python_headers):
     clock_mhz = clock_mhz or None
 
@@ -44,7 +44,7 @@ def _device_session_impl(name, visibility, entries, members, needs, venv, worksp
     routing = device_routing(name, needs, timeout_s, clock_mhz)
     stored = store_routing(kwargs)
     compatible = routing["target_compatible_with"] + stored["target_compatible_with"]
-    program = dict(clock = clock, claim = claim, processes_per_bundle = processes_per_bundle, memory = memory, trace = trace,
+    program = dict(clock = clock, claim = claim, processes_per_member = processes_per_member, memory = memory, trace = trace,
                    calls = calls, reps = reps, warmup = warmup, stored_as = name,
                    workspace = workspace or native.module_name(), venv = venv, tags = ["manual"])
     if actions < 1 or rounds < actions or rounds % actions:
@@ -93,20 +93,11 @@ device_session = macro(
     session's own label through the store step (store.bzl), once; `timeout_s` its stated timeout (`device.bzl`'s
     `TIMEOUT`), each action's own.
 
-    A session (`entries`, `clock` the reader that proves a locked clock, `rounds`, `reps`, `warmup`, `claim`: `locked`
-    runs only on a locked clock, `processes_per_bundle` the processes of each bundle an entry's calls are spread over and
-    pooled, its record holding each entry's pooled time and its spread across them -- the bench's 2 and more, its
-    verdict refusing a difference under the spread). THE PRIMITIVE IS ONE ACTION OF `rounds` x `reps` (Blake, 2026-12-03:
-    the number of setups is not tied to the statistics): one set of processes per bundle times every entry `rounds` times,
-    interleaved, each rep a fresh seeded order, a ratio per round, on one box -- the setup (workers started, cells set up,
-    warm-up) paid once. `actions = k` (default 1) SPLITS THE SESSION'S ROUNDS OVER k INDEPENDENT ACTIONS
-    (`<name>.action<i>`, each `rounds / k` rounds, all the same `reps`; `k` divides `rounds`; a spot box lost under one
-    long action loses all of it, Blake, 2026-12-02): each action's sample directory is cached on its own, every one declares the
-    session's label as its affinity key (`device.bzl`'s `AFFINITY`: one box for the session's actions, a box lost
-    restarts the session together, 2026-12-03), and the session's target assembles them
-    (`fsla_devtools.timing.rounds`: what a record then means is that module's) into one session -- the pooled rounds'
-    ratios the verdict's median and spread -- and stores it. k = 1 is the one action itself, its record the primitive's,
-    with no assembly. Setups a session pays: k (k = 1, one; k = 2, two), whatever `rounds` is.
+    An independent timing session. Each entry and cell runs in a fresh worker per pass
+    (`processes_per_member`, default 1). A second pass reverses the seeded order. Each
+    worker warms up and stops independently. The configuration time is the median of
+    worker medians. For fixed rounds split across `actions`, each action starts
+    fresh workers on the same box and assembly preserves each worker's observations.
     Or a MEMORY PASS (`memory`: each member alone, the caching allocator's peak over `calls` and what
     it holds outside it), one action. `workspace` the repository's module name (`native.module_name()` by default): the
     first part of the stored label, `@<workspace>//<package>:<name>`. A machine that serves no platform for the needs,
@@ -139,7 +130,7 @@ device_session = macro(
         "workspace": attr.string(configurable = False, doc = "the repository's module name; by default this package's"),
         "clock": attr.label(doc = "the clock reader that proves a locked clock"),
         "claim": attr.string(configurable = False, doc = "`locked` runs the session only on a locked clock"),
-        "processes_per_bundle": attr.int(default = 1, configurable = False),
+        "processes_per_member": attr.int(default = 1, configurable = False),
         "memory": attr.bool(configurable = False, doc = "a memory pass, each member alone"),
         "calls": attr.int(default = 5, configurable = False),
         "rounds": attr.int(default = 8, configurable = False),

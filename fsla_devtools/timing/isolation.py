@@ -5,7 +5,7 @@ window. The session program (`session.py`) judges what they read.
 - A POISONED CONTEXT (`unusable`): after a member's set-up, reset or call raised, a trivial device operation (a
   one-element tensor written and read back) is run where the process holds a device context; where it fails, the
   context is unusable -- an illegal address, a launch failure, an assert on the device, whatever the message -- and the
-  session restarts the process. A fresh process is asked the same with its context made (`unusable(make=True)`).
+  session closes the process immediately.
 - THE PROCESS-WIDE SETTINGS (`snapshot`, `changed`, `restore`): torch's backend flags, its default dtype and its float32
   matmul precision, read wherever torch is loaded; and where the process holds a device context, the current device and
   stream, the context's limits and cache preference (the driver's `cuCtxGetLimit`, `cuCtxGetCacheConfig`) and the current
@@ -30,17 +30,10 @@ import types
 # ---------------------------------------------------------------------------------------------------------------- the context
 
 
-def unusable(make: bool = False) -> str | None:
-    """Why the process's device context cannot be used, or None: a one-element tensor written and read back on the device
-    where the process holds a context (`make`: made here, the check of a fresh process), and None where it holds none (a
-    process with no device work has no context to poison)."""
+def unusable() -> str | None:
+    """Probe an already initialized context after a failed call."""
     torch = sys.modules.get("torch")
-    if make and torch is None:
-        try:
-            import torch
-        except ImportError:
-            return None
-    if torch is None or not (torch.cuda.is_initialized() or (make and torch.cuda.is_available())):
+    if torch is None or not torch.cuda.is_initialized():
         return None
     try:
         one = torch.ones(1, device="cuda")

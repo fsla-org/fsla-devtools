@@ -289,7 +289,7 @@ device_session(
     clock = ":clock",
     entries = [":fixed"],
     needs = NEEDS,
-    processes_per_bundle = 2,
+    processes_per_member = 2,
     venv = VENV,
 )
 

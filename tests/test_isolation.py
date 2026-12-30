@@ -1,26 +1,7 @@
-"""THE MEMBERS OF A SESSION KEPT APART (`fsla_devtools.timing.isolation` and the session program,
-docs/specs/measurement/timing.md#isolation) on stub entries, no device: for each check, a member that does exactly what
-it catches beside one that does not.
-
-- Fault containment: a member that leaves its process's context unusable, at its set-up or in a timed call, fails with its
-  error; the process is restarted, the other members set up and warmed again in it and timed on, the rounds already timed
-  kept, the restart recorded and each sample's generation named. A fresh process unusable with no member in it, or a
-  restart past the bound, fails the session.
-- Process-wide settings: a member whose call changes one fails, the setting named, and the worker writes it back (a
-  member reading it sees it unchanged); one no writer can set back restarts the process. The set-up's eager warm-up calls
-  (before the capture) are read so too, a moved setting failing the set-up, and their drains: three late in a row fail it.
-- Work after return: a member whose calls leave the device running past their end, three in a row, fails; one late once
-  does not.
-- Memory drift: a member whose footprint grows every round is flagged with its growth a round, and fails past the bound.
-- Input corruption: a member whose input another member writes fails, the round named; one whose own call and reset write
-  its state and output does not.
-- The readers themselves on CPU tensors: the settings' snapshot and their writing back; the inputs reached through a
-  launch's closure, digested, and a write of one element seen.
-`python -m unittest tests.test_isolation`"""
+"""Process isolation, setup failure, device health and storage checks with host stand-ins."""
 from __future__ import annotations
 
 import functools
-import os
 import types
 import unittest
 from unittest import mock
@@ -44,19 +25,6 @@ class Isolation(SessionCase):
 
 
 class Containment(Isolation):
-    def logged(self):
-        """The requests the session sends its workers, each with the generation of the process it went to."""
-        log, real = [], pool.EntryWorker.ask
-
-        def ask(worker, request, what, answered=False):
-            log.append((request["op"], request.get("id"), worker.generation, what))
-            return real(worker, request, what, answered)
-
-        patcher = mock.patch.object(pool.EntryWorker, "ask", ask)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return log
-
     def test_setup_and_drop_leave_no_fixture_or_timer_in_the_worker(self):
         doc, members = self.run_session([self.entry("capture", "lifetime", params={"fail": "capture"}),
                                          self.entry("build", "lifetime", params={"fail": "build"}),
@@ -66,85 +34,37 @@ class Containment(Isolation):
         self.assertIn("build failed", members["//measure:build"]["error"])
         self.assertIn("outside", members["//measure:rejected"]["error"])
         self.assertEqual(members["//measure:next"]["status"], "ok")
-        self.assertEqual(doc["restarts"], [])
 
-    def test_a_call_leaves_no_fixture_or_timer_after_drop(self):
-        workers = pool.Pool()
-        self.addCleanup(workers.close)
-        entry = session._read(self.runfiles, self.entry("life", "lifetime"))
-        (member,) = session._members([entry], self.runfiles, workers, "run", {}, 1)
-        (worker,) = member.workers
-        for ident in ("a", "b"):
-            self.assertIn("ready", worker.ask({"op": "setup", "id": ident, **member.setup}, "setup"))
-            self.assertIn("gpu_ms", worker.ask({"op": "call", "id": ident}, "call"))
-            self.assertIn("dropped", worker.ask({"op": "drop", "id": ident}, "drop"))
+    def test_worker_exits_before_another_configuration_starts(self):
+        exited = []
+        real = pool.EntryWorker.close
 
-    def test_a_later_replica_failure_drops_the_first_before_the_next_setup(self):
-        log = self.logged()
-        with mock.patch.dict(os.environ, FAKE_BIAS_DIR=str(self.tmp)):
-            self.run_session([self.entry("once", "once"), self.entry("pid", "pid")], processes_per_bundle=2)
-        self.assertEqual([(op, ident) for op, ident, _, _ in log if op in ("setup", "drop")][:4],
-                         [("setup", "run-1:0:0"), ("setup", "run-1:0:1"), ("drop", "run-1:0:0"),
-                          ("setup", "run-1:1:0")])
+        def close(worker, ask=True):
+            real(worker, ask)
+            exited.append(worker.process.pid)
+            self.assertFalse(worker.alive)
 
-    def test_a_member_that_leaves_its_context_unusable_in_a_call_fails_and_its_process_restarts(self):
-        log = self.logged()
-        # 10 warm-up calls and 3 in round 0: the 14th call faults, in round 1
-        doc, members = self.run_session([self.entry("faults", "faults", params={"at": 14}), self.entry("pid", "pid")],
-                                         rounds=3)
-        faulted, bystander = members["//measure:faults"], members["//measure:pid"]
-        self.assertEqual(faulted["status"], "failed")
-        self.assertIn(ILLEGAL, faulted["error"])
-        self.assertEqual(bystander["status"], "ok")
-        (restart,) = doc["restarts"]
-        self.assertEqual({k: restart[k] for k in ("member", "process", "phase", "round", "generation")},
-                         {"member": faulted["id"], "process": 0, "phase": "timed", "round": 1, "generation": 1})
-        self.assertIn(ILLEGAL, restart["why"])
-        self.assertGreater(restart["at_s"], 0.0)
-        # the rounds timed before the restart are kept, each sample names its process's generation, and the fresh process
-        # is another process (the bystander's time is its process's id)
-        samples = self.mine(doc, bystander)
-        before = {s["gpu_ms"] for s in samples if s["generation"] == 0}
-        after = {s["gpu_ms"] for s in samples if s["generation"] == 1}
-        self.assertEqual(({s["round"] for s in samples if s["generation"] == 0} >= {0}, len(before), len(after)),
-                         (True, 1, 1))
-        self.assertNotEqual(before, after)
-        self.assertEqual(len(samples), 3 * 3)
-        generations = bystander["pooled"]["generations"]
-        self.assertEqual([(g["process"], g["generation"]) for g in generations], [(0, 0), (0, 1)])
-        self.assertIn(0, generations[0]["rounds"])
-        self.assertIn(2, generations[1]["rounds"])
-        # in the fresh process the bystander was set up, then warmed again, before its next timed call
-        fresh = [(op, what) for op, ident, generation, what in log if generation == 1 and op in ("setup", "call")]
-        self.assertEqual(fresh[0][0], "setup")
-        self.assertEqual([what for _op, what in fresh[1:1 + 10]], ["warmup"] * 10)
-        self.assertEqual(fresh[11], ("call", bystander["id"]))
+        start = pool.EntryWorker.__init__
+        active = []
 
-    def test_a_member_that_leaves_its_context_unusable_at_its_set_up_restarts_the_process_before_any_call(self):
-        doc, members = self.run_session([self.entry("fast", "fixed", params={"ms": 0.125}),
-                                         self.entry("faults", "faults", params={"at": 0})], processes_per_bundle=2)
-        self.assertEqual((members["//measure:fast"]["status"], members["//measure:faults"]["status"]), ("ok", "failed"))
-        (restart,) = doc["restarts"]
-        self.assertEqual((restart["phase"], restart["round"], restart["process"]), ("setup", None, 0))
-        # the member set up before the fault is set up again in the fresh process 0, and timed there alone
-        self.assertEqual({(s["process"], s["generation"]) for s in self.mine(doc, members["//measure:fast"])},
-                         {(0, 1), (1, 0)})
+        def create(worker, *args, **kwargs):
+            self.assertEqual(active, exited)
+            start(worker, *args, **kwargs)
+            active.append(worker.process.pid)
 
-    def test_a_fresh_process_unusable_with_no_member_in_it_or_a_restart_past_the_bound_fails_the_session(self):
-        real = pool.EntryWorker.ask
+        with mock.patch.object(pool.EntryWorker, "close", close), mock.patch.object(pool.EntryWorker, "__init__", create):
+            self.run_session([self.entry("two", "pid", cells=("t8", "t16")),
+                              self.entry("other", "pid")], processes_per_member=2)
+        self.assertEqual(active, exited)
+        self.assertEqual(len(active), 6)
 
-        def broken(worker, request, what, answered=False):
-            if request["op"] == "health":
-                return {"unusable": "CUDA error: no CUDA-capable device is detected"}
-            return real(worker, request, what, answered)
-
-        entries = [self.entry("faults", "faults", params={"at": 12}), self.entry("fast", "fixed", params={"ms": 0.125})]
-        with mock.patch.object(pool.EntryWorker, "ask", broken), \
-                self.assertRaisesRegex(session.Refused, "unusable with no member set up in it:\n.*no CUDA-capable"):
-            self.run_session(entries)
-        with mock.patch.object(session, "MAX_RESTARTS", 0), \
-                self.assertRaisesRegex(session.Refused, "past the session's 0 restarts"):
-            self.run_session(entries, run="run-2")
+    def test_faulted_context_is_released_and_other_members_finish(self):
+        for at in (0, 14):
+            doc, members = self.run_session([self.entry("faults", "faults", params={"at": at}),
+                                              self.entry("peer", "pid")], rounds=3, run=f"run-{at}")
+            self.assertIn(ILLEGAL, members["//measure:faults"]["error"])
+            self.assertEqual(members["//measure:peer"]["status"], "ok")
+            self.assertEqual(len(self.mine(doc, members["//measure:peer"])), 9)
 
 
 class GlobalState(Isolation):
@@ -155,14 +75,11 @@ class GlobalState(Isolation):
         self.assertIn("its call changed process-wide state: torch.backends.cudnn.benchmark False -> True", flips["error"])
         # the member beside it never saw the flag set: every one of its calls ran with it as it was
         self.assertEqual((reads["status"], {s["gpu_ms"] for s in self.mine(doc, reads)}), ("ok", {1.0}))
-        self.assertEqual(doc["restarts"], [])
 
-    def test_a_setting_no_writer_can_set_back_restarts_the_process(self):
+    def test_a_setting_no_writer_can_set_back_is_contained(self):
         doc, members = self.run_session([self.entry("sticks", "sticks"), self.entry("fast", "fixed", params={"ms": 0.125})])
         self.assertEqual(members["//measure:sticks"]["status"], "failed")
         self.assertIn("fake sticky setting 0 -> 1", members["//measure:sticks"]["error"])
-        (restart,) = doc["restarts"]
-        self.assertIn("could not be written back: fake sticky setting", restart["why"])
         self.assertEqual(members["//measure:fast"]["status"], "ok")
 
 
@@ -177,14 +94,12 @@ class EagerWarmUp(Isolation):
         self.assertIn("its call changed process-wide state: torch.backends.cudnn.benchmark False -> True", flips["error"])
         self.assertEqual(self.mine(doc, flips), [])
         self.assertEqual((reads["status"], {s["gpu_ms"] for s in self.mine(doc, reads)}), ("ok", {1.0}))
-        self.assertEqual(doc["restarts"], [])
 
-    def test_an_eager_call_that_moves_a_setting_no_writer_can_set_back_restarts_the_process(self):
+    def test_an_eager_call_that_moves_a_setting_no_writer_can_set_back_is_contained(self):
         doc, members = self.run_session([self.entry("sticks", "sticks_eagerly"),
                                          self.entry("fast", "fixed", params={"ms": 0.125})])
         self.assertIn("fake sticky setting 0 -> 1", members["//measure:sticks"]["error"])
-        (restart,) = doc["restarts"]
-        self.assertEqual((restart["phase"], members["//measure:fast"]["status"]), ("setup", "ok"))
+        self.assertEqual(members["//measure:fast"]["status"], "ok")
 
     def test_eager_calls_that_leave_the_device_running_fail_the_set_up_and_one_late_once_does_not(self):
         doc, members = self.run_session([
@@ -192,9 +107,7 @@ class EagerWarmUp(Isolation):
             self.entry("jitter", "lingers_eagerly", cells=("t16",), params={"after_s": [0.002, 0.00001, 0.002, 0.002]})])
         lingers, jitter = members["//measure:lingers"], members["//measure:jitter"]
         self.assertEqual((lingers["status"], self.mine(doc, lingers)), ("failed", []))
-        self.assertIn("work running after its call returned: the device ran 2.000 ms past the call's end (the bound 0.2 ms) "
-                      "on 3 of its set-up's eager calls in a row: work on a stream of its own, outside the call's capture",
-                      lingers["error"])
+        self.assertIn("outside the call's capture", lingers["error"])
         self.assertEqual(jitter["status"], "ok")
 
 
@@ -217,10 +130,10 @@ class MemoryDrift(Isolation):
         leaks, fast = members["//measure:leaks"], members["//measure:fast"]
         self.assertEqual(leaks["status"], "ok")
         # 3 calls a round, 1 MiB each: allocated grows 3 MiB a round (the stand-in reserves twice that)
-        self.assertEqual(leaks["footprint"], {"allocated": [3 * MIB, 6 * MIB, 9 * MIB, 12 * MIB],
+        self.assertEqual(leaks["workers"][0]["footprint"], {"allocated": [3 * MIB, 6 * MIB, 9 * MIB, 12 * MIB],
                                               "reserved": [6 * MIB, 12 * MIB, 18 * MIB, 24 * MIB]})
         self.assertEqual(leaks["leak"], {"bytes_per_round": 3 * MIB, "bytes": 12 * MIB, "rounds": 4})
-        self.assertEqual(fast["footprint"], {"allocated": [0] * 4, "reserved": [0] * 4})
+        self.assertEqual(fast["workers"][0]["footprint"], {"allocated": [0] * 4, "reserved": [0] * 4})
         self.assertNotIn("leak", fast)
 
     def test_a_steady_leak_past_the_bound_fails_the_member(self):
@@ -234,16 +147,10 @@ class MemoryDrift(Isolation):
 
 
 class InputCorruption(Isolation):
-    def test_a_member_whose_input_another_writes_fails_naming_the_round(self):
-        # the vandal's 11th call, its first timed one, writes the victim's input: round 0
-        doc, members = self.run_session([self.entry("victim", "victim"),
-                                         self.entry("vandal", "vandal", cells=("t16",), params={"at": 11})])
-        victim = members["//measure:victim"]
-        self.assertEqual(victim["status"], "failed")
-        self.assertIn("its inputs changed in round 0 (process 0) though neither its reset nor its call writes them",
-                      victim["error"])
-        self.assertIn("(64,) float32 on cpu (256 bytes)", victim["error"])
-        self.assertEqual(members["//measure:vandal"]["status"], "ok")
+    def test_unexpected_input_write_after_warmup_is_detected(self):
+        _, members = self.run_session([self.entry("victim", "victim", params={"at": 11}), self.entry("other", "pid")])
+        self.assertIn("its inputs changed in round 0", members["//measure:victim"]["error"])
+        self.assertEqual(members["//measure:other"]["status"], "ok")
 
     def test_a_member_whose_own_call_and_reset_write_its_state_and_output_is_not_flagged(self):
         _doc, members = self.run_session([self.entry("victim", "victim"),

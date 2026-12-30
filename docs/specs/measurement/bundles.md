@@ -9,7 +9,7 @@ applies-to:
 
 ### <a id="bundles"></a>Bundles: another commit in the same session
 
-A timing compares only inside the session that interleaved it, so two commits are entries of ONE run. Each commit is
+A comparison uses independent workers for both commits in the same session. Each commit is
 built in ITS OWN workspace by its own pins, as an ordinary cached build there through that workspace's front door,
 and kept by content in the machine's BUNDLE CACHE (`fsla_devtools.graph.bundle`); the environment extension's `bundle`
 tag only reads it:

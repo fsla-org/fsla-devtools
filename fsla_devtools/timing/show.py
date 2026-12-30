@@ -3,7 +3,7 @@ directory one session action wrote, read and printed, nothing stored -- the iter
 
     python -m fsla_devtools.timing.show [--output FILE] DIR
 
-Each member: its owner and cell, its median GPU time over every timed replay (`pooled`), each round's median and their
+Each member: its owner and cell, its median of worker medians (`pooled`), each round's median and their
 spread, the calls, and where the session traced, its median traced replay's kernels; then the clock the session ran at
 (before and after, whether it was locked) and the box. A member that failed is named with its error. The stored form of
 the same session is its `.store` target's, which refuses a tree with uncommitted changes. With `--output` the lines are
@@ -20,6 +20,8 @@ from pathlib import Path
 
 def lines(session: dict) -> list[str]:
     """The printed lines of a session's record (`session.json`)."""
+    if session.get("protocol") != "independent/v1":
+        raise ValueError("expected an independent timing session")
     out = []
     by_member: dict[str, list[dict]] = {}
     for s in session.get("samples", []):
@@ -30,16 +32,20 @@ def lines(session: dict) -> list[str]:
             out.append(f"{name}: {m.get('status')}: {m.get('error')}")
             continue
         samples = by_member.get(m["id"], [])
-        rounds: dict[int, list[float]] = {}
+        rounds: dict[tuple, list[float]] = {}
         for s in samples:
-            rounds.setdefault(s["round"], []).append(s["gpu_ms"])
+            rounds.setdefault((s.get("process"), s["round"]), []).append(s["gpu_ms"])
         per_round = [statistics.median(v) * 1000 for _, v in sorted(rounds.items())]
-        median = statistics.median([s["gpu_ms"] for s in samples]) * 1000 if samples else float("nan")
+        pooled = m["pooled"]
+        median = pooled["gpu_ms"] * 1000
         spread = (max(per_round) - min(per_round)) / median if per_round and median else 0.0
         rounds_text = (f"rounds {min(per_round):.2f}-{max(per_round):.2f} us ({spread:.1%} spread)" if per_round
                        else "no rounds")
-        out.append(f"{name}: GPU {median:.2f} us median of {len(samples)} replays; {rounds_text}")
-        b = (m.get("pooled") or {}).get("breakdown")
+        out.append(f"{name}: GPU {median:.2f} us worker median, {len(samples)} replays; {rounds_text}")
+        if m.get("workers"):
+            out.extend(f"  worker {w['process']}: {w['gpu_ms'] * 1000:.2f} us, {w['calls']} calls, "
+                       f"{w['rounds']} rounds, {w['exit']}" for w in m["workers"])
+        b = pooled.get("breakdown")
         if b:
             out.append(f"  the median traced replay: 0-{b['span_us']:.2f} us; kernels busy "
                        f"{b['span_us'] - b['idle_us']:.2f} us, overlapping {b['overlap_us']:.2f} us, "
@@ -50,7 +56,7 @@ def lines(session: dict) -> list[str]:
     before, after = clock.get("before"), clock.get("after")
     at = f"{before:.3f}-{after:.3f} GHz" if before and after else "not read"
     out.append(f"clock {at}, {'locked' if clock.get('locked') else 'unlocked'}; box {session.get('box')}; "
-               f"{session.get('rounds')} rounds x {session.get('reps')} reps")
+               f"{session['reps']} reps per round")
     return out
 
 

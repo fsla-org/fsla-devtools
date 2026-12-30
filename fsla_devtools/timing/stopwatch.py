@@ -40,8 +40,7 @@ from . import blocker as blocking
 #: queued
 INSTRUMENT = "cuda_graph_stamps+l2_flush+blocking"
 #: THE TIMING PROTOCOL a stored sample names in its semantics (`timer`, so `fsla_devtools.results.store.key` hashes it):
-#: the timer's version and the cache policy of its calls. A record without `timer` names its instrument in its output (or
-#: none), and states no version or cache policy: `protocol_of` reads those as unknown.
+#: the timer's version and the cache policy of its calls.
 TIMER_VERSION = 3
 CACHE = "flushed"
 
@@ -49,20 +48,6 @@ CACHE = "flushed"
 def protocol() -> dict:
     """The protocol this stopwatch times under: what a session's semantics record as `timer`."""
     return {"version": TIMER_VERSION, "instrument": INSTRUMENT, "cache": CACHE}
-
-
-def protocol_of(semantics: dict, output: dict | None = None) -> dict:
-    """The timing protocol a stored record names: its semantics' `timer`. A record without one (written before the
-    blocking kernel) is read from its output: the instrument the output records (its own `instrument`, else the one
-    instrument its members share), and every field the output does not state (the timer's `version`, the `cache` policy,
-    an instrument it names none of) None, never assumed. The stored key is not touched."""
-    if "timer" in semantics:
-        return semantics["timer"]
-    found = (output or {}).get("instrument")
-    if found is None:
-        named = {m["instrument"] for m in (output or {}).get("members", []) if m.get("instrument")}
-        found = next(iter(named)) if len(named) == 1 else None
-    return {"version": None, "instrument": found, "cache": None}
 
 
 #: the eager calls of each entry before its capture (the first builds' schedules, a JIT, an autotune and the caches done

@@ -149,14 +149,13 @@ class Reps(unittest.TestCase):
         from fsla_devtools.timing import reps
 
         conditions = {"reps": 1, "warmup": 1, "flush": None, "kernel": "k"}
-        pool = mock.Mock()
         worker = mock.Mock(ask=mock.Mock(return_value={"conditions": conditions}))
         entry = {"cells": ["c"], "executor": "e", "params": {}, "binds": [], "owner": "o"}
         cell = {"name": "n", "data": {}, "params": {}}
-        #: main's own imports (the pool, the session's readers) are stand-ins: the test needs no worker
-        fakes = {"fsla_devtools.timing.pool": types.SimpleNamespace(Pool=lambda: pool),
-                 "fsla_devtools.timing.session": types.SimpleNamespace(
-                     _worker=lambda *a: worker, _read=lambda r, p: entry if p == "e.json" else cell)}
+        #: Supply the worker and entry descriptions in memory.
+        fakes = {"fsla_devtools.timing.session": types.SimpleNamespace(
+                     _worker=lambda *a: contextlib.nullcontext(worker),
+                     _read=lambda r, p: entry if p == "e.json" else cell)}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env(tmp), clear=False), \
                 mock.patch.dict(sys.modules, fakes), contextlib.redirect_stdout(io.StringIO()) as printed:
             if "WARPLINE_CONDITIONS" not in env(tmp):

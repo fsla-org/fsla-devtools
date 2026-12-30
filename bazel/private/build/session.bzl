@@ -1,5 +1,5 @@
 """THE SESSIONS OVER ENTRIES, each a DEVICE ACTION (`device_session`; Blake, 2026-11-29: no session runs by hand): an
-interleaved timing session (each entry's calls spread over `processes_per_bundle` processes of its bundle and pooled)
+independent timing session (each configuration in its own process on every pass)
 or the entries' memory pass, built on the platform its needs route it to, its worker holding what the needs name, and
 stored by the store step (store.bzl).
 """
@@ -52,8 +52,8 @@ def _session_program_impl(ctx):
         fields = {"session": session, "mode": "memory", "calls": ctx.attr.calls, "label": label,
                   "entries": [rlocation(ctx, e[TimingEntryInfo].description) for e in ctx.attr.entries]}
         return _session_target(ctx, fields, ctx.attr.entries, "device_session")
-    if ctx.attr.processes_per_bundle < 1:
-        fail("%s: processes_per_bundle is at least 1, got %d" % (session, ctx.attr.processes_per_bundle))
+    if ctx.attr.processes_per_member < 1:
+        fail("%s: processes_per_member is at least 1, got %d" % (session, ctx.attr.processes_per_member))
     if ctx.attr.trace not in ([], ["cuda"]):
         fail("%s: trace is [] or [\"cuda\"], got %s" % (session, ctx.attr.trace))
     if ctx.attr.clock and ctx.attr.clock[TimingEntryInfo].kind != "clock":
@@ -67,7 +67,7 @@ def _session_program_impl(ctx):
         "reps": ctx.attr.reps,
         "stopping": ctx.attr.stopping,
         "warmup": ctx.attr.warmup,
-        "processes_per_bundle": ctx.attr.processes_per_bundle,
+        "processes_per_member": ctx.attr.processes_per_member,
         "trace": ctx.attr.trace,
         "label": label,
         "entries": [rlocation(ctx, e[TimingEntryInfo].description) for e in ctx.attr.entries],
@@ -88,11 +88,11 @@ _session_program = rule(
         "stopping": attr.string(
             default = "stdrel",
             values = ["stdrel", "fixed"],
-            doc = "`stdrel`: past `rounds`, rounds until every member's noise settles (NVBench's criterion); `fixed`: " +
+            doc = "`stdrel`: past `rounds`, rounds until this worker settles (NVBench's criterion); `fixed`: " +
                   "`rounds` exactly (a split session's actions)",
         ),
         "warmup": attr.int(default = 10, doc = "calls of each member discarded first; at least the program's floor"),
-        "processes_per_bundle": attr.int(default = 1, doc = "the processes of each bundle an entry's calls are spread over"),
+        "processes_per_member": attr.int(default = 1, doc = "fresh sequential workers per configuration"),
         "trace": attr.string_list(
             doc = "what is traced: nothing (the default), or `[\"cuda\"]`, each timed replay's kernels from a separate " +
                   "traced replay outside its window",

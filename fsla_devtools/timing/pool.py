@@ -1,15 +1,4 @@
-"""A SESSION'S POOL: the entry workers of each bundle, started on first use, stopped when the session ends.
-
-A bundle's worker is an interpreter, a directory, an import path and its PROCESS, `instance` (`0` to the session's
-`processes_per_bundle` less one); every entry of the bundle shares each of them, so a session holds one device context
-per bundle and process, whatever it times. A worker is started when it answers its first `ping`, the seconds that took
-its `start_s` (the session's `start` share). A worker of an older bundle's fsla-devtools knows no `ping` and answers it
-with an error, which is an answer all the same: a bundle runs the worker of its own pin.
-
-A worker whose device context a member left unusable is RESTARTED (`restart`): its process stopped without being asked
-(a poisoned process is not trusted to exit), a fresh one started on the same interpreter, directory and import path, its
-`generation` one more than the one it replaces (`0` for a bundle's first), its start's seconds added to the share.
-"""
+"""Synchronous entry-worker lifetimes for device actions. A timing pass owns exactly one worker."""
 from __future__ import annotations
 
 import contextlib
@@ -23,10 +12,10 @@ from ..process import stop_tree
 
 
 class EntryWorker:
-    def __init__(self, env: dict, generation: int = 0) -> None:
-        self.env = env
-        self.generation = generation
+    def __init__(self, env: dict) -> None:
+        self.began = time.perf_counter()
         self.start_s = 0.0
+        self.poisoned = False
         vars_ = {k: v for k, v in (("PYTHONPATH", env.get("pythonpath")),) if v}
         self.process = subprocess.Popen([env["python"], "-m", "fsla_devtools.timing.entry_worker"], cwd=env["cwd"],
                                         env={**os.environ, **vars_}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -34,12 +23,24 @@ class EntryWorker:
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
 
+    def __enter__(self) -> EntryWorker:
+        try:
+            self.ask({"op": "ping"}, "the entry worker's start")
+        except BaseException:
+            self.close(ask=False)
+            raise
+        self.start_s = time.perf_counter() - self.began
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        self.close(ask=not self.poisoned and exc is None)
+
     @property
     def alive(self) -> bool:
         return self.process.poll() is None
 
-    def ask(self, request: dict, what: str, answered: bool = False) -> dict:
-        """The worker's reply to `request`; its error reply raises, unless `answered` asks only that it answer."""
+    def ask(self, request: dict, what: str) -> dict:
+        """The worker's reply to `request`; its error reply raises."""
         try:
             self.process.stdin.write(json.dumps(request) + "\n")
             self.process.stdin.flush()
@@ -50,7 +51,7 @@ class EntryWorker:
         if not line:
             raise RuntimeError(f"{what}: the entry worker exited (exit {self.process.wait()})")
         reply = json.loads(line)
-        if "error" in reply and not answered:
+        if "error" in reply:
             raise RuntimeError(f"{what}: {request['op']} failed:\n{reply['error']}")
         return reply
 
@@ -70,45 +71,3 @@ class EntryWorker:
         for pipe in (self.process.stdin, self.process.stdout):
             with contextlib.suppress(OSError):
                 pipe.close()
-
-
-class Pool:
-    def __init__(self) -> None:
-        self.workers: dict[tuple, EntryWorker] = {}
-        #: the seconds the workers a restart replaced took to start
-        self.replaced_s = 0.0
-
-    @staticmethod
-    def _started(env: dict, generation: int = 0) -> EntryWorker:
-        began = time.perf_counter()
-        worker = EntryWorker(env, generation)
-        worker.ask({"op": "ping"}, "the entry worker's start", answered=True)
-        worker.start_s = time.perf_counter() - began
-        return worker
-
-    def worker(self, env: dict) -> EntryWorker:
-        key = (env["python"], env["cwd"], env.get("pythonpath") or "", env.get("instance", 0))
-        worker = self.workers.get(key)
-        if worker is None or not worker.alive:
-            worker = self.workers[key] = self._started(env)
-        return worker
-
-    def restart(self, old: EntryWorker) -> EntryWorker:
-        """`old`'s process stopped at once and a fresh one of its next generation started in its place."""
-        key = next(key for key, worker in self.workers.items() if worker is old)
-        old.close(ask=False)
-        self.replaced_s += old.start_s
-        new = self.workers[key] = self._started(old.env, old.generation + 1)
-        return new
-
-    def start_s(self) -> float:
-        """The seconds every worker of the session took to start, the ones a restart replaced among them."""
-        return self.replaced_s + sum(worker.start_s for worker in self.workers.values())
-
-    def close(self) -> None:
-        for worker in self.workers.values():
-            worker.close()
-        self.workers.clear()
-
-
-__all__ = ["EntryWorker", "Pool"]

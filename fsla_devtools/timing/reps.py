@@ -103,7 +103,6 @@ def run_reps(timed, reps: int, warmup: int = WARMUP, flush: bool = False, out: s
 
 
 def main(argv: list[str]) -> int:
-    from .pool import Pool
     from .session import _read, _worker
 
     ap = argparse.ArgumentParser(prog="python -m fsla_devtools.timing.reps", description=__doc__,
@@ -124,14 +123,11 @@ def main(argv: list[str]) -> int:
     if cell is None:
         raise SystemExit(f"reps: {a.entry} has no cell {a.cell!r}: its cells are {[c['name'] for c in cells]}")
     a.out.mkdir(parents=True, exist_ok=True)
-    pool = Pool()
-    try:
-        reply = _worker(pool, a.runfiles, entry).ask(
+    with _worker(a.runfiles, entry) as worker:
+        reply = worker.ask(
             {"op": "reps", "executor": entry["executor"], "cell": {k: cell[k] for k in ("name", "data", "params")},
              "params": entry["params"], "binds": entry["binds"], "reps": a.reps, "warmup": a.warmup, "flush": a.flush,
              "probe_launch": a.probe_launch, "out": str(a.out.resolve())}, f"{entry['owner']}'s reps")
-    finally:
-        pool.close()
     if "failed" in reply:
         print(reply["failed"], file=sys.stderr)
         return 1

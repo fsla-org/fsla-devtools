@@ -1,31 +1,4 @@
-"""The timing session program (`fsla_devtools.timing.session`) on stub entries, no device: a runfiles tree laid out as
-`bazel/defs.bzl` lays one out -- the session's manifest, each entry's description and bundle manifest, each cell's
-description, and the bundle the entries import from -- and the program run on it.
-
-- The session takes no lock (its worker holds what its needs name): with no clock locked it runs at the card's own and
-  the record says so; a session claiming `locked` is refused where its worker locked none; on the level its worker
-  locked (`FSLA_GPU_CLOCK_MHZ`) it proves the clock before and after, the level recorded.
-- No member set up: the session fails, naming the first refusal, and keeps its file.
-- A bound module loaded from outside its entry's bundle, or a worker drawing with other code than its cell's
-  description, is that member's failure.
-- The order's seed is the run's, stored; two runs walk different orders.
-- The session holds no lock of its own, and its workers run at its own priority.
-- At `processes_per_bundle` N each entry's calls are spread over N processes of its bundle, an equal share each, and
-  pooled: the record holds each member's pooled time, each process's median and their spread (none at one process); a
-  member that cannot set up in one of its processes is that member's failure, the process named.
-- The record splits its wall time (start, cell, warm-up, timed calls, resets, other); a reset runs once between two calls
-  of its entry and never before the first, its seconds the reset share.
-- As its device action runs it (`--action DIR`), it writes its output and its sample directory into DIR -- semantics
-  naming what ran, provenance each bundle's commit -- and stores nothing; the store step stores that sample at the
-  session's label, once.
-- The primitive is one action of rounds x reps (a one-action session's record has no assembly and no `per_action`); a
-  session split over k actions (`actions = k`: each a manifest of its rounds from its `first_round`) is assembled into
-  the session's one sample (`fsla_devtools.timing.rounds`): the samples' rounds are the actions' order and pool across
-  them (k = 2 pools 8 rounds of 4 each), each action names its run, box, clock and seed, a member's `pooled` is over every
-  round and `by_round` holds each round's, a member failing in an action fails in the session, and an action of another
-  session or another card, or rounds with a gap, is refused. An action rerun gives the same assembled record in
-  everything but its own run, box and times.
-`python -m unittest tests.test_session`"""
+"""Independent worker setup, per-process sampling, session storage, split actions and trace display on the host."""
 from __future__ import annotations
 
 import json
@@ -111,7 +84,7 @@ class SessionCase(unittest.TestCase):
 
     def manifest(self, entries, claim="unlocked", clock=None, processes=1) -> dict:
         return {"session": "//measure:session", "claim": claim, "rounds": 2, "reps": 3, "warmup": 10,
-                "processes_per_bundle": processes, "label": "@fsla//measure:session", "entries": entries, "clock": clock}
+                "processes_per_member": processes, "label": "@fsla//measure:session", "entries": entries, "clock": clock}
 
     def measure(self, manifest: dict, run: str = "run-1"):
         return session.measure(manifest, self.runfiles, run=run, scratch=self.tmp / "scratch" / run,
@@ -215,7 +188,7 @@ class Session(SessionCase):
         doc, _semantics, _provenance = self.measure(self.manifest([slow]), run="run-2")
         self.assertEqual((doc["rounds"], doc["stopping"], len(doc["samples"])), (2, "fixed", 6))
 
-    def test_the_call_alternative_counts_accepted_calls_across_processes_and_waits_for_every_member(self):
+    def test_each_process_must_meet_its_own_sample_minimum(self):
         from fsla_devtools.results import key
 
         fast = self.entry("fast", "clocked", params={"ms": 0.008, "ghz": [2.0] * 499 + [1.0]})
@@ -226,12 +199,12 @@ class Session(SessionCase):
         self.assertEqual(semantics["sampling"], doc["sampling"])
         self.assertNotEqual(key(semantics), key({k: v for k, v in semantics.items() if k != "sampling"}))
         self.assertEqual(semantics["timer"], stopwatch.protocol())
-        #: One discard per process leaves 1,098 accepted at round 100. Both members run the next round.
+        #: Each fast process discarded two throttled calls and must run another round. The slow entry stops early.
         self.assertEqual((doc["exit"], doc["rounds"]), ("settled", 101))
         slow_m, fast_m = doc["members"]
-        self.assertEqual((slow_m["calls"], fast_m["calls"], fast_m["throttled"]), (1111, 1109, 2))
+        self.assertEqual((slow_m["calls"], fast_m["calls"], fast_m["throttled"]), (44, 2218, 4))
         self.assertTrue(slow_m["settled"] and fast_m["settled"])
-        self.assertAlmostEqual(fast_m["accepted_gpu_ms"], 1109 * 0.008)
+        self.assertAlmostEqual(fast_m["accepted_gpu_ms"], 2218 * 0.008)
 
     def test_a_session_records_how_it_stopped_and_each_member_s_accepted_time(self):
         slow = self.entry("slow", "fixed", params={"ms": 12.5})
@@ -272,17 +245,6 @@ class Session(SessionCase):
         old = {k: v for k, v in plain.items() if k != "trace"}
         self.assertEqual(key(old), key(old))
 
-    def test_legacy_blocked_and_primed_semantics_have_distinct_keys(self):
-        from fsla_devtools.results import key
-
-        base = {"session": "s", "rounds": 8}
-        legacy = key(base)
-        blocked = key({**base, "timer": stopwatch.protocol()})
-        primed = key({**base, "timer": {**stopwatch.protocol(), "cache": "primed", "primer": "p", "operands": "o"}})
-        self.assertEqual(len({legacy, blocked, primed}), 3)
-        #: a historical record's key is what it was: the record names no timer, and its key recomputes from it
-        self.assertEqual(legacy, key(dict(base)))
-
     def test_a_worker_timing_under_another_protocol_than_the_sessions_fails_the_session(self):
         with self.assertRaisesRegex(session.Refused, "one session, one timing protocol"):
             self.measure(self.manifest([self.entry("fast", "fixed", params={"ms": 0.5}),
@@ -310,28 +272,31 @@ class Session(SessionCase):
         self.assertEqual((doc["rounds"], doc["members"][0]["throttled"], {s["round"] for s in doc["samples"]}),
                          (2, 3, {1}))
 
-    def test_each_entrys_calls_are_spread_over_the_processes_of_its_bundle_and_pooled_with_their_spread(self):
+    def test_two_fresh_processes_each_run_every_round_and_reverse_configuration_order(self):
         os.environ["FAKE_BIAS_DIR"] = str(self.tmp)
         self.addCleanup(os.environ.pop, "FAKE_BIAS_DIR", None)
         fair, biased, pid = (self.entry("fair", "fixed", params={"ms": 0.125}), self.entry("biased", "biased"),
                              self.entry("pid", "pid"))
         doc, semantics, _provenance = self.measure(self.manifest([fair, biased, pid], processes=2))
-        self.assertEqual((doc["processes_per_bundle"], semantics["processes_per_bundle"]), (2, 2))
+        self.assertEqual((doc["processes_per_member"], semantics["processes_per_member"]), (2, 2))
         members = {m["owner"]: m for m in doc["members"]}
         #: the session traced nothing (the default): no breakdown, and no sample holds kernels
         self.assertEqual(members["//measure:fair"]["pooled"],
-                         {"gpu_ms": 1.0, "processes": [1.0, 1.0], "calls": [3, 3], "spread_ms": 0.0, "breakdown": None,
-                          **flat(1.0),
-                          "generations": [{"process": 0, "generation": 0, "rounds": [0, 1]},
-                                          {"process": 1, "generation": 0, "rounds": [0, 1]}]})
+                         {"gpu_ms": 1.0, "processes": [1.0, 1.0], "calls": [6, 6], "spread_ms": 0.0, "breakdown": None,
+                          **flat(1.0)})
         self.assertEqual((doc["trace"], [s for s in doc["samples"] if "kernels" in s or "traced_ms" in s]), ([], []))
         self.assertEqual(members["//measure:biased"]["pooled"]["processes"], [1.0, 2.0])
         self.assertEqual(members["//measure:biased"]["pooled"]["spread_ms"], 1.0)
         #: each process its own: the two medians are two process ids
         first, second = members["//measure:pid"]["pooled"]["processes"]
         self.assertNotEqual(first, second)
+        self.assertEqual(doc["protocol"], session.INDEPENDENT)
+        self.assertEqual(semantics["protocol"], session.INDEPENDENT)
+        order = [(s["member"], s["process"]) for s in doc["samples"] if not s["round"] and not s["rep"]]
+        self.assertEqual([i for i, _ in order[:3]], [i for i, _ in reversed(order[3:])])
+        self.assertEqual([p for _, p in order], [0] * 3 + [1] * 3)
         self.assertEqual(sorted({s["process"] for s in doc["samples"]}), [0, 1])
-        self.assertEqual(len(doc["samples"]), 3 * 2 * 3)
+        self.assertEqual(len(doc["samples"]), 3 * 2 * 3 * 2)
         #: a traced session: the breakdown from each timed call's own traced replay, the time the timed replay's
         doc, _semantics, _provenance = self.measure({**self.manifest([fair]), "trace": ["cuda"]}, run="run-2")
         kernel = {"name": "k", "start_us": 500.0, "end_us": 1000.0}
@@ -339,8 +304,7 @@ class Session(SessionCase):
         self.assertEqual(doc["members"][0]["pooled"], {
             "gpu_ms": 1.0, "processes": [1.0], "calls": [6], "spread_ms": None,
             "breakdown": {"span_us": 1000.0, "kernels": [kernel], "calls": 6, "others": 0, "overlap_us": 0.0,
-                          "idle_us": 500.0}, **flat(1.0),
-            "generations": [{"process": 0, "generation": 0, "rounds": [0, 1]}]})
+                          "idle_us": 500.0}, **flat(1.0)})
         self.assertEqual({(s["traced_ms"], len(s["kernels"])) for s in doc["samples"]}, {(1.0, 1)})
         with self.assertRaisesRegex(session.Refused, "traces"):
             self.measure({**self.manifest([fair]), "trace": ["cuda", "cpu"]}, run="run-3")
@@ -354,7 +318,15 @@ class Session(SessionCase):
         self.assertEqual(members["//measure:once"]["status"], "failed")
         self.assertIn("in process 1 of 2", members["//measure:once"]["error"])
         self.assertNotIn("pooled", members["//measure:once"])
-        self.assertEqual({s["member"] for s in doc["samples"]}, {members["//measure:fast"]["id"]})
+        self.assertEqual({s["member"] for s in doc["samples"]}, {m["id"] for m in doc["members"]})
+        self.assertEqual(members["//measure:once"]["workers"][0]["status"], "ok")
+
+    def test_unequal_call_counts_give_both_workers_equal_weight(self):
+        samples = [{"process": k, "gpu_ms": ms, "round": 0} for k, ms in [(0, 1.0)] * 11 + [(1, 3.0)] * 22]
+        stats = session.independent_stats(samples, 2)
+        self.assertEqual((stats["gpu_ms"], stats["calls"]), (2.0, [11, 22]))
+        with self.assertRaisesRegex(ValueError, "missing process"):
+            session.independent_stats(samples, 3)
 
     def test_the_record_splits_its_wall_time_and_a_reset_runs_once_between_two_calls_never_before_the_first(self):
         counted = self.entry("counted", "counted_reset", params={"sleep_s": 0.01})
@@ -406,7 +378,7 @@ class Rounds(SessionCase):
         (out / "session.json").write_text(json.dumps(doc))
         return out
 
-    def test_actions_of_different_trace_settings_are_refused_in_either_order_and_older_ones_read_as_untraced(self):
+    def test_actions_of_different_trace_settings_are_refused_in_either_order(self):
         from fsla_devtools.timing import rounds
 
         entries = [self.entry("fast", "fixed", params={"ms": 0.5})]
@@ -418,19 +390,6 @@ class Rounds(SessionCase):
             rounds.assemble([traced[0], plain[1]], self.tmp / "o2")
         both = rounds.assemble(traced, self.tmp / "o3")
         self.assertEqual((both["trace"], both["exit"]), (["cuda"], "fixed"))
-        #: an older action holds no `trace` in its output or its semantics: it ran untraced
-        for out in plain:
-            doc = json.loads((out / "session.json").read_text())
-            doc.pop("trace")
-            (out / "session.json").write_text(json.dumps(doc))
-            sample = json.loads((out / "sample.json").read_text())
-            sample["semantics"].pop("trace")
-            (out / "sample.json").write_text(json.dumps(sample))
-        self.assertEqual(rounds.assemble(plain, self.tmp / "o4")["trace"], [])
-        with self.assertRaisesRegex(rounds.Disagree, "action 1 traces"):
-            rounds.assemble([plain[0], traced[1]], self.tmp / "o5")
-        with self.assertRaisesRegex(rounds.Disagree, "action 1 traces"):
-            rounds.assemble([traced[0], plain[1]], self.tmp / "o6")
 
     def test_live_and_assembled_histories_start_at_the_first_sampled_round(self):
         from fsla_devtools.timing import rounds
@@ -438,7 +397,7 @@ class Rounds(SessionCase):
         entries = [self.entry("noisy", "alternating")]
         parts = [self.one_round(f"p{i}", entries, i * 4, processes=1, rounds=4, reps=11) for i in range(2)]
         combined = rounds.assemble(parts, self.tmp / "combined")
-        self.assertTrue(combined["members"][0]["settled"])
+        self.assertFalse(combined["members"][0]["settled"])
         for mode in ("fixed", "stdrel"):
             doc, _, _ = self.measure({**self.manifest(entries), "rounds": 8, "reps": 11, "stopping": mode}, run=mode)
             self.assertEqual((doc["rounds"], doc["members"][0]["settled"]), (8, True))
@@ -460,19 +419,7 @@ class Rounds(SessionCase):
         parts = [self.one_round(f"p{i}", entries, i * 50, processes=1, rounds=50, reps=11) for i in range(2)]
         result = rounds.assemble(parts, self.tmp / "combined")
         self.assertEqual((result["exit"], result["rounds"], result["sampling"]["calls_instead_of_time"]), ("fixed", 100, 1100))
-        self.assertTrue(result["members"][0]["settled"])
-        for i, part in enumerate(parts):
-            for name in ("sample.json", "session.json"):
-                path = part / name
-                sample = json.loads(path.read_text())
-                sample.get("semantics", sample).pop("sampling")
-                path.write_text(json.dumps(sample))
-            if i == 0:
-                with self.assertRaisesRegex(rounds.Disagree, "semantics"):
-                    rounds.assemble(parts, self.tmp / "mixed")
-        old = rounds.assemble(parts, self.tmp / "old")
-        self.assertNotIn("sampling", old)
-        self.assertFalse(old["members"][0]["settled"])
+        self.assertFalse(result["members"][0]["settled"])
 
     def test_the_rounds_assemble_into_one_session_naming_each_round_s_box_clock_and_seed(self):
         from fsla_devtools.timing import rounds
@@ -481,22 +428,19 @@ class Rounds(SessionCase):
         parts = [self.one_round(f"r{i}", entries, i, host=f"box-{i % 2}") for i in range(3)]
         out = self.tmp / "assembled"
         doc = rounds.assemble(parts, out, run="run-all")
-        self.assertEqual((doc["rounds"], doc["reps"], doc["processes_per_bundle"], doc["run"]), (3, 3, 2, "run-all"))
+        self.assertEqual((doc["rounds"], doc["reps"], doc["processes_per_member"], doc["run"]), (3, 3, 6, "run-all"))
         self.assertEqual(sorted({s["round"] for s in doc["samples"]}), [0, 1, 2])
-        self.assertEqual(len(doc["samples"]), 3 * 2 * 3)
+        self.assertEqual(len(doc["samples"]), 3 * 2 * 3 * 2)
         self.assertEqual([r["host"] for r in doc["per_action"]], ["box-0", "box-1", "box-0"])
         self.assertEqual(len({r["run"] for r in doc["per_action"]}), 3)
         self.assertEqual(len({r["seed"] for r in doc["per_action"]}), 3, "each round draws its own order")
         self.assertEqual(doc["clock"]["before"], doc["per_action"][0]["clock"]["before"])
         self.assertAlmostEqual(doc["split"]["wall_s"], sum(r["split"]["wall_s"] for r in doc["per_action"]), places=6)
         fast = {m["owner"]: m for m in doc["members"]}["//measure:fast"]
-        self.assertEqual(fast["pooled"], {"gpu_ms": 4.0, "processes": [4.0, 4.0], "calls": [5, 4], "spread_ms": 0.0,
-                                          "breakdown": None, **flat(4.0),
-                                          "generations": [{"process": 0, "generation": 0, "rounds": [0, 1, 2]},
-                                                          {"process": 1, "generation": 0, "rounds": [0, 1, 2]}]})
-        self.assertEqual([b["gpu_ms"] for b in fast["by_round"]], [4.0, 4.0, 4.0])
+        self.assertEqual(fast["pooled"]["calls"], [3] * 6)
+        self.assertEqual(fast["pooled"]["processes"], [4.0] * 6)
+        self.assertEqual([w["process"] for w in fast["workers"]], list(range(6)))
         self.assertEqual(doc["trace"], [])
-        self.assertEqual([sum(b["calls"]) for b in fast["by_round"]], [3, 3, 3])
         sample = json.loads((out / "sample.json").read_text())
         self.assertEqual((sample["semantics"]["rounds"], sample["run"], sample["output"], sample["timing"]),
                          (3, "run-all", "session.json", True))
@@ -513,17 +457,15 @@ class Rounds(SessionCase):
         doc = rounds.assemble(halves, self.tmp / "k2", run="run-k2")
         self.assertEqual((doc["rounds"], doc["reps"]), (8, 3))
         self.assertEqual(sorted({s["round"] for s in doc["samples"]}), list(range(8)))
-        self.assertEqual(len(doc["samples"]), 8 * 2 * 3)
+        self.assertEqual(len(doc["samples"]), 8 * 2 * 3 * 2)
         self.assertEqual([(r["first_round"], r["rounds"]) for r in doc["per_action"]], [(0, 4), (4, 4)])
         fast = {m["owner"]: m for m in doc["members"]}["//measure:fast"]
-        self.assertEqual(len(fast["by_round"]), 8)
-        self.assertEqual(sum(sum(b["calls"]) for b in fast["by_round"]), sum(fast["pooled"]["calls"]))
+        self.assertEqual(fast["pooled"]["calls"], [12] * 4)
         #: k = 1 is the primitive's one action: 8 rounds in it, no assembly, no per-action list
         whole = self.one_round("k1", entries, 0, rounds=8)
         record = json.loads((whole / "session.json").read_text())
         self.assertEqual((record["rounds"], sorted({s["round"] for s in record["samples"]})), (8, list(range(8))))
         self.assertNotIn("per_action", record)
-        self.assertNotIn("by_round", record["members"][0])
 
     def test_an_action_rerun_gives_the_same_assembled_record_but_for_its_own_run_box_and_times(self):
         from fsla_devtools.timing import rounds
@@ -535,7 +477,7 @@ class Rounds(SessionCase):
         second = rounds.assemble([parts[0], again, parts[2]], self.tmp / "second", run="s")
 
         def stable(doc):
-            members = [{k: v for k, v in m.items() if k not in ("cell_s", "reset_s")} for m in doc["members"]]
+            members = [{k: v for k, v in m.items() if k not in ("cell_s", "reset_s", "workers")} for m in doc["members"]]
             return members, sorted((s["round"], s["rep"], s["member"], s["process"], s["gpu_ms"]) for s in doc["samples"])
 
         self.assertEqual(stable(first), stable(second))
@@ -597,17 +539,12 @@ class Rounds(SessionCase):
             rounds.assemble([good, other_entry], self.tmp / "o2")
         with self.assertRaisesRegex(rounds.Disagree, "action 1 .* times 1 rounds from round 2, .* from round 1"):
             rounds.assemble([good, gap], self.tmp / "o3")
-        #: an action timed under the legacy protocol (a record that names no `timer`) beside a blocked one is refused, and
-        #: so is one under another timer version: one session, one timing protocol
-        self.assertEqual(rounds.protocol_of(json.loads((good / "sample.json").read_text())["semantics"]),
-                         stopwatch.protocol())
-        legacy = copy("legacy", edit("sample.json", lambda b: b["semantics"].pop("timer")))
+        invalid = copy("foreign", edit("session.json", lambda b: b.update(protocol="unknown")))
         later = stopwatch.TIMER_VERSION + 1
         newer = copy("newer", edit("sample.json", lambda b: b["semantics"]["timer"].update(version=later)))
-        with self.assertRaisesRegex(rounds.Disagree, "action 1 is timed under another protocol than action 0"):
-            rounds.assemble([good, legacy], self.tmp / "o5")
-        with self.assertRaisesRegex(rounds.Disagree, "action 1 is timed under another protocol than action 0"):
-            rounds.assemble([good, newer], self.tmp / "o6")
+        for part in (invalid, newer):
+            with self.assertRaisesRegex(rounds.Disagree, "action 1 has an inconsistent timing protocol"):
+                rounds.assemble([good, part], self.tmp / "invalid")
         #: another driver on the same card is the same session, and the round names it
         driver = copy("driver", edit("sample.json", lambda b: b["semantics"]["machine"]["devices"][0].update(driver="999")))
         rounds.assemble([good, driver], self.tmp / "o4")
@@ -690,31 +627,6 @@ class NoCard(unittest.TestCase):
                     session.devices()
 
 
-class OlderWorker(unittest.TestCase):
-    def test_a_worker_of_an_older_pin_that_knows_no_ping_is_started_all_the_same(self):
-        """A bundle runs the entry worker of its own fsla-devtools pin: one from before the ping answers it with an
-        error, which is an answer."""
-        from fsla_devtools.timing.pool import Pool
-
-        with tempfile.TemporaryDirectory() as tmp:
-            timing = Path(tmp) / "fsla_devtools" / "timing"
-            timing.mkdir(parents=True)
-            for init in (timing.parent / "__init__.py", timing / "__init__.py"):
-                init.write_text("")
-            (timing / "entry_worker.py").write_text(
-                "import json, sys\n"
-                "for line in sys.stdin:\n"
-                "    op = json.loads(line)['op']\n"
-                "    if op == 'exit':\n"
-                "        break\n"
-                "    print(json.dumps({'error': f'unknown op {op!r}'}), flush=True)\n")
-            pool = Pool()
-            self.addCleanup(pool.close)
-            worker = pool.worker({"python": sys.executable, "cwd": tmp, "pythonpath": tmp})
-            self.assertTrue(worker.alive)
-            self.assertGreater(pool.start_s(), 0.0)
-
-
 class DeviceAction(SessionCase):
     def run_program(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         return Session.run_program(self, *args, env=env)
@@ -755,13 +667,15 @@ class Show(unittest.TestCase):
         from fsla_devtools.timing import show
 
         samples = [{"member": "m0", "round": r, "gpu_ms": ms} for r, ms in ((0, 0.010), (0, 0.012), (1, 0.011), (1, 0.013))]
-        got = show.lines({"members": [{"id": "m0", "owner": "//m:k", "cell": "c", "status": "ok"},
+        got = show.lines({"protocol": "independent/v1",
+                          "members": [{"id": "m0", "owner": "//m:k", "cell": "c", "status": "ok",
+                                       "pooled": {"gpu_ms": 0.0115}},
                                       {"id": "m1", "owner": "//m:j", "cell": "c", "status": "failed", "error": "refused"}],
                           "samples": samples, "clock": {"before": 1.98, "after": 1.97, "locked": False},
                           "box": "GPU-1", "rounds": 2, "reps": 2})
-        self.assertEqual(got[0], "//m:k on c: GPU 11.50 us median of 4 replays; rounds 11.00-12.00 us (8.7% spread)")
+        self.assertEqual(got[0], "//m:k on c: GPU 11.50 us worker median, 4 replays; rounds 11.00-12.00 us (8.7% spread)")
         self.assertEqual(got[1], "//m:j on c: failed: refused")
-        self.assertEqual(got[2], "clock 1.980-1.970 GHz, unlocked; box GPU-1; 2 rounds x 2 reps")
+        self.assertEqual(got[2], "clock 1.980-1.970 GHz, unlocked; box GPU-1; 2 reps per round")
 
 
 class Breakdown(unittest.TestCase):

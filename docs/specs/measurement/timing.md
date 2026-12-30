@@ -1,6 +1,6 @@
 ---
 id: measurement/timing
-spec: A timing session interleaves the entries of one or several commits' bundles in one run, spreads each entry's calls over processes of its bundle and pools them, and runs at the card's own clocks.
+spec: Each configuration runs in its own fresh process per pass. Independent workers stop separately and contribute equally to the reported median.
 applies-to:
   - "fsla_devtools/timing/**"
   - "bazel/private/build/timing.bzl"
@@ -22,7 +22,7 @@ up, launch, reset, one stopwatch) in a bundle, on cells named as targets (`cell`
 `cells.bzl`, every cell's fields, so a macro selects cells by their facts). `kind = "clock"` is the in-kernel clock read
 that proves a session's lock. A SESSION is always a [device action](../router/gpu-routing.md#device-actions) (Blake, 2026-11-29: no session runs
 by hand): `device_session(name, entries, needs, venv)` names entries, a clock reader (`clock`), `rounds`, `reps`,
-`warmup`, `processes_per_bundle`, `actions` and a `claim`, its `needs` (the measurements' rule: a timing session and a memory pass
+`warmup`, `processes_per_member`, `actions` and a `claim`, its `needs` (the measurements' rule: a timing session and a memory pass
 `[arch, "gpu_exclusive"]`, an ncu count `gpu_counters` beside them, a clock-locked session `gpu_clock_lock`, at the
 card's default level or the one `clock_mhz` states), a session whose entries JIT (Triton) names the interpreter's headers (`python_headers`) and is handed the graph's compiler (`CC`), their directory (`CPATH`) and a JIT cache of its own, as a device test is (`device.bzl`'s `device_jit`), and is stored at its own label (`@<workspace>//<package>:<name>`)
 by the [store step](instruments.md#the-store-step):
@@ -44,64 +44,43 @@ whole action ([the one worker](../router/worker.md#the-one-worker)) -- the card 
 worker locked (`fsla_devtools.locks.clock.locked`), or none, the card's own clocks (Blake, 2026-11-27: real-world
 performance is measured at the card's own clocks, a locked clock kept for isolation work), with its clock reader's
 readings before and after; a locked session names a clock reader, which proves the lock, and a session claiming
-`locked` is refused where its worker locked none. It starts `processes_per_bundle` entry workers per bundle (below),
-each a process on the bundle's interpreter with the bundle's runfiles as its whole import path; sets every entry up on
-each of its cells in each of them behind a barrier, each worker reporting the digest of the code it draws cells with
-and the file each module the entry `binds` was loaded from -- a foreign draw or a module loaded from outside the
-bundle, in any of its processes, is that member's failure; refuses two stopwatches; proves the clock where it is
-locked; warms each member in each process past `WARMUP_FLOOR` replays (its set-up called it eagerly as many times and
-captured it: [the stopwatch](#the-stopwatch)) and times rounds x reps in a fresh order each rep,
-seeded from the run's identity (the seed is stored); reads the clock again. <a id="nvbench"></a>ITS METHODOLOGY IS
-NVBENCH'S (Blake, 2026-12-06): each call against a flushed L2, its GPU time the device's own (the span of the two stamps in a replay: [the
-stopwatch](#the-stopwatch)); each call's SM CLOCK measured
-as NVBench measures a trial's (`fsla_devtools/timing/sm_clock.py`: a kernel of one block an SM before and after the call,
-captured in its graph, whose SM 0 block reads the device's nanosecond timer and its cycle counter), and a call whose clock
-fell under three quarters of the card's default discarded as THROTTLED, counted on its member (`throttled`), the session
-sleeping NVBench's recovery (0.05 s, half again past two discards in a row, at most 0.5 s); and the session STOPS
-ADAPTIVELY (`stopping = "stdrel"`, the rule's default): past its declared rounds it runs rounds until every member is
-settled. Each member needs at least 10 accepted calls and either 500 ms of accepted GPU time or 1,100 accepted calls.
-In both cases its noise (the relative standard deviation, Bessel-corrected) must be at most 0.5% or its noise estimate
-must be stable over its last 8 rounds with accepted calls. Fixed and adaptive sessions and split assembly all
-record cumulative noise from the first round with accepted calls, skipping rounds with none. Calls count across the member's processes. Warmups and discarded calls do not
-count. The session also stops when the wall time since the timed rounds began reaches 15 s
-times the members still live (checked after the minimum rounds, so one member alone has 15 s and each live member adds 15 s); a split
-session's actions keep their fixed rounds (`stopping = "fixed"`). The record holds the rounds it ran and HOW THE TIMED
-ROUNDS ENDED: `exit` is `fixed` (the declared rounds), `settled` (every live member met the criterion) or `timeout` (the
-session's wall budget, 15 s times its live members, passed first; its samples are kept, and a close comparison from a timed-out session is read
-with that), null where no member stayed live; each live member's record holds `accepted_gpu_ms` (the sum of its timed
-`gpu_ms`), `calls` and `settled` (whether it met the criterion at the end). `stopping` names the policy, never the
-outcome. The output and stored semantics record the minimums in `sampling` (`min_calls`, `min_gpu_ms` and
-`calls_instead_of_time`), separate from the stopwatch version. This distinguishes the stored keys and verdict
-histories. A split session still runs its declared rounds and reports convergence over the combined samples.
-Actions with different sampling policies cannot be assembled together. Older actions without `sampling` require
-the full time minimum. The headline stays
-the MEDIAN (Blake, 2026-12-06), the mean, the noise and the IQR of the GPU time and the median SM clock beside it in each
-member's pooled record. A member with no accepted sample (every call discarded as throttled) fails, and a session in which no member timed (every member failed, at set up or in a timed call)
-fails, naming the first refusal: its sample is a failure with that refusal as its error. A session in which some members failed stores ok, each failed member with its failure. It writes its output and its SAMPLE DIRECTORY's `sample.json` into DIR, the action's
-output: the semantics are what ran (each entry's executor, parameters, cells, bundle digest and environment, the timing
-parameters, the clock it ran at, the machine's devices), the provenance each bundle's stamp and the host it ran on; the
-target's store step stores that sample, and a second build stores nothing (the store holds its run). The target is
-`manual` and is compatible only where the machine serves its needs and mounts a store. 
+`locked` is refused where its worker locked none. The clock readers exit before and after
+the timing workers. The output and the stored semantics identify `independent/v1` separately
+from the [stopwatch](#the-stopwatch) version and the sampling thresholds.
 
-THE PRIMITIVE IS ONE ACTION OF `rounds` x `reps` (Blake, 2026-12-03: the number of setups is not tied to the statistics; a round's setup is 45-65 s for about 11 s of measuring): the session program starts its processes, sets up and warms each member once, then times `rounds` rounds of `reps` reps, every rep in a fresh seeded order, a ratio per round, on one box. `device_session(rounds, reps, actions = k)` states the form: `actions = k` (default 1) SPLITS THE ROUNDS OVER k INDEPENDENT ACTIONS (Blake, 2026-12-02: a spot box lost under one long action loses all of it), `<name>.action<i>`, each the primitive on `rounds / k` rounds from its `first_round` (`k` divides `rounds`; all the same `reps`), cached on its own, so an unchanged action is never rerun for another's sake (a box lost restarts the session together, below). A SESSION PAYS k SETUPS, whatever `rounds` is: k = 1, one (8 rounds in one action); k = 2, two (4 rounds an action). k = 1 is the one action itself: its record is the primitive's, with no assembly. At k above one the session's target assembles the actions' sample directories (`fsla_devtools/timing/rounds.py`) and stores the result once. An action times every entry in each of its rounds, interleaved in one set of processes on one box, so a round's ratio between two members is a same-box ratio. THE ACTIONS RUN ON ONE BOX (Blake, 2026-12-03: each action declares the session's label as its
-[affinity key](../router/router.md#affinity), so the router places them all on one box and, a box lost, restarts the session together on one new box): each action's record names its `box` (the machine's cards) and the assembly REFUSES actions from more than one box, or one that names none, naming each action's box -- nothing is stored, so the actions a lost box finished can never be mixed with its replacement's. A refusal of mixed boxes names the session, and the front door runs the build again with the session's actions keyed anew (an epoch in their action keys: [the rerun](../router/router.md#affinity)), so no hand rerun is needed. The assembled record keeps what the verdict reads (`rounds`, each sample's `round`,
-each member's `pooled`) and says what changed: every sample's `round` is its index in the session; `per_action` names each
-action's first round, rounds, run, host, box, devices, seed, clock and split (the record has no one `seed`; its `clock` runs from the first
-action's reading before to the last action's after); a member's `pooled` is over every round's calls and
-serves the spread across processes, and the member's `by_round` holds each round's own pooled time (the pooled rounds' ratios are the verdict's median and spread); the sample's provenance names `box` (the one box) and `hosts`, each action's host. Actions that disagree on what ran (the label, the
-semantics, the checkouts, the members, the card's model, the box) are refused and nothing is stored. A memory pass is one action.
+Each timing entry and cell form one configuration. A seeded permutation determines the order
+of a pass. Each subsequent pass reverses the preceding order. `processes_per_member` defaults
+to one for development. Two passes allow a comparison to observe process spread and balance
+early and late starts. Each process loads one bundle and validates its bound modules, draw
+digest and stopwatch. It captures and warms the workload, runs all its rounds and exits. A
+different realized build on a later pass invalidates that configuration.
 
-PROCESSES PER BUNDLE (Blake, 2026-11-30): a process of a bundle can run its entries slower or faster than another
-process of the same bundle (where its allocations landed, its context's state), and a comparison of two bundles reads
-that as a difference between their codes. `device_session(processes_per_bundle = N)`, default 1, spreads each entry's
-calls over N processes of its bundle and pools them, so the record holds each member's pooled time and its spread across
-the processes (`fsla_devtools.timing.session` states the form), and the verdict refuses a difference between two
-bundles' members no larger than that spread ([the verdict](../results/store.md#the-results-store)). The spread is measured in the very
-session it guards. The bench compares at 2 and more; a session whose rows are one bundle's (a lab experiment's) at the
-default 1. The record also splits its own wall time (`split`: the workers' starts, the set-ups, the warm-up, the timed
-calls, the resets, the [checks of the members kept apart](#isolation)), so a session's cost is read from the record, and a reset restores only what a call changed
-(`fsla_devtools.timing.Timed`). The separate memory pass uses
-`device_session(memory = True, calls = N)` and stores one versioned row per member and cell at its own label.
+<a id="nvbench"></a>Each stamped replay runs after a cold L2 flush. Samples below three quarters
+of the default SM clock are discarded and counted. Recovery starts at 50 ms and increases
+by half after two consecutive discards, up to half a second. The standard adaptive policy
+checks each worker after the declared minimum rounds. A worker needs at least ten accepted
+calls and either 500 ms GPU time or 1,100 accepted calls. Its cumulative relative standard
+deviation must be at most 0.5% or stable across the last eight sampled rounds. These are
+different outcomes. A 15-second budget starts at the first timed round and is checked at
+round boundaries after the minimum rounds. A slow minimum can itself exceed that budget.
+
+`workers` gives each process's order index, round count, accepted GPU time, stopping
+reason and elapsed budget. `rounds` on the session is the largest executed count. An
+individual timeout leaves other workers' budgets intact. Samples carry process, member,
+round and repetition indices. Report incomplete evidence without inferring extra calls
+from other workers. The store keeps the original samples and code stamps. The
+[store step](instruments.md#the-store-step) is independent of the timing calculation.
+
+The default action contains the entire roster on one card. The separate optional fixed-round
+form `device_session(actions = k)` divides the declared rounds evenly over k actions. Each
+action creates fresh processes. The session's [affinity key](../router/router.md#affinity)
+keeps these actions on one box. Assembly requires identical inputs, protocols and box identity,
+renumbers the workers by action, and gives each its own vote. Fixed actions do not combine
+partial sample counts to meet an adaptive target. The action list records host, seed, rounds,
+clock and elapsed costs individually. Memory uses a separate one-action measurement.
+
+Read [isolation checks](#isolation) alongside the split of startup, setup, warmup, timed calls,
+reset, checks and overhead. The sum of these durations is the session wall time.
 
 ### Memory protocol
 
@@ -185,14 +164,7 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
   stream itself, marks the timeout, and the sample is rejected (the call raises, so nothing is stored from it).
 - THE TIMING PROTOCOL IS IN THE STORED SEMANTICS: a session's semantics hold `timer` (`stopwatch.protocol()`: the timer's
   `version`, its `instrument` name and its `cache` policy, `flushed`), which `fsla_devtools.results.store.key` hashes, so
-  a sample's key names its protocol; every entry worker also reports its own protocol in its set-up reply (after a restart
-  too), the session refuses to run or store where one differs from `timer`, and the displayed `instrument` names it too. A record that holds no `timer`:
-  `stopwatch.protocol_of(semantics, output)` reads the instrument its output records (its own `instrument`, else the one
-  its members share) and leaves every
-  field the output does not state (`version`, `cache`, an instrument it names none of) null, assuming none. Its stored key
-  is unchanged.
-  A split session's actions of mixed protocols are refused (`rounds.py`), nothing stored. A cache policy other than
-  `flushed` and a primer would be named in `timer` the same way.
+  a sample's key names its protocol; every entry worker also reports its own protocol in its set-up reply. The session and split assembler require the same protocol throughout.
 - TRACING IS OFF BY DEFAULT (`device_session(trace = [])`; Blake, 2026-12-15: the breakdown opt-in): `trace = ["cuda"]`
   adds each member's per-kernel BREAKDOWN from SEPARATELY TRACED REPLAYS -- after each timed call and outside its window,
   the member's reset, the L2 flushed and one more replay under CUDA activity tracing (torch's profiler,
@@ -202,9 +174,8 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
   the median traced replay (each kernel's median start and end, over the replays that ran the most common number of
   kernels; the time two or more ran at once, `overlap_us`; the time none ran, `idle_us`: the replay's start and the gaps
   between its kernels), `null` in an untraced session. The record's `trace` says which it is, and the stored semantics hold it (`trace`, normalized: `[]` or
-  `["cuda"]`), so a traced and an untraced session are two keys; a record stored before that holds none and keeps its key.
-  A split session's actions of different trace settings are refused (`rounds.py`: the output's `trace`, an older action's
-  absence read as untraced), in either order.
+  `["cuda"]`), so a traced and an untraced session are two keys.
+  Every action must use the same trace setting.
 
 <a id="nvbench-points"></a>NVBENCH'S COLD METHOD, POINT BY POINT (Blake, 2026-12-06: aligned with NVBench, checked point by point and the gaps closed):
 
@@ -220,14 +191,13 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
 | stop on relative noise, with a minimum of samples and of time, and a maximum of time | Adapted `stdrel` permits 1,100 accepted calls in place of 0.5 s. The 10-call floor, noise test and wall budget still apply. |
 | a timeout bounds the blocking kernel | the same, 5 s a sample |
 
-Where this timer differs: a sample is one replay of a captured call, never a launch of one kernel, timed by two stamps inside
-the graph, never by CUDA events around it; the headline is the
-median of the samples; the host's time is recorded nowhere; the members of a session are interleaved in rounds.
-
-A MEMBER'S POOLED RECORD holds, over its timed calls in every process: `gpu_ms` (the median), `processes` (each process's
-median), `calls` (each process's count), `spread_ms` (the largest process median less the smallest, `null` at one
-process), `gpu_mean_ms`, `gpu_noise` and `gpu_iqr_ms` beside the median, `sm_ghz` (the median SM clock), `breakdown` and
-`generations` (below).
+The stopwatch measures one graph replay between in-graph stamps. The time for a configuration
+is the median of its worker medians. The `pooled` object holds this value as `gpu_ms`, each
+worker median in `processes`, accepted counts in `calls` and the range in `spread_ms` (null
+for one worker). The mean, relative standard deviation, IQR and SM clock summarize all accepted
+calls. Use `workers` for individual distributions, noise histories reconstructed from the
+samples, and the time each process took. Compare two configurations using their reported
+medians. Independent observations have no paired round statistic.
 
 <a id="reps"></a>AN ENTRY'S REPS UNDER AN INSTRUMENT (`fsla_devtools/timing/reps.py`; Blake, 2026-12-06: warpline's sessions on devtools'
 harness): `python -m fsla_devtools.timing.reps` runs a timing entry's call `reps` times by the harness's rules in the entry's
@@ -261,66 +231,22 @@ allowlist's `runs` names a session's program -- [bazel run](../graph/build-graph
 
 ### <a id="isolation"></a>The members kept apart
 
-A benchmark member owns its resources from successful registration until removal. Failed construction must leave no
-member-owned resources reachable from the worker. A rejected member is removed immediately from every healthy replica.
-A process with an unusable context is restarted.
+A worker owns one configuration. No other configuration has a live context or allocation during
+its measurements. The runner waits for worker exit before starting another worker, including when
+a clock probe or setup fails. A poisoned context is terminated. An ordinary entry failure leaves
+the failed worker's diagnostics available and prevents an aggregate time for that configuration.
+Other configurations can finish. A broken worker connection or a stopwatch mismatch fails the action.
 
-THE MEMBERS OF A BUNDLE SHARE ITS PROCESSES (Blake, 2026-12-15, below), so a session contains what one member does to the
-others. Each entry worker reads what a member can do to its process (`fsla_devtools/timing/isolation.py`) and the session
-program judges it (`fsla_devtools/timing/session.py`); EVERY CHECK RUNS OUTSIDE THE STOPWATCH'S INTERVAL, which its two
-stamps bound.
-
-- FAULT CONTAINMENT. A member whose set-up, reset or call raises and leaves its process's device context unusable is that
-  member's failure, with its error. Unusable is decided by a trivial device operation (a one-element tensor written and
-  read back) failing after the error, never by the error's message: an illegal address, a launch failure, an unspecified
-  launch failure and an assert on the device alike. The process is then RESTARTED: stopped without being asked to exit, a
-  fresh process and context started in its place (its `generation` one more), every other live member it held set up again
-  and, past the set-up, warmed again, and the session goes on without the failed member; the rounds already timed are
-  kept. The record's `restarts` names each restart (`at_s`, its seconds into the session; the member; the process; the
-  phase and the round; the new generation; why), each sample its process's `generation`, and a member's `pooled` record
-  which of its rounds each process's generation timed (`generations`). A fresh process that is unusable before any member
-  is set up in it (no member to blame), or a restart past `MAX_RESTARTS` (8 a session), fails the session; a session in
-  which no member timed fails as before, and a worker process that dies is the run's failure.
-- PROCESS-WIDE STATE. Just before each call, after its reset, and just after it, the worker reads every process-wide
-  setting a member can change: torch's backend flags (the scaled-dot-product kernels enabled; TF32, the float32 precision
-  and the reduced-precision reductions of matmul and cuDNN; `cudnn.benchmark`, `deterministic` and `enabled`; the
-  deterministic algorithms), its default dtype and its float32 matmul precision; and, where the process holds a device
-  context, the current device and stream, the context's limits and cache preference, and the current stream's access
-  policy window where the driver reads it back. A member whose call moves one fails, the setting named with both values,
-  and the worker writes it back at once, so the others run on the process as it was; where it cannot, the process is
-  restarted as above. A setting a member's reset moves is the member's own (FA's implementation switch is in its reset):
-  the reads are around the call. Its set-up's eager warm-up calls are read the same way, each one's moved setting written
-  back, and a member whose eager call moved one fails at set-up: a replay runs no host code, so the eager calls are where
-  a member's code can move a setting.
-- WORK AFTER RETURN. After the replay has run on the call's stream, a device
-  synchronize is timed: the time work the call left on another stream ran past its end. A member whose calls ran the
-  device more than `LATE_S` (0.2 ms) past their end on `LATE_CALLS` (3) calls in a row fails with "work running after its
-  call returned" -- three in a row, so one call's host stall is no member's failure. Its set-up's eager warm-up calls are
-  drained and timed the same way, and three in a row past the bound fail it at set-up: work issued to a stream of its own
-  that the call never joins runs at capture, outside the graph, and would be missing from every replay.
-- MEMORY DRIFT. The caching allocator's allocated and reserved bytes before each timed call's reset and after its call
-  are that member's growth, and its record's `footprint` holds its growth by each round's end. A member whose allocated
-  footprint grew in each of its last `LEAK_ROUNDS` (3) rounds is flagged (`leak`: its growth a round, its bytes, its
-  rounds), and fails past `LEAK_BOUND_BYTES` (1 GiB) of growth.
-- INPUT CORRUPTION. A member's inputs are the storages of every tensor reachable from its launch and its reset (their
-  closures, bound objects, partials, containers and objects' attributes; never a module's globals), digested where they
-  live at its set-up: each storage's 64-bit words summed weighed by their position, in chunks, on the device for a device
-  tensor, two numbers a chunk reaching the host and no input copied. Each warm-up call digests them around the member's
-  reset and its call, and what those wrote (its state, its outputs) is left out of the check. At each round's end every
-  live member's inputs are digested in each of its processes; a member whose inputs moved fails, the round, the process
-  and each tensor named -- a sign another member wrote out of bounds.
-
-THE OVERHEAD, measured on the CPU-side stub entries (`tests/fake_entries.py`: three members, one holding three CPU
-tensors, 20 rounds x 5 reps in one process): the checks add a median 22 us to a timed call and 32 us to a warm-up call,
-whose digests learn what the member writes (a call's round trip is 105 us), and 0.19 ms to a round (the three members'
-inputs checked). On the device the reads also take the context's settings from the driver and a round's digests read
-each member's inputs once; every second of it is the record's `checks` share of `split`.
+The checks run outside the stamped interval. Warmup identifies the inputs that reset and launch
+intentionally modify. At round boundaries the worker checks the remaining input digests and
+allocator growth. A changed process setting, persistent work outside the captured stream, or a
+leak over the configured bound fails the entry. The record keeps per-worker allocation history,
+setup and reset costs, clock observations, accepted samples, throttle counts and stopping outcomes.
 
 ## Why
 
 Blake (2026-11-27): "Ok, we can retain clock locking for targeting isolation or stuff like that I guess? Not to make claims about real world performance".
 
-Blake (2026-11-30): "so its not really a null gate, its a count of processes per bundle we distribute and average over. isnt that a better way? and you can just configure num_process 2,3, etc, default 1".
 
 Blake (2026-12-10), after a timing session compiled every arm of fsla's library a second time, "[for tool]" in the device
 platform's execution configuration, for 13 minutes without reaching the GPU: "This an unacceptable devloop. We need to stop
@@ -329,7 +255,3 @@ until we know what the hell is going in"; then "Fix the compile slowness".
 Blake (2026-12-15), on what a timed call is: "We should be using gpu time obviously, graph capture is the standard"; on
 whether it would be a parameter, one timing path and none (Blake, 2026-12-05: "one time path"); on tracing, off by
 default and the breakdown opt-in; then "Graph capture ok".
-
-Blake (2026-12-15), after the bench's FLA session failed whole -- one member's "CUDA error: an illegal memory access"
-left the processes every member shared unusable, so nothing was timed: "Ok", to containing a member's GPU fault by
-restarting the poisoned worker, and to four detectors of a member that pollutes the process it shares without faulting.

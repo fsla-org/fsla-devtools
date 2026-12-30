@@ -1,6 +1,4 @@
-"""THE TIMING SYSTEM: interleaved timing, as the session program a device action runs (`session`, over
-`bazel/defs.bzl`'s `timing_entry` and `exported_entry` targets): a session, each entry's calls spread over the processes
-of its bundle and pooled, and the memory pass.
+"""Independent timing sessions and memory passes for declared entries.
 
 An ENTRY EXECUTOR, in the bundle, is `executor(cell, params) -> Timed`: `launch()` runs one launch, untimed; the session
 program times it by the stopwatch (`stopwatch.py`: the launch captured once into a CUDA graph at set-up, each timed call
@@ -13,10 +11,8 @@ draw, build or allocation of the rest -- untimed, run before every
 call that follows a call (never before the first: the set-up is what the first call sees), its time the record's
 `reset` share; `outside_allocator()` returns device bytes its framework's allocator does not see. Every call does the
 same work on the same data. An entry that cannot set up (a kernel this binary lacks) or that fails a call is a DOMAIN
-failure: recorded in the session with its error and dropped from it, the rest timed; one that leaves its process's device
-context unusable is that too, and the process is restarted with the others set up again in it (`isolation.py`, the
-members kept apart). A clock read off the lock, two stopwatches in one session, a worker that dies, or a crash of the timing
-itself fails the run.
+failure. Its worker exits and other configurations continue. A clock, transport or protocol
+failure invalidates the session.
 """
 from __future__ import annotations
 

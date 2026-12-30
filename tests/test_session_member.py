@@ -18,11 +18,12 @@ FIRST, SECOND = "@fsla_devtools//tests/rules:fixed", "@fsla_devtools//tests/rule
 def recorded(directory: Path) -> dict:
     """A session sample of two members over two rounds, as the session program writes it."""
     members = [{"id": f"m{i}", "owner": owner, "cell": "c", "executor": "x:y", "status": "ok", "built": {}, "instrument": "i",
-                "pooled": {"gpu_ms": ms}, "by_round": [{"gpu_ms": ms}, {"gpu_ms": ms}]}
+                "pooled": {"gpu_ms": ms / 1000}}
                for i, (owner, ms) in enumerate([(FIRST, 1.0), (SECOND, 2.0)])]
-    samples = [{"member": m["id"], "round": r, "rep": 0, "position": 0, "process": 0, "gpu_ms": m["pooled"]["gpu_ms"] / 1000}
+    samples = [{"member": m["id"], "round": r, "rep": 0, "process": 0, "gpu_ms": m["pooled"]["gpu_ms"]}
                for m in members for r in range(2)]
-    session = {"session": "s", "run": "20261210T000000Z-abcd1234", "rounds": 2, "reps": 1, "warmup": 10, "box": "box-a",
+    session = {"protocol": "independent/v1", "session": "s",
+                "run": "20261210T000000Z-abcd1234", "rounds": 2, "reps": 1, "warmup": 10, "box": "box-a",
                "clock": {"before": 1.5, "after": 1.5, "locked": False}, "members": members, "samples": samples,
                "split": {}, "machine": {}, "bundles": []}
     directory.mkdir(parents=True)
@@ -59,7 +60,7 @@ class SessionMember(unittest.TestCase):
         record = json.loads((self.root / "first" / "session.json").read_text())
         self.assertEqual(len(record["members"]), 1)
         text = "\n".join(show.lines(record))
-        self.assertIn(f"{FIRST} on c: GPU 1.00 us median of 2 replays", text)
+        self.assertIn(f"{FIRST} on c: GPU 1.00 us worker median, 2 replays", text)
         self.assertNotIn(SECOND, text)
 
     def test_the_main_prints_the_member_and_an_entry_the_session_lacks_is_refused(self) -> None:

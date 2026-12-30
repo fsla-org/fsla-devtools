@@ -313,21 +313,11 @@ class Stopwatch(unittest.TestCase):
         with self.assertRaisesRegex(stopwatch.StopwatchError, "blocking kernel timed out .* the sample is rejected"):
             timed()
 
-    def test_the_protocol_is_named_by_the_instrument_and_a_record_without_one_is_the_legacy_protocol(self):
+    def test_the_protocol_names_the_timer_and_cache_policy(self):
         from fsla_devtools.timing import stopwatch
 
         self.assertEqual(stopwatch.INSTRUMENT, "cuda_graph_stamps+l2_flush+blocking")
         self.assertEqual(stopwatch.protocol(), {"version": 3, "instrument": stopwatch.INSTRUMENT, "cache": "flushed"})
-        self.assertEqual(stopwatch.protocol_of({"timer": stopwatch.protocol()}), stopwatch.protocol())
-        #: a record without a timer states what its output states: its instrument, nothing assumed beyond it
-        unknown = {"version": None, "instrument": None, "cache": None}
-        self.assertEqual(stopwatch.protocol_of({"session": "s"}), unknown)
-        self.assertEqual(stopwatch.protocol_of({"session": "s"}, {"instrument": "cuda_events"}),
-                         {**unknown, "instrument": "cuda_events"})
-        shared = {"members": [{"instrument": "cuda_events"}, {"instrument": "cuda_events"}, {}]}
-        self.assertEqual(stopwatch.protocol_of({}, shared)["instrument"], "cuda_events")
-        mixed = {"members": [{"instrument": "cuda_events"}, {"instrument": "wall"}]}
-        self.assertIsNone(stopwatch.protocol_of({}, mixed)["instrument"])
 
     def test_a_call_that_synchronizes_cannot_be_captured_and_fails_named(self):
         self.use()

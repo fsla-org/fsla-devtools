@@ -1,8 +1,8 @@
 """THE MEASUREMENT RULES, every FSLA repository's: a cell's description (`cell`, which the environment extension's `cells`
 tag declares one of a central cell), the code a tree's entries run in (`timing_bundle`), a timed callable, the clock
 reader or a diff side on cells in a bundle (`timing_entry`, `diff_side`), one of those built in ANOTHER workspace by its
-own commit's pins (`exported_entry`, which the extension's `bundle` tag generates), an interleaved session over entries,
-each entry's calls spread over the processes of its bundle, or the entries' memory pass, each a device action stored by
+own commit's pins (`exported_entry`, which the extension's `bundle` tag generates), an independent timing session over entries,
+each member timed in a fresh worker per pass, or the entries' memory pass, each a device action stored by
 its store step (`device_session`), a tool's JSON over the files it reads (`instrument`), the comparison of two diff sides
 (`diff_verdict`) and its gate (`diff_test`), the record of a build output that `bazel run` stores (`results_store`),
 and the workspace's stamp alone (`workspace_stamp`), for a program that stores what it measured itself. Every target
@@ -14,7 +14,7 @@ name). Docs: docs/specs/measurement/timing.md#timing, docs/specs/measurement/bun
                  params = {"arm": "entmax_solve"}, cells = ["@fsla_cells//:<cell>"])
     device_session(name = "session_entmax", entries = [":entmax_solve_<cell>"], needs = ["sm_90a", "gpu_exclusive"],
                    clock = ":clock", venv = VENV)
-    device_session(name = "pooled_entmax", entries = [...], needs = [...], processes_per_bundle = 2, venv = VENV)
+    device_session(name = "pooled_entmax", entries = [...], needs = [...], processes_per_member = 2, venv = VENV)
     device_session(name = "memory", entries = [...], needs = [...], memory = True, venv = VENV)
     diff_side(name = "side_oracle", bundle = ":side_bundle", executor = "tests.oracle.sides:oracle", cells = [...])
     diff_verdict(name = "diff_oracle", left = "@candidate//:side_oracle", right = "@reference//:side_oracle",
@@ -38,7 +38,7 @@ code it imports, its library, the files laid out where that code reads them) and
 workspace's stamped commit, the bundle's content digest, its environment) -- and the session's manifest. An entry of
 another commit is the same description over a bundle that commit's own workspace built, which the `bundle` tag reads
 from the bundle cache into a repository (`exported_entry`, on an environment composed here from the bundle's lock), so
-two commits are entries of ONE session. The interleaving itself, the locks and the
+two commits are entries of ONE session. The worker schedule, the locks and the
 store are the session program's (`fsla_devtools.timing.session`), which the run target's launcher starts on the
 environment's interpreter; nothing is timed by an action and nothing outlives the run.
 

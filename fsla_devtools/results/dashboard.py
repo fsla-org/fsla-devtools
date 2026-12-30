@@ -2,28 +2,20 @@
 
     python -m fsla_devtools.results dashboard --out suite.html [--reference LABEL] [--run RUN] [--session S]
 
-A reading of the index (`timing_members`, `timing_samples`, `memory_rows`, `diff_cells`), rebuilt each time it
-is asked for and never stored. The run is the newest stored unless `--run` names one. For each of its sessions, every
-member's median and interquartile range over its samples, the LEVEL it prices (`kernel`, `op`, `layer`: a reading
-compares one level), its paired ratio to the reference label's member of the same arm on the same cell (the median of
-the per-round ratios, within the session) when a reference is named, and the peak memory its entry reached alone in the
-same run (the caching allocator's peak plus what it holds outside it, a paged state). A member that FAILED shows its
-failure in place of a median, even where it kept samples from before it failed: its numbers are not a measurement. The
-page carries its own style and no script, so it opens from a file.
+Each row shows the median of worker medians, the IQR over individual calls and the memory peak.
+Compare like levels within the same session and cell. Failed members show only their error.
 """
 from __future__ import annotations
 
 import html
-import statistics
 from pathlib import Path
 
 from . import index
 
 _RUNS = "SELECT run, max(utc) FROM timing_members GROUP BY run ORDER BY max(utc) DESC"
 _MEMBERS = """SELECT target, run, key, utc, session, member, label, arm, canonical_cell AS cell, level, status, error,
-                     git_sha, device
+                     git_sha, device, pooled_ms, iqr_ms
               FROM timing_members WHERE run = ? ORDER BY session, cell, label"""
-_SAMPLES = "SELECT target, run, member, round, ms FROM timing_samples WHERE run = ?"
 _MEMORY = """SELECT label, arm, canonical_cell AS cell, peak_bytes, peak_reserved_total_bytes
              FROM memory_rows WHERE run = ? AND status = 'ok'"""
 _DIFFS = """SELECT target, run, strategy, held, compared, quantities, minimum, canonical_cell AS cell,
@@ -56,26 +48,12 @@ def _ms(value) -> str:
     return "" if value is None else f"{value:.4f}"
 
 
-def _iqr(values: list[float]) -> float:
-    ordered = sorted(values)
-    return ordered[int(0.75 * len(ordered))] - ordered[int(0.25 * len(ordered))]
-
-
-def _ratio(candidate: dict[int, list[float]], reference: dict[int, list[float]]) -> float | None:
-    if not candidate or sorted(candidate) != sorted(reference):
-        return None
-    return statistics.median(statistics.median(candidate[r]) / statistics.median(reference[r]) for r in sorted(candidate))
-
-
 def render(root: Path | str | None = None, *, reference: str | None = None, run: str | None = None,
            session: str | None = None) -> str:
     runs = index.query(_RUNS, root=root)[1]
     run = run or (runs[0][0] if runs else None)
     columns, rows = index.query(_MEMBERS, (run,), root=root)
     members = [dict(zip(columns, row, strict=True)) for row in rows if session is None or row[4] == session]
-    rounds: dict[tuple, dict[int, list[float]]] = {}
-    for target, srun, member, rnd, ms in index.query(_SAMPLES, (run,), root=root)[1]:
-        rounds.setdefault((target, srun, member), {}).setdefault(rnd, []).append(ms)
     _, memory = index.query(_MEMORY, (run,), root=root)
     peaks = {(label, arm, cell): (peak, reserved) for label, arm, cell, peak, reserved in memory}
     sessions: dict[tuple, list[dict]] = {}
@@ -86,22 +64,22 @@ def render(root: Path | str | None = None, *, reference: str | None = None, run:
            f"<p class='meta'>run <code>{html.escape(run or 'none')}</code> &middot; {len(sessions)} session(s); "
            f"ratios to <code>{html.escape(reference or 'no reference')}</code>. Latency is comparable only within one "
            "session.</p>"]
-    for (name, target, key, srun), ms in sorted(sessions.items()):
+    for (name, _target, key, _srun), ms in sorted(sessions.items()):
         out.append(f"<h2>{html.escape(name or '')}</h2><p class='meta'>{html.escape(ms[0]['utc'])} &middot; "
                    f"{html.escape(ms[0]['device'] or '')} &middot; <code>{html.escape(key[:12])}</code></p>")
         out.append("<div class='scroll'><table><tr><th>label</th><th>arm</th><th>level</th><th>cell</th><th>median ms</th>"
-                   "<th>IQR ms</th><th>ratio to reference</th><th>peak MB</th><th>reserved MB</th><th>commit</th></tr>")
+                   "<th>call IQR ms</th><th>ratio to reference</th><th>peak MB</th><th>reserved MB</th><th>commit</th></tr>")
         refs = {(m["arm"], m["cell"]): m for m in ms if m["label"] == reference and m["status"] == "ok"}
         for m in ms:
-            got = rounds.get((target, srun, m["member"]), {})
-            samples = [v for r in got.values() for v in r]
             base = refs.get((m["arm"], m["cell"]))
-            measured = m["status"] == "ok" and samples
-            ratio = None if base is None or base is m or not measured else \
-                _ratio(got, rounds.get((target, srun, base["member"]), {}))
+            measured = m["status"] == "ok" and m["pooled_ms"] is not None
+            ratio = None
+            if (base is not None and base is not m and measured and m["level"] == base["level"]
+                    and base["pooled_ms"]):
+                ratio = m["pooled_ms"] / base["pooled_ms"]
             allocated, reserved = peaks.get((m["label"], m["arm"], m["cell"]), (None, None))
-            median = _ms(statistics.median(samples)) if measured else html.escape(m["status"] or "")
-            spread = _ms(_iqr(samples)) if measured else html.escape((m["error"] or "")[:60])
+            median = _ms(m["pooled_ms"]) if measured else html.escape(m["status"] or "")
+            spread = _ms(m["iqr_ms"]) if measured else html.escape((m["error"] or "")[:60])
             out.append(f"<tr class='{'reference' if base is m else ''}'><td>{html.escape(m['label'])}</td>"
                        f"<td>{html.escape(m['arm'])}</td><td>{html.escape(m['level'] or '')}</td>"
                        f"<td>{html.escape(m['cell'] or '')}</td>"

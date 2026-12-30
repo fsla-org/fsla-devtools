@@ -1,52 +1,7 @@
-"""A SPLIT TIMING SESSION'S ACTIONS ASSEMBLED (a spot box can be preempted under a long action; `device_session(actions = k)`
-splits a session's `rounds` over k independent device actions, `<name>.action<i>`, bazel/private/build/session.bzl): each
-action is the session program (`fsla_devtools.timing.session`: the primitive, `rounds / k` rounds x `reps`, A and B
-interleaved in one set of processes) on a manifest of its rounds, cached on its own, and this program turns the actions'
-sample directories into the session's one sample, which the target's store step stores. A session of one action (k = 1,
-the default) is the primitive's own record and is never assembled.
+"""Combine fixed-round device actions on the same GPU into one independent timing record.
 
-    python -m fsla_devtools.timing.rounds --action DIR ACTION_DIR...
-
-AN ACTION IS SAME-BOX: every member of every bundle is timed inside it, interleaved in one set of processes on one card,
-so a ratio between two members of a round is a same-box ratio, and the actions ran on one box (below). What the
-assembled record holds, against the one-action session's:
-
-- `rounds` is the number of rounds over every action, and every sample's `round` is its index in the session (each action
-  is told its first round, `first_round`, so the processes' shares of calls balance across the session as they do in one
-  action; the actions are given in the session's order and their rounds must run on without gap) -- so the verdict's
-  per-round ratios (`fsla_devtools.results.verdict`: each round's median ratio, the median of the ratios and their spread
-  across rounds) are the same quantities, pooled over every action's rounds. `reps`, `warmup`, `processes_per_bundle` and
-  the member list are the actions'.
-- `per_action` names each action: its first round and `rounds`, its `run`, its `host` (the machine it reported), its
-  devices (`machine`), the `seed` its orders were drawn from (each action draws its own, from its run's identity; the
-  record has no one `seed`), its `clock` (declared, locked, mhz, before and after), its `split` and its `restarts` (the
-  processes it restarted, docs/specs/measurement/timing.md#isolation: a generation counts within its action). The
-  session's `clock` is the first action's `before` and the last action's `after`, and `split` the actions' seconds summed.
-- a member's `pooled` (the median over every timed call, each process's median, their spread) is over every round's
-  calls: a number to read the processes' spread by (`spread_ms`), never one round's time. A member's `by_round` holds each
-  round's own pooled time (`gpu_ms`, `processes`, `calls`, `spread_ms`).
-- `exit` is `fixed` (the actions keep their declared rounds; each action's own exit is in `per_action`), and each member's
-  `accepted_gpu_ms` (the sum of its timed `gpu_ms`), `calls` and `settled` (whether its times meet the stopping
-  criterion, `fsla_devtools.timing.session.settled`: its noise rule on the rounds' times and its stability rule on the
-  cumulative noise after each round, rebuilt from the samples) are over every round.
-- the actions must trace alike: the normalized `trace` of each action's output (an older action that holds none traced
-  nothing) is the same in every action, else the session is refused, in either order of the actions.
-- a member that failed in any action is failed in the session, naming the action; `cell_s` and `reset_s` are summed; a
-  member flagged a leak in an action is flagged in the session (`leak`, the first such action's, naming it).
-- the actions must agree on what ran: the same session, label, semantics (every entry, its bundle's digest and
-  environment, the timing parameters, the clock it ran at) and checkouts, the same members, and boxes of the same
-  devices (name and compute capability; a driver may differ and is named in `per_action`). An action that disagrees is
-  refused, naming it: nothing is stored.
-- THE ACTIONS ARE ONE BOX'S (Blake, 2026-12-03: actions that declare one affinity key run on one box, and a box lost
-  discards the group): each action's record names its `box` (`fsla_devtools.timing.session.box_identity`: the machine's
-  cards), and actions from more than one box, or one that names none, are refused -- nothing is stored, and the
-  refusal names each action's box. A refusal of MIXED boxes also prints `fsla-affinity-stale <the session's key>`, which
-  the front door reads to re-run the build with this session's actions keyed anew (`fsla_devtools/graph/epochs.py`: the
-  actions a lost box finished are discarded and the group restarts together; no cache serves the old box's results). The
-  form is the assembly's refusal, not the box in a cache key (a key is stated when the target is declared, the box is
-  known only when an action has run), so a session of actions from a lost box and its replacement can never be assembled.
-  The record's `box` is that one box, in `per_action` and in the provenance.
-- the sample's provenance names `hosts` (each action's box, in order) and `host` (the one box, or the boxes joined by `+`).
+Each process remains a separate observation. Preserve action order, per-worker outcomes and
+original sample coordinates. Reject conflicting identities before combining any results.
 """
 from __future__ import annotations
 
@@ -58,8 +13,8 @@ from pathlib import Path
 from ..graph.epochs import MARKER
 from ..results.store import run_id
 from ..results.store_step import read, write_sample
-from .session import noise_history, pooled, settled
-from .stopwatch import protocol_of
+from .session import INDEPENDENT, independent_stats
+from .stopwatch import protocol
 
 #: the session's output in a round's directory, which the session program writes
 OUTPUT = "session.json"
@@ -81,16 +36,9 @@ class MixedBoxes(Disagree):
 def _identity(sample: dict) -> dict:
     """What an action must share with every other: its semantics but the machine's drivers, and its checkouts."""
     semantics = dict(sample["semantics"])
-    #: tracing is compared from the action's output (`_trace`), which older actions' semantics do not hold
-    semantics.pop("trace", None)
     semantics["machine"] = {"devices": [{k: d.get(k) for k in ("name", "compute_cap")}
                                         for d in semantics["machine"]["devices"]]}
     return {"label": sample["label"], "semantics": semantics, "checkouts": sample["provenance"]["checkouts"]}
-
-
-def _trace(doc: dict) -> list:
-    """The trace list an action ran under: its output's `trace` (an older action's may hold none: nothing traced)."""
-    return sorted(doc.get("trace") or [])
 
 
 def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
@@ -117,30 +65,31 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
     if None in boxes:
         raise Disagree("the actions are not one box's (every action of a session runs on one box, its affinity): "
                        + ", ".join(f"action {i} on {b or 'no named box'}" for i, b in enumerate(boxes)))
-    protocols = [protocol_of(s["semantics"], d) for s, d in zip(samples, docs, strict=True)]
-    for i, found in enumerate(protocols):
-        if found != protocols[0]:
-            raise Disagree(f"action {i} is timed under another protocol than action 0: {found} against {protocols[0]} (one "
-                           "session, one timing protocol)")
-    for i, d in enumerate(docs):
-        if _trace(d) != _trace(docs[0]):
-            raise Disagree(f"action {i} traces {_trace(d)} where action 0 traces {_trace(docs[0])} (one session, one "
-                           "trace setting)")
     for i, (s, d) in enumerate(zip(samples, docs, strict=True)):
+        sem = s["semantics"]
+        if (sem.get("timer") != protocol() or d.get("instrument") != protocol()["instrument"]
+                or sem.get("protocol") != INDEPENDENT or d.get("protocol") != INDEPENDENT
+                or d["processes_per_member"] != sem["processes_per_member"]):
+            raise Disagree(f"action {i} has an inconsistent timing protocol")
+        if d["trace"] != first["trace"] or d["trace"] != sem["trace"]:
+            raise Disagree(f"action {i} traces {d['trace']} where action 0 traces {first['trace']}")
         if _identity(s) != _identity(samples[0]):
             raise Disagree(f"action {i} is not of the session action 0 is: its label, semantics or checkouts differ")
         if [m["id"] for m in d["members"]] != [m["id"] for m in first["members"]] or \
                 [(m["owner"], m["cell"]) for m in d["members"]] != [(m["owner"], m["cell"]) for m in first["members"]]:
             raise Disagree(f"action {i}'s members are not action 0's")
-    sampling = samples[0]["semantics"].get("sampling")
-    alternative = sampling["calls_instead_of_time"] if sampling is not None else None
-    n, processes = at, first["processes_per_bundle"]
-    all_samples = [s for d in docs for s in d["samples"]]
+    n, processes = at, first["processes_per_member"]
+    all_samples = [dict(s, process=i * processes + s["process"]) for i, d in enumerate(docs) for s in d["samples"]]
+    total = processes * len(docs)
     members = []
     for k, base in enumerate(first["members"]):
         mine = [d["members"][k] for d in docs]
         failed = [(i, m) for i, m in enumerate(mine) if m.get("status") != "ok"]
         member = {key: base[key] for key in ("id", "owner", "cell", "executor")}
+        member["workers"] = [dict(w, action=i, process=i * processes + w["process"])
+                             for i, m in enumerate(mine) for w in m["workers"]]
+        if not failed and any(m["built"] != base["built"] for m in mine):
+            raise Disagree("workers realized different builds across actions")
         if failed:
             i, m = failed[0]
             member.update(status="failed", error=f"action {i}: {m.get('error')}")
@@ -155,31 +104,30 @@ def assemble(parts: list[Path], out: Path, *, run: str | None = None) -> dict:
         member["reset_s"] = sum(m.get("reset_s", 0.0) for m in mine)
         if not failed:
             ms = [s for s in all_samples if s["member"] == member["id"]]
-            member["pooled"] = pooled(ms, processes)
+            member["pooled"] = independent_stats(ms, total)
             times = [x["gpu_ms"] for x in ms]
             member.update(accepted_gpu_ms=sum(times), calls=len(times),
-                          settled=settled(times, noise_history(ms), calls_instead_of_time=alternative))
-            member["by_round"] = [pooled([s for s in ms if s["round"] == i], processes) for i in range(n)]
+                          settled=all(w["settled"] for w in member["workers"]))
+        member["throttled"] = sum(w["throttled"] for w in member["workers"])
         members.append(member)
     run = run or run_id()
     hosts = [s["provenance"].get("host") for s in samples]
     per_action = [{"action": i, "first_round": d["first_round"], "rounds": d["rounds"], "run": d["run"], "host": hosts[i],
                    "box": d["box"], "machine": d["machine"], "seed": d["seed"], "clock": d["clock"], "split": d["split"],
-                   "restarts": d.get("restarts", []), "exit": d.get("exit")}
+                   "exit": d["exit"]}
                   for i, d in enumerate(docs)]
     shares = first["split"].keys()
-    session = {key: first[key] for key in ("session", "claim", "instrument", "reps", "warmup", "processes_per_bundle",
+    session = {key: first[key] for key in ("session", "claim", "instrument", "reps", "warmup", "processes_per_member",
                                            "bundles")}
-    if sampling is not None:
-        session["sampling"] = sampling
-    session["trace"] = _trace(first)
-    session.update(run=run, rounds=n, box=boxes[0], exit="fixed",
+    session["sampling"] = samples[0]["semantics"]["sampling"]
+    session["trace"] = first["trace"]
+    session.update(processes_per_member=total, protocol=first["protocol"], run=run, rounds=n, box=boxes[0], exit="fixed",
                    clock={**first["clock"], "before": first["clock"]["before"], "after": docs[-1]["clock"]["after"]},
                    split={share: sum(d["split"].get(share, 0.0) for d in docs) for share in shares},
                    machine=first["machine"], members=members, samples=all_samples, per_action=per_action)
     out.mkdir(parents=True, exist_ok=True)
     (out / OUTPUT).write_text(json.dumps(session, sort_keys=True))
-    semantics = {**samples[0]["semantics"], "rounds": n}
+    semantics = {**samples[0]["semantics"], "rounds": n, "processes_per_member": total, "actions": len(docs)}
     provenance = {"host": "+".join(dict.fromkeys(h for h in hosts if h)), "hosts": hosts, "box": boxes[0], "run": run,
                   "checkouts": samples[0]["provenance"]["checkouts"]}
     statuses = [{k: m.get(k) for k in ("id", "owner", "cell", "status", "error")} for m in members]

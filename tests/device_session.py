@@ -104,7 +104,6 @@ class Stopwatch(DeviceCase):
         self.assertIn("cannot be captured into a CUDA graph -- a synchronize or a host read of device memory", syncs["error"])
         self.assertIn("(launch)", syncs["error"])
         self.assertEqual(members["//measure:scales"]["status"], "ok")
-        self.assertEqual(doc["restarts"], [])
 
     def test_a_session_traces_nothing_unless_asked_and_a_traced_sessions_time_is_its_untraced_replays(self):
         # 24 calls a session: a median a stray slow replay (a tenth of them run 15% long, here) does not move
@@ -123,7 +122,7 @@ class Stopwatch(DeviceCase):
 
 
 class MembersKeptApart(DeviceCase):
-    def test_a_member_that_stores_to_an_illegal_address_fails_and_its_process_restarts_the_other_timed_on(self):
+    def test_a_member_that_stores_to_an_illegal_address_fails_only_its_own_member(self):
         # its runs counted on the device: 10 eager calls at its set-up, 10 warm-up replays and 3 in round 0 -- the 24th
         # stores to address 0, in round 1
         doc, members = self.run_session([self.device_entry("faults", "faults", params={"at": 24}),
@@ -131,23 +130,15 @@ class MembersKeptApart(DeviceCase):
         faulted, bystander = members["//measure:faults"], members["//measure:scales"]
         self.assertEqual(faulted["status"], "failed")
         self.assertIn("illegal memory access", faulted["error"])
-        (restart,) = doc["restarts"]
-        self.assertEqual((restart["member"], restart["phase"], restart["round"], restart["generation"]),
-                         (faulted["id"], "timed", 1, 1))
         self.assertEqual(bystander["status"], "ok")
         samples = [s for s in doc["samples"] if s["member"] == bystander["id"]]
         self.assertEqual(len(samples), 3 * 3)
-        self.assertEqual({s["generation"] for s in samples if s["round"] == 0}, {0})
-        self.assertEqual({s["generation"] for s in samples if s["round"] == 2}, {1})
 
-    def test_work_after_return_a_moved_stream_a_leak_and_a_written_input_are_each_their_members_failure(self):
-        # the vandal's every call writes the victim's input, its set-up's eager calls first: found at round 0's end
+    def test_work_after_return_a_moved_stream_and_a_leak(self):
         doc, members = self.run_session([self.device_entry("scales", "scales"),
                                          self.device_entry("lingers", "lingers", cell="t16"),
                                          self.device_entry("moves", "moves_stream"),
-                                         self.device_entry("leaks", "leaks", cell="t16"),
-                                         self.device_entry("victim", "victim"),
-                                         self.device_entry("vandal", "vandal", cell="t16")], rounds=4)
+                                         self.device_entry("leaks", "leaks", cell="t16")], rounds=4)
         self.assertEqual(members["//measure:scales"]["status"], "ok")
         self.assertNotIn("leak", members["//measure:scales"])
         # work on a stream of its own runs past its eager calls, outside its capture: its set-up fails
@@ -157,9 +148,6 @@ class MembersKeptApart(DeviceCase):
         leaks = members["//measure:leaks"]
         self.assertEqual(leaks["status"], "ok")
         self.assertEqual(leaks["leak"]["bytes_per_round"], 3 * (1 << 20))
-        self.assertIn("its inputs changed in round 0", members["//measure:victim"]["error"])
-        self.assertEqual(members["//measure:vandal"]["status"], "ok")
-        self.assertEqual(doc["restarts"], [])
 
 
 if __name__ == "__main__":

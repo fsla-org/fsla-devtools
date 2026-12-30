@@ -7,8 +7,8 @@
 {"pinned_at": "327cc8392fd6", "reviewed": true, "sha256": "9d030447c50ee40d", "target": "docs/guides/bootstrap.md#the-bootstrap"}
 {"pinned_at": "8446b785194c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/ownership.md"}
 {"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "b45c094f9d74bb03", "target": "docs/specs/docs/rules-and-specs.md#the-rules-and-specifications"}
-{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "61c4a280d6351f15", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
-{"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "2948712d11a71660", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
+{"pinned_at": "df229a960ea1", "reviewed": true, "sha256": "6027aebdf1d84406", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
+{"pinned_at": "df229a960ea1", "reviewed": true, "sha256": "5d2121e9d3795484", "target": "docs/specs/graph/build-graph.md#the-starlark-layout"}
 {"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "817eb0db0c6188bf", "target": "docs/specs/machine/config-and-locks.md#the-machine-commands"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "f53089780d33", "reviewed": true, "sha256": "d7d174db72b6d8f1", "target": "docs/specs/measurement/comparison.md#the-comparison"}

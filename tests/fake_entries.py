@@ -66,12 +66,11 @@ def _refuse(value) -> None:
     raise RuntimeError("this setting cannot be written back")
 
 
-isolation.unusable = lambda make=False: _poisoned[0]
+isolation.unusable = lambda: _poisoned[0]
 isolation.footprint = lambda: None if _allocated[0] is None else (_allocated[0], 2 * _allocated[0])
 isolation.settings = lambda: [*_settings(), ("fake sticky setting", lambda: _sticky[0], _refuse)]
 isolation.late = lambda: _late.pop() if _late else None
 #: the inputs `vandal` writes into, by cell: each `victim`'s
-_victims: dict = {}
 ILLEGAL = "CUDA error: an illegal memory access was encountered"
 
 
@@ -120,7 +119,7 @@ def alternating(cell, params) -> Timed:
 
 def fixed(cell, params) -> Timed:
     ms = params["ms"] * cell.tokens
-    return timed(lambda: both(ms), built={"ms": ms, "held": os.environ.get("FSLA_GPU_LOCK_HELD"), "pid": os.getpid()})
+    return timed(lambda: both(ms), built={"ms": ms, "held": os.environ.get("FSLA_GPU_LOCK_HELD")})
 
 
 def clocked(cell, params) -> Timed:
@@ -167,7 +166,7 @@ def biased(cell, params) -> Timed:
             ms = 1.0
     except FileExistsError:
         ms = 2.0
-    return timed(lambda: both(ms), built={"pid": os.getpid()})
+    return timed(lambda: both(ms), built={})
 
 
 def breaks(cell, params) -> Timed:
@@ -218,7 +217,7 @@ def faults(cell, params) -> Timed:
         state["calls"] += 1
         return fault() if state["calls"] >= params["at"] else both(1.0)
 
-    return timed(call, built={"pid": os.getpid()})
+    return timed(call, built={})
 
 
 def flips(cell, params) -> Timed:
@@ -236,7 +235,7 @@ def reads_flag(cell, params) -> Timed:
     """A member whose call takes 2 ms where torch's cudnn.benchmark is set as it runs, 1 ms where it is not."""
     import torch
 
-    return timed(lambda: both(2.0 if torch.backends.cudnn.benchmark else 1.0), built={"pid": os.getpid()})
+    return timed(lambda: both(2.0 if torch.backends.cudnn.benchmark else 1.0), built={})
 
 
 def sticks(cell, params) -> Timed:
@@ -274,34 +273,22 @@ def leaks(cell, params) -> Timed:
 
 
 def victim(cell, params) -> Timed:
-    """A member whose call reads its input and writes its own output and state, the state restored by its reset; its input
-    registered for `vandal`."""
+    """An unexpected input write after warmup."""
     import torch
 
     data, state, out = torch.arange(64, dtype=torch.float32), torch.zeros(4), torch.zeros(1)
-    _victims[cell.name] = data
+    count = 0
 
     def call():
+        nonlocal count
+        count += 1
+        if count == params.get("at"):
+            data[-1] += 1
         state.add_(1)
         out.copy_(data.sum() + state.sum())
         return both(1.0)
 
     return timed(call, built={}, reset=lambda: state.zero_())
-
-
-def vandal(cell, params) -> Timed:
-    """A member whose `at`-th and later calls in a process write into every victim's input: out of bounds, as far as the
-    victim can tell."""
-    state = {"calls": 0}
-
-    def call():
-        state["calls"] += 1
-        if state["calls"] >= params["at"]:
-            for data in _victims.values():
-                data[-1] += 1
-        return both(1.0)
-
-    return timed(call, built={})
 
 
 def clock() -> float:

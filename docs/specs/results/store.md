@@ -79,13 +79,13 @@ repository's own index is a build output (`results_index`, `bazel/defs.bzl`), ne
 
 | view | from | one row per |
 |---|---|---|
-| `timing_members` | every session's samples (an output with `members` and `samples`, at its session's label) | member of a stored session: the run, the session, its entry (`owner`, a label; a registration in an older sample), the label and arm read from it, the cell, the LEVEL it prices (`kernel`, `op`, `layer`), whether it ran and why not, device, torch, the owner's commit and diff, the session's rounds, reps, processes per bundle, time split and clock reads, the member's pooled time and its spread across processes |
-| `timing_samples` | `timing_members` | timed call, in the order taken: its member's label, arm and cell, its round, rep and position in the rep's random order, the process that ran it, and its milliseconds |
+| `timing_members` | every session's samples (an output with `members` and `samples`, at its session's label) | member of a stored session: the run, the session, its entry (`owner`, a label), the label and arm read from it, the cell, the LEVEL it prices (`kernel`, `op`, `layer`), whether it ran and why not, device, torch, the owner's commit and diff, the session's rounds, reps, processes per member, time split and clock reads, the member's pooled time and its spread across processes |
+| `timing_samples` | `timing_members` | timed call, in the order taken: its member's label, arm and cell, its local round and rep, the process that ran it, and its milliseconds |
 | `memory_rows` | every memory pass (`device_session(memory = True)`, at its label) | one member and cell per worker, protocol, inventory, eager and capture peaks, replay deltas, drift, residual, declared external storage, graph status, label, arm, commit |
 | `diff_cells` | every diff's samples (an output with `cells`, at its target's label) | cell and quantity of a stored diff: the claim and whether it `held`, the cell's status (`ok`, `unusable`, `refused`) and why, and the quantity's verdict with why it differs and its worst slot |
 | `cells` | rented-box and local grids | stored grid cell: bench, config, cell, image or local checkouts, row |
 
-THE CELLS' RENAMES (`fsla_devtools/cells/renames.json`) are read as data, never written into a sample: the index holds them as `cell_names`, and `timing_members`, `timing_samples`, `memory_rows`, `diff_cells` and `cells` give a `canonical_cell` beside the stored `cell`. `verdict` pairs members, `--cell` selects, `--where cell=...` matches and the dashboard groups by the canonical name, so a sample stored under an old name and one under its new name are of one cell; `check(root)` reads the samples as stored.
+THE CELLS' RENAMES (`fsla_devtools/cells/renames.json`) are read as data, never written into a sample: the index holds them as `cell_names`, and `timing_members`, `timing_samples`, `memory_rows`, `diff_cells` and `cells` give a `canonical_cell` beside the stored `cell`. `--where cell=...` matches and the dashboard groups by the canonical name, so a sample stored under an old name and one under its new name are of one cell; `check(root)` reads the samples as stored.
 
 `//:checks.results` (`repo_checks`' run target, in every repository, on the graph's environment) is the store's command line, its
 arguments after `--`:
@@ -96,31 +96,12 @@ bazel run //:checks.results -- show [LABEL]
 bazel run //:checks.results -- index [--db FILE]
 bazel run //:checks.results -- sql "SELECT ..."
 bazel run //:checks.results -- history|latest LABEL [--where PATH=VALUE]
-bazel run //:checks.results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A]
 bazel run //:checks.results -- dashboard --out suite.html [--reference LABEL] [--run RUN]
 ```
 
-**The verdict** (`fsla_devtools.results.verdict`) is a query, never a stored row. Timing is comparable only within the
-session that interleaved it, so it reads within-session quantities: `session(candidate, reference)` takes one session's
-two arms, each its samples by round, and gives per round each arm's median, their ratio and their difference.
-`classify(sessions)` calls the last of a candidate's sessions against one reference a regression only when three gates
-fire: the session's median ratio is above one plus three sigmas of its per-round ratios' own spread (sigma from the
-interquartile range, never below what the stopwatch resolves, never a flat percentage); an exact Wilcoxon signed-rank
-test over its per-round differences (alpha 0.01, at least 8 non-zero differences, the floor the alpha itself sets: a tied
-round is dropped, so fewer is `insufficient_data`, never `same`) says the candidate is slower; and the violation
-persists, a trailing run of at least two sessions over their own limits. Direction follows the signed ranks. A
-significant W+ above half the total rank means slower, below means faster, and equality gives no direction. Where neither arm shows the stopwatch's
-resolution (each arm's calls on one value), the gap between the arms is the only floor and the pair is `cannot_resolve`.
-A pair whose medians differ by no more than the larger of its two members' spreads across the processes of their bundles
-(the record's `spread_ms`, a session at two processes a bundle or more) is `within_spread` and never judged -- that
-difference is one a bundle's own processes show -- and a session within its spread is no violation in the persistence
-rule. Anything less is reported as what it is: `flagged_not_confirmed`, `suspicious`, `insufficient_data`,
-`cannot_resolve`, `within_spread` or `no_regression`. `verdicts(root, reference=LABEL)` pairs, in every stored session, each other label's member with the
-reference label's member of the same arm on the same cell; a unit is the arm, the cell, the two labels, the device and
-the code each ran (commit and diff), the session target, trace setting, timing protocol and sampling minimums.
-Runs with different adaptive round counts can share a history. Runs with different sampling minimums have separate
-histories, including older records without `sampling`. A member that names no commit is not read; a pair whose members price different
-LEVELS is refused, alone, as a row of its own, and the rest are judged.
+The dashboard reports `pooled_ms` for independent sessions and divides member times directly
+within a session at the same measurement level. Each worker contributes one median. The timing views require
+`independent/v1` in both the semantics and output. The underlying samples retain their commit provenance.
 
 A member the dashboard shows that failed shows its failure, never a median of the samples it kept.
 

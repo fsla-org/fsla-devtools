@@ -38,8 +38,6 @@ DONE:
     ret;
 }
 """
-#: the inputs `vandal` writes into, by cell: each `victim`'s
-_victims: dict = {}
 
 
 def scales(cell, params) -> Timed:
@@ -100,25 +98,6 @@ def leaks(cell, params) -> Timed:
         kept.append(torch.empty(1 << 20, dtype=torch.uint8, device="cuda"))
 
     return Timed(launch=lambda: x.mul_(1.0), reset=reset, built={})
-
-
-def victim(cell, params) -> Timed:
-    """A member that reads its input and writes its own output; its input registered for `vandal`."""
-    data, out = torch.arange(1 << 16, dtype=torch.float32, device="cuda"), torch.zeros(1, device="cuda")
-    _victims[cell.name] = data
-    return Timed(launch=lambda: torch.sum(data, dim=0, keepdim=True, out=out), built={})
-
-
-def vandal(cell, params) -> Timed:
-    """A member whose calls write into every victim's input set up before it (its eager warm-up calls and its replays)."""
-    x, victims = torch.ones(1 << 16, device="cuda"), list(_victims.values())
-
-    def launch():
-        x.mul_(1.0)
-        for data in victims:
-            data[-1:].add_(1.0)
-
-    return Timed(launch=launch, built={})
 
 
 def two_kernels(cell, params) -> Timed:

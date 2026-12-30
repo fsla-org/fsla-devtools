@@ -6,7 +6,7 @@ device action stays one.
 
 The record is the session's own (`session.json`: its run, clock, box, rounds, reps, split, machine, bundles and
 `per_action`) with `members` holding the owner's members alone (an entry on its cells; one cell, a member) and `samples`
-only theirs, each member's `pooled` and `by_round` as the session wrote them; `sample.json` is the session's with its
+only theirs, each member's `pooled` and `workers` as the session wrote them; `sample.json` is the session's with its
 summary cut the same way. It is read as a one-member session is (`fsla_devtools.timing.show`, a kernel floor's reader), and
 is printed the way the session is. Nothing is stored: a member's record is read, the session's is the stored one.
 """

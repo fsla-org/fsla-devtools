@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fsla-devtools"
 version = "0.1.0"
-description = "The development tools every FSLA repository shares: the commit and push content checks, the cell registry, the interleaving driver, the measurement build system and the results store's code"
+description = "The development tools every FSLA repository shares: the commit and push content checks, the cell registry, the independent timing driver, the measurement build system and the results store's code"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [{ name = "Blake Bottum" }]

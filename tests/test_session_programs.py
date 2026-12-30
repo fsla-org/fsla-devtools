@@ -25,6 +25,9 @@ class SessionPrograms(unittest.TestCase):
                 self.assertTrue(manifest["label"].endswith("//tests/rules:" + name.split(".")[0]), manifest["label"])
                 if rounds is not None:
                     self.assertEqual(manifest["rounds"], rounds)
+                    self.assertEqual(manifest["processes_per_member"], 2 if name == "pooled" else 1)
+                else:
+                    self.assertNotIn("processes_per_member", manifest)
 
 
 if __name__ == "__main__":

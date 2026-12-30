@@ -1,4 +1,4 @@
-"""THE ENTRY WORKER: an entry's timed callables, set up, called, reset and dropped for a session
+"""THE ENTRY WORKER: an entry's timed callables, set up, called and reset for one configuration
 (`fsla_devtools.timing.session`), and each alone for its memory pass.
 
     python -m fsla_devtools.timing.entry_worker
@@ -6,7 +6,6 @@
 The protocol is JSON lines on the process's original stdout; what an executor prints goes to stderr.
 
     {"op": "ping"}                                        ->  {"pong": true}
-    {"op": "health"}                                      ->  {"healthy": true} | {"unusable": WHY}
     {"op": "setup", "id", "executor", "cell", "params", "binds"}
                                      ->  {"ready": {"built", "instrument", "protocol", "draw", "loaded", "warm"}}
                                          | {"failed": WHY[, "poisoned": WHY]}
@@ -14,7 +13,6 @@ The protocol is JSON lines on the process's original stdout; what an executor pr
                                      ->  {"gpu_ms", "reset_s", "sm_ghz", "sm_default_ghz", "after_s", "state", "unrestored",
                                           "memory", "checks_s"[, "traced_ms", "kernels"]} | {"failed": WHY[, "poisoned": WHY]}
     {"op": "inputs", "ids"}                               ->  {"changed": {ID: [TENSOR, ...]}}
-    {"op": "drop", "id"}                                  ->  {"dropped": true}
     {"op": "memory", "executor", "cell", "params", "calls"} ->  {"memory": {...}} | {"failed": WHY}
     {"op": "clock", "executor"}                           ->  {"ghz": GHZ | null}
     {"op": "reps", "executor", "cell", "params", "binds", "reps", "warmup", "flush", "probe_launch", "out"}
@@ -26,7 +24,7 @@ is up (the session's `start` share). A `setup` builds the entry's timed call by 
 eager warm-up calls, then its capture into a CUDA graph; a call that cannot be captured fails the set-up, named) and
 replies what the eager calls did to the process (`warm`, below) and the timing protocol this worker times under
 (`protocol`: its stopwatch's version and cache policy, and the instrument its set-up timed with), which the session checks
-against its own, after a restart as at the first set-up. `call` runs the entry's reset, untimed, only where a call
+against its own. `call` runs the entry's reset, untimed, only where a call
 of it has run since its set-up -- a reset restores what a call changed, and the first call sees the set-up itself -- then
 one timed replay, and replies the reset's seconds beside the replay's GPU milliseconds; asked to `trace` (a traced
 session's timed call), it then resets again and replays once more under activity tracing, outside the timed window
@@ -37,8 +35,8 @@ that raises is the entry's failure; any other exception replies {"error": ...}.
 
 THE MEMBERS KEPT APART (`isolation.py`; docs/specs/measurement/timing.md#isolation), every check outside the stopwatch's
 window, its seconds the reply's `checks_s`: a set-up, reset or call that raises is followed by the device check
-(`isolation.unusable`), and a context it left unusable is named (`poisoned`) for the session to restart the process;
-`health` is that check in a fresh process, its context made. Around each call: the allocator's footprint before its reset and
+(`isolation.unusable`), and a context it left unusable is named (`poisoned`) so the session can terminate that worker.
+Around each call: the allocator's footprint before its reset and
 after it (`memory`, the two deltas, allocated and reserved), and the process-wide settings just before it and just after
 (`state`, each one the call moved), each moved one written back at once (`unrestored`, those that could not be); `after_s` is
 the stopwatch's drain. The set-up's eager warm-up calls are read the same way: a moved setting is written back and fails
@@ -195,9 +193,8 @@ def _call(member: _Member, learn: bool, trace: bool = False) -> dict:
     return reply
 
 
-def _setup(request, live: dict[str, _Member]) -> dict:
-    """Build in a short-lived frame. Only a fully prepared member passes to the worker's registry."""
-    ident = request["id"]
+def _setup(request) -> tuple[_Member, dict]:
+    """Publish a member only after capture and input checks have succeeded."""
     timed = load(request["executor"])(_cell(request["cell"]), request["params"])
     warm, around = _warm_reads()
     call, instrument = _timer(timed, around)
@@ -207,15 +204,14 @@ def _setup(request, live: dict[str, _Member]) -> dict:
     ready = {"built": timed.built, "instrument": instrument,
              "protocol": {**stopwatch.protocol(), "instrument": instrument},
              "draw": draw_digest(), "loaded": _loaded(request.get("binds", ())), "warm": warm}
-    live[ident] = _Member(timed, call, tracked)
-    return {"ready": ready}
+    return _Member(timed, call, tracked), {"ready": ready}
 
 
 def serve() -> None:
     replies = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    live: dict[str, _Member] = {}
+    live = None
     for line in sys.stdin:
         request = json.loads(line)
         op = request["op"]
@@ -226,12 +222,11 @@ def serve() -> None:
         try:
             if op == "ping":
                 reply = {"pong": True}
-            elif op == "health":
-                why = isolation.unusable(make=True)
-                reply = {"unusable": why} if why else {"healthy": True}
             elif op == "setup":
+                if live is not None:
+                    raise RuntimeError("a timing worker can own only one configuration")
                 try:
-                    reply = _setup(request, live)
+                    live, reply = _setup(request)
                 except Moved as moved:
                     reply = {"failed": str(moved)}
                     if moved.unrestored:
@@ -244,18 +239,14 @@ def serve() -> None:
                     _release()
             elif op == "call":
                 try:
-                    reply = _call(live[request["id"]], request.get("learn", False), request.get("trace", False))
+                    reply = _call(live, request.get("learn", False), request.get("trace", False))
                 except Exception:  # noqa: BLE001 -- the entry's domain failure: this entry stops, the session goes on
                     reply = _failed()
             elif op == "inputs":
                 began = time.perf_counter()
-                changed = {ident: live[ident].inputs.changed() for ident in request["ids"] if ident in live}
+                changed = {request["id"]: live.inputs.changed()}
                 reply = {"changed": {ident: names for ident, names in changed.items() if names},
                          "checks_s": time.perf_counter() - began}
-            elif op == "drop":
-                live.pop(request["id"], None)
-                _release()
-                reply = {"dropped": True}
             elif op == "memory":
                 from .memory import measure
 

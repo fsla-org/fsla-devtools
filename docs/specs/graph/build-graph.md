@@ -187,8 +187,7 @@ variable (`{"@fsla_data//:records": "FSLA_DATA"}`, the pinned data). **The resul
 index as a build output (`results_index`), a data repository's.
 
 **The measurement rules** (`bazel/defs.bzl`): a cell's description (`cell`), a bundle (`timing_bundle`), a timing
-entry in it (`timing_entry`), an interleaved session over entries (its calls spread over the processes of each
-bundle) or a memory pass, a device action
+entry in it (`timing_entry`), a timing session with independent workers for each entry and cell or a memory pass, a device action
 stored by its store step (`device_session`), [above](../measurement/timing.md#timing); another workspace's entry
 (`exported_entry`, the `bundle` tag's), [above](../measurement/bundles.md#bundles); a diff side, verdict and gate (`diff_side`, `diff_verdict`,
 `diff_test`), [above](../measurement/diff.md#the-diff); a comparison under the tolerance rules and its arms

@@ -1,5 +1,5 @@
 """python -m fsla_devtools.results [--root RECORDS] check | show [LABEL] | commit -m MESSAGE |
-index [--db FILE] | sql QUERY | history|latest LABEL | verdict | dashboard --out FILE"""
+index [--db FILE] | sql QUERY | history|latest LABEL | dashboard --out FILE"""
 from __future__ import annotations
 
 import argparse
@@ -39,15 +39,9 @@ def main() -> int:
                        help="a dotted path into the semantics and the value it holds (repeatable)")
     dashboard = sub.add_parser("dashboard", help="one run's timing sessions and memory rows as a standalone page")
     dashboard.add_argument("--out", type=Path, required=True)
-    dashboard.add_argument("--reference", help="the label each member's paired ratio is taken to")
+    dashboard.add_argument("--reference", help="the label each member's latency ratio is taken to")
     dashboard.add_argument("--run", help="the run to show (default: the newest)")
     dashboard.add_argument("--session", help="one session only")
-    verdict = sub.add_parser("verdict", help="each candidate judged against a reference timed in the same sessions")
-    verdict.add_argument("--reference", required=True, help="the label every other label is judged against")
-    verdict.add_argument("--candidate", help="one candidate label only")
-    verdict.add_argument("--cell")
-    verdict.add_argument("--arm")
-    verdict.add_argument("--json", action="store_true", help="one JSON object per unit")
     a = ap.parse_args()
 
     root = backend(a.root)
@@ -56,13 +50,6 @@ def main() -> int:
         from .dashboard import write
 
         print(json.dumps(write(a.out, root, reference=a.reference, run=a.run, session=a.session)))
-        return 0
-
-    if a.cmd == "verdict":
-        from .verdict import table, verdicts
-
-        rows = verdicts(root, reference=a.reference, candidate=a.candidate, cell=a.cell, arm=a.arm)
-        print("\n".join(json.dumps(r) for r in rows) if a.json else table(rows))
         return 0
 
     if a.cmd == "index":
