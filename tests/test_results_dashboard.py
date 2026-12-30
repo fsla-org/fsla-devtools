@@ -22,6 +22,18 @@ class Dashboard(unittest.TestCase):
         isolate_cache(self, Path(self.tmp.name) / "cache")
         self.root = Path(self.tmp.name) / "records"
 
+    def test_call_peak_estimates_keep_their_accounting_convention(self):
+        run = "20260101T000000Z-estimates"
+        rows = [{"owner": "tip/layer", "cell": cell, "status": "ok",
+                 "built": {"working_memory_bytes": size, **model}}
+                for cell, size, model in [("current", 200, {"working_memory_model": "call-peak/v1"}),
+                                          ("unversioned", 100, {})]]
+        Store("@fsla//measure:memory", self.root).put({"executor": "memory"}, output={"run": run, "rows": rows},
+                                                      provenance={"run": run}, run=run)
+        _, data = index.query("SELECT working_memory_model, working_memory_bytes, legacy_working_memory_bytes "
+                              "FROM memory_rows ORDER BY cell", (), root=self.root)
+        self.assertEqual([tuple(r) for r in data], [("call-peak/v1", 200, None), (None, None, 100)])
+
     def test_a_session_and_its_memory_rows_are_one_table(self):
         plant(self.root, tip_ms=1.5)
         rows = [{"owner": "tip/carry_forward", "cell": "dense", "status": "ok", "calls": 5,
