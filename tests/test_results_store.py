@@ -334,3 +334,86 @@ def test_run_ids_sort_in_the_order_the_runs_started_within_one_second():
 
     runs = [run_id() for _ in range(200)]
     assert runs == sorted(runs) and len(set(runs)) == len(runs)
+
+
+class Collections(unittest.TestCase):
+    def setUp(self):
+        from fsla_devtools.results.collection import SCHEMA
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "records"
+        self.store = Store(LABEL, self.root)
+        self.semantics = {"protocol": "independent/v1", "timer": 4}
+        self.plan = {"schema": SCHEMA, "id": "paper", "items": {"one": {
+            "label": LABEL, "pins": {"tip": "a" * 40}, "semantics": self.semantics}}}
+
+    def make(self, *, output=None, error=None, **kw):
+        if error is None and output is None:
+            output = {"protocol": "independent/v1"}
+        a = self.store.put(self.semantics, provenance=COMMITTED, output=output, error=error, **kw)
+        return {"label": LABEL, "run": a["run"], "stored": True, "ok": a["ok"]}
+
+    def test_only_pinned_members_survive_restart_and_a_newer_sample_does_not_replace_one(self):
+        from fsla_devtools.results.collection import check_collections, read, resolve, selection
+
+        pilot = self.make()
+        plan, decisions = resolve(self.root, self.plan)
+        self.assertEqual(selection(plan, decisions)["pending"], [LABEL])
+        receipt = self.make()
+        cached = dict(receipt, stored=False)
+        pinned, decisions = resolve(self.root, plan, [[receipt, cached]])
+        self.assertEqual(selection(pinned, decisions)["pending"], [])
+        self.assertEqual(pinned["items"]["one"]["run"], receipt["run"])
+        later = self.make()
+        directory = self.root.parent / "collections"
+        directory.mkdir()
+        path = directory / "paper.json"
+        path.write_text(json.dumps(pinned))
+        self.assertEqual(resolve(self.root, read(path), [[later, pilot]]), (pinned, decisions))
+        self.assertEqual(check_collections(self.root), [])
+        reused, _ = resolve(self.root, dict(self.plan, id="appendix"), [[cached]])
+        self.assertEqual(reused["items"], pinned["items"])
+        self.assertEqual(len(self.store.samples()), 3)
+        self.assertEqual(resolve(self.root, plan, [[receipt, later]])[1]["one"]["status"], "ambiguous")
+        self.store.output(self.store.samples()[1]).unlink()
+        self.assertTrue(check_collections(self.root))
+        restored, state = resolve(self.root, pinned, [[later]])
+        self.assertEqual(state["one"]["status"], "missing")
+        self.assertEqual(selection(restored, state)["pending"], [])
+
+    def test_owner_protocol_key_and_failure(self):
+        from fsla_devtools.results.collection import resolve
+
+        failed = self.make(error="no device")
+        self.assertEqual(resolve(self.root, self.plan, [[failed]])[1]["one"]["status"], "failed")
+        wrong = self.make(output={"protocol": "different"})
+        self.assertEqual(resolve(self.root, self.plan, [[wrong]])[1]["one"]["status"], "incompatible")
+        good = self.make()
+        pinned, _ = resolve(self.root, self.plan, [[good]])
+        for fields in ({"key": "1" * 24}, {"pins": {"tip": "b" * 40}}, {"semantics": {"timer": 3}}):
+            item = dict(pinned["items"]["one"], **fields)
+            _, status = resolve(self.root, dict(pinned, items={"one": item}))
+            self.assertEqual(status["one"]["status"], "incompatible")
+        with self.assertRaises(ValueError):
+            resolve(self.root, self.plan, [[dict(good, run="../invalid")]])
+
+    def test_same_label_can_supply_distinct_cells_and_deduplicated_stores(self):
+        from fsla_devtools.results import store_step
+        from fsla_devtools.results.collection import resolve
+
+        directory = self.root.parent / "instrument"
+        directory.mkdir()
+        (directory / "output.json").touch()
+        store_step.write_sample(directory, label=LABEL, semantics=self.semantics, provenance=COMMITTED,
+                                output="output.json", unless_stored=True)
+        receipts = []
+        for i in (1, 2, 1):
+            (directory / "output.json").write_text(json.dumps({"protocol": "independent/v1", "cell": i}))
+            receipts.append(store_step.store(directory, self.root, f"20270101T000000Z-test{len(receipts)}"))
+        self.assertEqual(receipts[2]["matches"], [receipts[0]["run"]])
+        spec = self.plan["items"]["one"]
+        self.plan["items"] = {str(i): dict(spec, output={"cell": i}) for i in (1, 2)}
+        pinned, decisions = resolve(self.root, self.plan, [receipts])
+        self.assertEqual([pinned["items"][k]["run"] for k in ("1", "2")], [r["run"] for r in receipts[:2]])
+        self.assertTrue(all(d["status"] == "eligible" for d in decisions.values()))

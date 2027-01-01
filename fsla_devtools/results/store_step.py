@@ -36,7 +36,7 @@ import tempfile
 from pathlib import Path
 
 from . import artifacts
-from .store import Store, run_id
+from .store import Store, key, run_id
 
 #: a sample directory's description, beside the files it names
 SAMPLE = "sample.json"
@@ -120,8 +120,9 @@ def store(directory: Path, records: Path, run: str, *, publisher=None) -> dict:
                          **({"artifacts": remote} if remote else {}),
                          timing=bool(sample.get("timing")), unless_stored=bool(sample.get("unless_stored")),
                          **outcome, **(sample.get("extra") or {}))
-    if put is None:
-        return {"label": label, "run": named, "stored": False, "why": "the label holds this outcome"}
+        if put is None:
+            matches = target.matches(key(sample["semantics"]), None, outcome.get("output_file"), outcome.get("error"))
+            return {"label": label, "matches": matches, "stored": False, "why": "the label holds this outcome"}
     return {"label": label, "run": put["run"], "stored": True, "ok": put["ok"],
             **({"artifacts": remote} if remote else {})}
 

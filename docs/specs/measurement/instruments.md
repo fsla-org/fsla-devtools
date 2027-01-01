@@ -86,3 +86,24 @@ as an input. Pointing a machine at another store (a scratch copy of fsla-results
 ## Why
 
 No why is stated beyond the what.
+
+## Collections
+
+A results collection names a set of measurements independently of their execution. The
+`results-collection/v1` manifest has an `id` and an `items` mapping. Each item specifies
+a store label, the exact owner-to-commit mapping in `pins`, a nonempty selector on
+`semantics` including any protocol, and optionally a selector on the JSON output.
+A selected item adds the run ID and complete semantics key. An action that cannot
+produce a sample can instead carry a failure reason.
+
+Use the results command's `collection` subcommand to reconcile a plan with explicit
+Bazel store receipts. A receipt can describe several samples. Pass only receipts for
+requested builds, keeping pilots separate. The resolver checks the actual records,
+including source revisions and output protocol, even when Bazel reused an output.
+Two matching runs are ambiguous until a specific run is selected. Existing selections
+stay fixed. No collection name enters a measurement or its action inputs.
+
+The resolver returns exact member references and the unfilled target labels. Run those
+labels through Bazel. Keep failed, incompatible, ambiguous and missing pinned records
+visible for review. An eligible member satisfies the collection selector. Scientific
+claims also require the consuming report's workload and numerical checks.

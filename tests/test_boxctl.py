@@ -844,9 +844,9 @@ class Lifecycle(_Box):
         self.assertIn(f"mkdir -p /etc/fsla-box && echo {box_nebius.IDLE_SECS} > {boxes.HOLD_FILE}", commands)
 
     def test_a_start_with_failed_accounting_stops_its_box_before_returning(self):
-        with mock.patch.object(spend.LOG, "begin", side_effect=sqlite3.OperationalError("disk I/O error")):
-            with self.assertRaisesRegex(sqlite3.OperationalError, "disk I/O error"):
-                gpu.start(30, command="Abc123", pid=77)
+        with (mock.patch.object(spend.LOG, "begin", side_effect=sqlite3.OperationalError("disk I/O error")),
+              self.assertRaisesRegex(sqlite3.OperationalError, "disk I/O error")):
+            gpu.start(30, command="Abc123", pid=77)
         self.assertEqual(self.fake.calls[-1], ("stop", "vm-1"))
         self.assertEqual(gpu.read_state()["state"], "stopped")
         self.reach.assert_not_called()

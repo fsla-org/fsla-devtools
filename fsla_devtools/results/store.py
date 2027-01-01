@@ -213,7 +213,7 @@ class Store:
         if found:
             raise ValueError(f"{self.label}: a record carries no machine path, found {found}: name a file by its path "
                              "inside its checkout and a checkout by checkout(); portable() rewrites a message")
-        if unless_stored and self._holds(key(semantics), output, output_file, error):
+        if unless_stored and self.matches(key(semantics), output, output_file, error):
             return None
         sample = {"utc": utc(), "ok": error is None, "wall_s": None if wall_s is None else round(wall_s, 3),
                   "provenance": {"host": platform.node(), **(provenance or {})}, **extra}
@@ -254,14 +254,14 @@ class Store:
             fh.write(json.dumps(sample, indent=1, sort_keys=True) + "\n")
         return sample
 
-    def _holds(self, k: str, output: object, output_file: Path | str | None, error: str | None) -> bool:
-        """Whether a sample of semantics `k` is this outcome: a failure with this error, or a success whose output has
+    def matches(self, k: str, output: object, output_file: Path | str | None, error: str | None) -> list[str]:
+        """Every exact run of semantics `k` with this outcome: a failure with this error, or a success whose output has
         the bytes `put` would store."""
         if error is not None:
-            return any(not s["ok"] and s.get("error") == error[-4000:] for s in self.samples(k))
+            return [s["run"] for s in self.samples(k) if not s["ok"] and s.get("error") == error[-4000:]]
         written = (Path(output_file).read_bytes() if output_file is not None
                    else (json.dumps(output, indent=1, sort_keys=True) + "\n").encode())
-        return any(s["ok"] and self.output(s).read_bytes() == written for s in self.samples(k))
+        return [s["run"] for s in self.samples(k) if s["ok"] and self.output(s).read_bytes() == written]
 
 
 def labels(root: Path | str | None = None) -> list[str]:

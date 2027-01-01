@@ -42,9 +42,27 @@ def main() -> int:
     dashboard.add_argument("--reference", help="the label each member's latency ratio is taken to")
     dashboard.add_argument("--run", help="the run to show (default: the newest)")
     dashboard.add_argument("--session", help="one session only")
+    collect = sub.add_parser("collection", help="resolve a plan or named collection against explicit store receipts")
+    collect.add_argument("plan", help="collection ID or a plan JSON file")
+    collect.add_argument("--receipt", action="append", type=Path, default=[])
+    collect.add_argument("--out", type=Path, help="write the resulting manifest to a new file")
     a = ap.parse_args()
 
     root = backend(a.root)
+
+    if a.cmd == "collection":
+        from .collection import read, resolve, selection
+
+        path = Path(a.plan) if a.plan.endswith(".json") else root.parent / "collections" / (a.plan + ".json")
+        plan, decisions = resolve(root, read(path), map(read, a.receipt))
+        if not a.plan.endswith(".json") and a.plan != plan["id"]:
+            raise ValueError("collection ID differs from filename")
+        if a.out:
+            with a.out.open("x") as stream:
+                json.dump(plan, stream, sort_keys=True, indent=2)
+                stream.write("\n")
+        print(json.dumps(selection(plan, decisions), sort_keys=True))
+        return 0
 
     if a.cmd == "dashboard":
         from .dashboard import write
@@ -82,7 +100,9 @@ def main() -> int:
         return 0
 
     if a.cmd == "check":
-        problems = check(root)
+        from .collection import check_collections
+
+        problems = check(root) + check_collections(root)
         found = labels(root)
         print("\n".join(problems) or f"records: {sum(len(Store(label, root).samples()) for label in found)} samples under "
               f"{len(found)} labels, all consistent")
