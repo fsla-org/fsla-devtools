@@ -4,10 +4,12 @@ L2 flush, its GPU time the stamps' span; after the replay the device is drained 
 call the capture refuses fails, its reason named, as does a capture of no work beside the stamps; the stamps are normal
 launches, never programmatic dependents; the breakdown comes from a separate replay under activity tracing, never a timed
 one. `torch` is a stand-in that logs what is done, so no test needs a GPU."""
+import io
+import json
 import sys
 import types
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 
@@ -53,7 +55,8 @@ def fake_torch(log, spans, with_warm=True):
             log.append("replay")
 
     @contextmanager
-    def graph(g):
+    def graph(g, *, stream):
+        assert stream == cuda.current_stream()
         log.append("capture")
         try:
             yield
@@ -313,11 +316,76 @@ class Stopwatch(unittest.TestCase):
         with self.assertRaisesRegex(stopwatch.StopwatchError, "blocking kernel timed out .* the sample is rejected"):
             timed()
 
+    def test_configuration_stream_covers_setup_capture_upload_replay_and_checks(self):
+        from fsla_devtools.timing import Timed, entry_worker, memory
+
+        self.use()
+        torch = sys.modules["torch"]
+        cuda = torch.cuda
+        created, active = [], []
+
+        def new_stream():
+            stream = types.SimpleNamespace(cuda_stream=70 + len(created))
+            created.append(stream)
+            return stream
+
+        @contextmanager
+        def use(stream):
+            active.append(stream)
+            try:
+                yield
+            finally:
+                active.pop()
+
+        cuda.Stream, cuda.stream = new_stream, use
+        cuda.current_stream = lambda: active[-1]
+        cuda.is_available = cuda.is_initialized = lambda: False
+        cuda.init = cuda.empty_cache = cuda.reset_peak_memory_stats = lambda: None
+        cuda.memory_allocated = cuda.memory_reserved = cuda.max_memory_allocated = cuda.max_memory_reserved = lambda: 0
+        cuda.get_allocator_backend = cuda.get_device_name = lambda: "device"
+        torch.Tensor, torch.__version__, torch.version = bytes, "test", types.SimpleNamespace(cuda="test")
+
+        def check():
+            self.assertIs(cuda.current_stream(), created[-1])
+
+        def build(*args):
+            check()
+            return Timed(launch=check, reset=check, built={})
+
+        def inputs(_):
+            check()
+            return types.SimpleNamespace(storages=[], changed=check)
+
+        cuda.CUDAGraph.replay = lambda _: check()
+        requests = [{"op": "setup", "cell": {}, "executor": "module:entry", "params": {}},
+                    {"op": "call"}, {"op": "call"}, {"op": "inputs", "id": "a"}]
+        replies = io.StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(entry_worker, "load", return_value=build))
+            stack.enter_context(patch.object(entry_worker, "_cell", return_value=None))
+            stack.enter_context(patch.object(entry_worker, "draw_digest", return_value="draw"))
+            stack.enter_context(patch.object(entry_worker.isolation, "Inputs", inputs))
+            stack.enter_context(patch.object(entry_worker.isolation, "snapshot", return_value={}))
+            stack.enter_context(patch.object(sys, "stdin", list(map(json.dumps, requests))))
+            entry_worker._serve(replies, stack)
+        responses = list(map(json.loads, replies.getvalue().splitlines()))
+        self.assertEqual(len(responses), 4)
+        for response, key in zip(responses, ["ready", "gpu_ms", "gpu_ms", "changed"], strict=True):
+            self.assertIn(key, response)
+        self.assertFalse(active)
+        report = memory.measure(build, 2)
+        self.assertEqual(report.get("graph_status"), "ok", report)
+        self.assertFalse(active)
+        self.assertEqual(len(created), 2)
+        self.assertEqual([item for item in self.log if isinstance(item, tuple) and item[0] == "upload"],
+                         [("upload", 31, 70), ("upload", 31, 71)])
+
     def test_the_protocol_names_the_timer_and_cache_policy(self):
         from fsla_devtools.timing import stopwatch
 
         self.assertEqual(stopwatch.INSTRUMENT, "cuda_graph_stamps+l2_flush+blocking")
-        self.assertEqual(stopwatch.protocol(), {"version": 3, "instrument": stopwatch.INSTRUMENT, "cache": "flushed"})
+        self.assertEqual(stopwatch.protocol(), {"version": 4, "instrument": stopwatch.INSTRUMENT,
+                                                "cache": "flushed", "stream": "per_configuration"})
 
     def test_a_call_that_synchronizes_cannot_be_captured_and_fails_named(self):
         self.use()

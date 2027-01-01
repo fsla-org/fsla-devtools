@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import time
 import weakref
+from contextlib import nullcontext
 
 from fsla_devtools.timing import Timed, isolation, stopwatch
 
@@ -53,6 +54,7 @@ def _fake_stopwatch(launch, reset=None, around=None):
 
 
 stopwatch.stopwatch = _fake_stopwatch
+stopwatch.configuration_stream = nullcontext
 
 _poisoned: list = [None]
 _allocated: list = [None]

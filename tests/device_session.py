@@ -75,6 +75,16 @@ class DeviceCase(SessionCase):
 
 
 class Stopwatch(DeviceCase):
+    def test_retained_autograd_graph_survives_timing_and_memory_capture(self):
+        entry = self.device_entry("retained", "retained_backward")
+        _, members = self.run_session([entry])
+        self.assertEqual(members["//measure:retained"]["status"], "ok")
+        out, _, _ = self.measure({"session": "//measure:memory", "mode": "memory", "calls": 2,
+                                  "label": "@ws//measure:memory", "entries": [entry]}, run="memory")
+        row, = out["rows"]
+        self.assertEqual(row["status"], "ok", row.get("error"))
+        self.assertEqual(row["graph_status"], "ok", row.get("graph_error"))
+
     def test_a_two_kernel_calls_time_is_its_replays_span_the_gap_between_its_kernels_included(self):
         doc, members = self.run_session([self.device_entry("two", "two_kernels")], trace=["cuda"], rounds=8)
         two = members["//measure:two"]

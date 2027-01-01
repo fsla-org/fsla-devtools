@@ -41,13 +41,20 @@ from . import blocker as blocking
 INSTRUMENT = "cuda_graph_stamps+l2_flush+blocking"
 #: THE TIMING PROTOCOL a stored sample names in its semantics (`timer`, so `fsla_devtools.results.store.key` hashes it):
 #: the timer's version and the cache policy of its calls.
-TIMER_VERSION = 3
+TIMER_VERSION = 4
 CACHE = "flushed"
 
 
 def protocol() -> dict:
     """The protocol this stopwatch times under: what a session's semantics record as `timer`."""
-    return {"version": TIMER_VERSION, "instrument": INSTRUMENT, "cache": CACHE}
+    return {"version": TIMER_VERSION, "instrument": INSTRUMENT, "cache": CACHE, "stream": "per_configuration"}
+
+
+def configuration_stream():
+    """Own a non-default stream before building any tensors or retained autograd graph."""
+    import torch
+
+    return torch.cuda.stream(torch.cuda.Stream())
 
 
 #: the eager calls of each entry before its capture (the first builds' schedules, a JIT, an autotune and the caches done
@@ -223,6 +230,7 @@ class Replay:
         from . import sm_clock
 
         self.launch = launch
+        stream = torch.cuda.current_stream()
         for i in range(WARMUP_FLOOR):
             if reset and i:
                 reset()
@@ -236,7 +244,7 @@ class Replay:
             before_capture()
         graph = torch.cuda.CUDAGraph(keep_graph=True)
         try:
-            with torch.cuda.graph(graph):
+            with torch.cuda.graph(graph, stream=stream):
                 self.stamps.stamp(0)
                 launch()
                 self.stamps.stamp(1)
@@ -246,7 +254,7 @@ class Replay:
             raise StopwatchError("the call captured no work: it launched nothing on the stream it was called on, so its "
                                  "replay runs nothing but the stamps")
         graph.instantiate()
-        _upload(graph, torch.cuda.current_stream())
+        _upload(graph, stream)
         torch.cuda.synchronize()
         self.graph = graph
 

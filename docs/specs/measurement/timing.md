@@ -82,9 +82,20 @@ clock and elapsed costs individually. Memory uses a separate one-action measurem
 Read [isolation checks](#isolation) alongside the split of startup, setup, warmup, timed calls,
 reset, checks and overhead. The sum of these durations is the session wall time.
 
+### CUDA stream ownership
+
+Each timing or allocator worker creates one non-default CUDA stream for its configuration before
+constructing the fixture. A retained forward builds its autograd graph on that stream. The same
+stream stays current through eager warmup, reset, capture, graph upload, replay and checks.
+Capture names it explicitly. Entries that fork work to auxiliary streams must rejoin before
+returning. Only the launch lies between the graph stamps. Setup and reset remain untimed.
+
+The timer records `stream=per_configuration`. The independent sampling policy is unchanged.
+Report readers require a matching timer and allocator protocol when comparing runs.
+
 ### Memory protocol
 
-`cuda_allocator_v2` starts a fresh worker for every member and cell. The entry uses the same executor,
+`cuda_allocator_v3` starts a fresh worker for every member and cell. The entry uses the same executor,
 parameters, bundle and launch as timing. Its optional `built.inventory` contains byte counts only. Group
 tensor views by device and backing storage. Charge the whole storage to its first declared category,
 list aliases and record the logical bytes of the views separately. Unreported categories remain unknown.
@@ -108,7 +119,7 @@ usage or an exact temporary-only peak. Read the raw samples beside the declared 
 
 <a id="the-stopwatch"></a><a id="stopwatches"></a>THE STOPWATCH (`fsla_devtools/timing/stopwatch.py`; Blake, 2026-12-15:
 "We should be using gpu time obviously, graph capture is the standard"): every entry, kernel or op, is timed one way, with
-no parameter, named `cuda_graph_stamps+l2_flush+blocking` in the session's record (`instrument`), timer version 3: EVERY TIMED CALL IS ONE REPLAY OF
+no parameter, named `cuda_graph_stamps+l2_flush+blocking` in the session's record (`instrument`), timer version 4: EVERY TIMED CALL IS ONE REPLAY OF
 THE ENTRY'S CALL CAPTURED INTO A CUDA GRAPH BETWEEN TWO TIMESTAMP KERNELS CAPTURED IN THE SAME GRAPH. AN ENTRY'S `Timed` takes the entry's `launch` (required: the call itself,
 untimed), its `built`, `reset`, `outside_allocator` and the reps' hooks, and never a `call` or an `instrument`: the
 session program's worker builds the timed call from `stopwatch(launch, reset)` for every entry, so no entry can time
@@ -150,11 +161,10 @@ itself another way, and a `Timed` handed a `call` or an `instrument` is refused 
   record's ONE TIME: a sample's `gpu_ms`, and a member's `pooled` `gpu_ms` its median (no other time is recorded: no host
   time and no union of kernel spans). The drain is timed outside the replay: work the call left running elsewhere
   ([work after return](#isolation)). No estimated offset is ever subtracted.
-- <a id="the-fixed-share"></a>THE FIXED SHARE. Every v3 time carries the interval's fixed share, which is part of the time and never
-  subtracted: the two stamp kernels' own run and the graph's gaps between the first stamp, the call's first kernel, its last
+- <a id="the-fixed-share"></a>THE FIXED SHARE. Every measured interval includes the cost of the two stamp kernels' own run and the graph's gaps between the first stamp, the call's first kernel, its last
   kernel and the second stamp. The B200 probe read it at about 1.5 us with nothing between the stamps (a call of an empty kernel: 1.41 us;
-  two stamps with nothing between them: 0.93 us), so a time of a few microseconds is read with that share in it, and two
-  v3 times are compared with each other, never with a time taken another way (other timer version, other instrument).
+  two stamps with nothing between them: 0.93 us), so a time of a few microseconds is read with that share in it, and only times
+  with the same timer version, instrument, cache and stream policy can be compared.
 - THE BLOCKING KERNEL (NVBench's: [cold timer](https://github.com/NVIDIA/nvbench/blob/main/nvbench/detail/measure_cold_launch_timer_core.cuh),
   [stream blocker](https://github.com/NVIDIA/nvbench/blob/main/nvbench/blocking_kernel.cuh)) is a kernel of one thread,
   loaded as PTX through the driver, that spins on a flag in pinned host memory until the host sets it, so the device

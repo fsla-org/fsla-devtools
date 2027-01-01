@@ -118,6 +118,23 @@ def syncs(cell, params) -> Timed:
     return Timed(launch=launch, built={})
 
 
+def retained_backward(cell, params) -> Timed:
+    """Build the graph during setup, as a backward-only subject does."""
+    owner = torch.cuda.current_stream()
+    assert owner != torch.cuda.default_stream()
+    x = torch.ones(2048, device="cuda", requires_grad=True)
+    loss = x.square().sum()
+
+    def launch():
+        assert torch.cuda.current_stream() == owner
+        return torch.autograd.grad(loss, x, retain_graph=True)[0]
+
+    def reset():
+        assert torch.cuda.current_stream() == owner
+
+    return Timed(launch=launch, reset=reset, built={})
+
+
 def memory_sample(cell, params) -> Timed:
     """One MiB retained, a two MiB temporary and one MiB output. Reset alone needs eight MiB."""
     from fsla_devtools.timing.memory import inventory

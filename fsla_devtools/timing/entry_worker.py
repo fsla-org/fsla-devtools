@@ -54,6 +54,7 @@ import os
 import sys
 import time
 import traceback
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from ..cells import draw_digest
@@ -193,9 +194,12 @@ def _call(member: _Member, learn: bool, trace: bool = False) -> dict:
     return reply
 
 
-def _setup(request) -> tuple[_Member, dict]:
+def _setup(request, resources: ExitStack) -> tuple[_Member, dict]:
     """Publish a member only after capture and input checks have succeeded."""
-    timed = load(request["executor"])(_cell(request["cell"]), request["params"])
+    executor = load(request["executor"])
+    # The one live configuration spans setup, calls, trace and input checks across requests.
+    resources.enter_context(stopwatch.configuration_stream())
+    timed = executor(_cell(request["cell"]), request["params"])
     warm, around = _warm_reads()
     call, instrument = _timer(timed, around)
     #: return the build's temporary blocks to the device before digesting the live inputs
@@ -211,6 +215,11 @@ def serve() -> None:
     replies = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
+    with ExitStack() as resources:
+        _serve(replies, resources)
+
+
+def _serve(replies, resources: ExitStack) -> None:
     live = None
     for line in sys.stdin:
         request = json.loads(line)
@@ -226,7 +235,7 @@ def serve() -> None:
                 if live is not None:
                     raise RuntimeError("a timing worker can own only one configuration")
                 try:
-                    live, reply = _setup(request)
+                    live, reply = _setup(request, resources)
                 except Moved as moved:
                     reply = {"failed": str(moved)}
                     if moved.unrestored:
@@ -234,9 +243,11 @@ def serve() -> None:
                                              ", ".join(moved.unrestored))
                 except Exception:  # noqa: BLE001 -- the entry's domain failure
                     reply = _failed()
-                if "failed" in reply and "poisoned" not in reply:
-                    #: the exception and its traceback have left scope, including any captured fixture
-                    _release()
+                if "failed" in reply:
+                    if "poisoned" not in reply:
+                        # The traceback and any failed fixture have left scope.
+                        _release()
+                    resources.close()
             elif op == "call":
                 try:
                     reply = _call(live, request.get("learn", False), request.get("trace", False))

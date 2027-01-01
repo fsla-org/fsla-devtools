@@ -7,7 +7,7 @@ from dataclasses import fields, is_dataclass
 
 from . import stopwatch
 
-PROTOCOL = "cuda_allocator_v2"
+PROTOCOL = "cuda_allocator_v3"
 
 
 def _tensors(value):
@@ -121,8 +121,13 @@ def measure(build, calls: int) -> dict:
 
     if calls < 1:
         raise ValueError("memory measurement requires at least one call")
+    torch.cuda.init()
+    with stopwatch.configuration_stream():
+        return _measure(torch, build, calls)
+
+
+def _measure(torch, build, calls):
     cuda = torch.cuda
-    cuda.init()
     report = {"protocol": PROTOCOL, "calls": calls, "allocator": cuda.get_allocator_backend(),
               "torch": str(torch.__version__), "cuda": torch.version.cuda, "device": cuda.get_device_name()}
     phase = "setup"
