@@ -4,7 +4,7 @@
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "8679c890482196e2", "target": "docs/specs/router/gpu-boxes.md#budget"}
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "c5208dc0eb79d916", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
 {"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "93984293e4ed2094", "target": "docs/specs/router/gpu-boxes.md#the-routers-memory"}
-{"pinned_at": "c496de4da538", "reviewed": true, "sha256": "62c80e6618e828ca", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
+{"pinned_at": "97c852823de8", "reviewed": true, "sha256": "d7131cbb39d1a992", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "cbee95b6236ac24c", "target": "docs/specs/router/placement.md#reservation"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "82dd9e1db767b4f2", "target": "docs/specs/router/placement.md#the-steps-history"}
 {"pinned_at": "2a09cefed63e", "reviewed": true, "sha256": "43074622cd1d8d1c", "target": "docs/specs/router/router.md#the-desk-worker"}

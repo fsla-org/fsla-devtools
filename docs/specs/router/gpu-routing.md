@@ -60,7 +60,7 @@ and `/dev/dxg`; on Linux every `/dev/nvidia*` and the driver's user-space librar
 `libnvidia-<part>.so.<driver>`) and the links naming them -- each onto an empty placeholder of the same name the front
 door makes in `/var/tmp/fsla-driver` (Bazel 9.3.1 mounts only onto a path the machine has, and a file mounted at its own
 path in the loader's directory fails, "Invalid cross-device link"); and, where the dev config
-names a store, its records and large artifacts at `/var/tmp/fsla-results/records` and `/var/tmp/fsla-results/artifacts`, writable, which the [store step](../measurement/instruments.md#the-store-step) alone
+names a store, its records at `/var/tmp/fsla-results/records`, writable, which the [store step](../measurement/instruments.md#the-store-step) alone
 is routed to write (measured 2026-11-29, a genrule routed there: its sandbox held the execroot, the
 lock directory, the WSL driver and the records, written to; `/home` did not exist). No lock directory is mounted.
 Bazel's mounts are a server's, never an action's, so every sandboxed action sees them; only a test opens them. This machine's backend gives the test its

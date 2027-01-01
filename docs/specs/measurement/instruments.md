@@ -54,7 +54,16 @@ the one action that writes into the store, and the machine's sandbox is all it r
 build output's record, a device session, a lab's run -- MEASURES in an action of its own, which writes a SAMPLE
 DIRECTORY as its output (`sample.json`: the label, semantics, provenance, run, the output's file or the error, its
 parts, `timing`, `unless_stored`; `write_sample`), and the store step reads those directories and puts each
-at its label in the store's records. Large files declared in `artifacts` travel in the sample directory. The local store step verifies their SHA256 and size, then publishes them atomically by digest in a sibling directory formed by appending `.artifacts` to the checkout path. Its sandbox path is `/var/tmp/fsla-results/artifacts`. Records carry the descriptor and receipts repeat it. Consumers verify pinned bytes before use. The results mount holds the records directory of the checkout the
+at its label in the store's records. Large checkpoint files travel in the sample directory. For a release-enabled
+target the sandbox validates the record and prepares a receipt. The front door accepts the
+receipt only for an explicitly named target. The host uses the authenticated GitHub CLI to
+upload the checkpoint by SHA-256 to the checkpoints-v1 release of fsla-org/fsla-results.
+It downloads the asset and checks its size and digest before recording the URL and asset ID
+and running the normal landing command. A retry can reuse a verified asset. A failure
+leaves the record unpublished. No action receives GitHub credentials. A reader takes the
+public URL and digest from a pinned result and uses a Bazel repository download.
+
+The results mount holds the records directory of the checkout the
 dev config's `store.root` names, which this machine's sandbox mounts at the fixed path `/var/tmp/fsla-results/records`,
 writable, where the dev config names a store (`fsla_devtools.graph.platforms.results_mount`; a `host:` entry of
 `bazel/hermetic.json`'s `mounts` with why). It runs in the `store` exec group (`STORE_EXEC_GROUPS`), whose constraint

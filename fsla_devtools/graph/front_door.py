@@ -551,6 +551,37 @@ def stored_labels(text: str) -> list[str]:
     return list(dict.fromkeys(STORED.findall(text)))
 
 
+def publish_releases(text: str, workspace: Path, rest: list[str]) -> list[str]:
+    """Only a named top-level publication target may send its verified checkpoint to GitHub."""
+    import json
+
+    from fsla_devtools.results import artifacts, store_step
+    from fsla_devtools.results.store import label_path
+
+    stored = []
+    for label, run in re.findall(r"^release-ready: (@\S+) sample (\S+)$", text, re.M):
+        relative = label_path(label)
+        target = label.split("//", 1)[1]
+        if "//" + target not in rest and label not in rest and ":" + relative.name not in rest:
+            raise ValueError("release assets require an explicitly named publication target")
+        mount = platforms.results_mount()
+        if not mount:
+            raise ValueError("release publication requires a configured results checkout")
+        base = workspace / ".bazel/bin" / Path(*relative.parts[1:])
+        receipt = base.with_name(base.name + ".stored.json")
+        directory = base.with_name(base.name + ".sample.product")
+        if json.loads(receipt.read_bytes()) != {"release": label, "run": run}:
+            raise ValueError("release receipt differs from the requested sample")
+        sample = store_step.read(directory)
+        if sample["label"] != label or sample["run"] != run or not sample.get("artifacts"):
+            raise ValueError("release request differs from the declared sample")
+        result = store_step.store(directory, Path(mount[0]), run, publisher=artifacts.publish)
+        if result["stored"]:
+            print(f"stored: {label} sample {run}", flush=True)
+        stored.append(label)
+    return stored
+
+
 def after_store(labels: list[str]) -> int:
     """A STORE LANDS WHAT IT STORES (Blake, 2026-12-05): after a build that stored samples, the machine's landing
     (`front_door.after_store`, handed the labels) runs; the exit code is 0 where it ran and succeeded or nothing was
@@ -578,7 +609,7 @@ def after_store(labels: list[str]) -> int:
 
 
 def building(head: list[str], command: str, rest: list[str], announce: str | None = None,
-             restart: Callable[[list[str]], list[str]] | None = None) -> int:
+             restart: Callable[[list[str]], list[str]] | None = None, workspace: Path | None = None) -> int:
     """A build or test command, to its end (`_run`: a device test no platform serves is refused with the hint, and a
     box the router starts on demand for one of its steps is announced, by the id `announce`).
 
@@ -589,7 +620,14 @@ def building(head: list[str], command: str, rest: list[str], announce: str | Non
     the lost box's rounds -- at most `epochs.RESTARTS` times (`fsla_devtools.graph.epochs`)."""
     for attempt in range(epochs.RESTARTS + 1):
         code, text = _run([*head, command, *rest], command=announce)
-        landing = after_store(stored_labels(text))
+        labels = stored_labels(text)
+        if not code and workspace and "release-ready: " in text:
+            try:
+                labels.extend(publish_releases(text, workspace, rest))
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(f"front door: checkpoint publication failed: {exc}", file=sys.stderr)
+                return 1
+        landing = after_store(labels)
         keys = epochs.stale_keys(text) if code and restart else []
         if not keys or attempt == epochs.RESTARTS:
             return code or landing
@@ -825,5 +863,5 @@ def main(argv: list[str], workspace: Path) -> int:
             return 2
         with planned or contextlib.nullcontext():
             return building(head, command, with_flags(rest, [*served, *(planned.flags if planned else [])]), announce,
-                            restart if own else None)
+                            restart if own else None, workspace=workspace)
     os.execv(real, [*head, *([command] if command else []), *with_flags(rest, served)])

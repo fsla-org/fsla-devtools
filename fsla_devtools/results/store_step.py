@@ -35,7 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .artifacts import publish
+from . import artifacts
 from .store import Store, run_id
 
 #: a sample directory's description, beside the files it names
@@ -88,17 +88,20 @@ def read(directory: Path) -> dict:
     return blob
 
 
-def store(directory: Path, records: Path, run: str) -> dict:
+def store(directory: Path, records: Path, run: str, *, publisher=None) -> dict:
     """One sample directory put at its label in `records` (`run` names it where the sample does not): its receipt row,
     `stored` False where the store held it already."""
     sample = read(directory)
     label = sample["label"]
     named = sample.get("run") or run
     target = Store(label, records)
-    for name, descriptor in sample.get("artifacts", {}).items():
-        if Path(name).name != name or name in ("", ".", ".."):
-            raise ValueError("expected an artifact filename")
-        publish(records.parent / "artifacts", directory / name, descriptor)
+    files = sample.get("artifacts", {})
+    if files and publisher is None:
+        raise ValueError("artifact publication requires the host release step")
+    for name, descriptor in files.items():
+        if Path(name).name != name or (directory / name).is_symlink():
+            raise ValueError("expected an artifact file in the sample")
+        artifacts.verify(directory / name, descriptor)
     if not sample.get("unless_stored") and (target.dir / f"{named}.json").is_file():
         return {"label": label, "run": named, "stored": False, "why": "the label holds this run"}
     with tempfile.TemporaryDirectory(prefix="store-step-") as scratch:
@@ -112,18 +115,21 @@ def store(directory: Path, records: Path, run: str) -> dict:
         outcome = ({"output_file": copied(sample["output"])} if sample.get("output") is not None
                    else {"error": sample["error"]})
         parts = {name: copied(name) for name in sample.get("parts") or []}
+        remote = {name: publisher(directory / name, desc) for name, desc in files.items()}
         put = target.put(sample["semantics"], provenance=sample["provenance"], run=named, parts=parts or None,
+                         **({"artifacts": remote} if remote else {}),
                          timing=bool(sample.get("timing")), unless_stored=bool(sample.get("unless_stored")),
                          **outcome, **(sample.get("extra") or {}))
     if put is None:
         return {"label": label, "run": named, "stored": False, "why": "the label holds this outcome"}
     return {"label": label, "run": put["run"], "stored": True, "ok": put["ok"],
-            **({"artifacts": sample["artifacts"]} if sample.get("artifacts") else {})}
+            **({"artifacts": remote} if remote else {})}
 
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m fsla_devtools.results.store_step")
     ap.add_argument("--records", type=Path, required=True, help="the store's records directory: the results mount")
+    ap.add_argument("--release", action="store_true")
     ap.add_argument("--receipt", type=Path, required=True, help="what was stored, as JSON (the action's output)")
     ap.add_argument("samples", nargs="+", type=Path, help="sample directories, or directories of them")
     a = ap.parse_args(argv)
@@ -131,6 +137,14 @@ def main(argv: list[str]) -> int:
         raise SystemExit(f"store step: {a.records} is no directory: the results mount is missing (the dev config names "
                          "no store, or its checkout has no records/)")
     found = samples(a.samples)
+    if a.release and len(found) == 1 and read(found[0]).get("artifacts"):
+        # Store.put performs all record and provenance checks before any host upload.
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = read(found[0])
+            receipt = store(found[0], Path(tmp), sample["run"], publisher=lambda _path, desc: desc)
+        a.receipt.write_text(json.dumps({"release": receipt["label"], "run": receipt["run"]}) + "\n")
+        print(f"release-ready: {receipt['label']} sample {receipt['run']}")
+        return 0
     run = run_id()
     rows = [store(d, a.records, run if len(found) == 1 else f"{run}.{i}") for i, d in enumerate(found)]
     for row in rows:

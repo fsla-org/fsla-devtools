@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "c496de4da538", "reviewed": true, "sha256": "62c80e6618e828ca", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
+{"pinned_at": "97c852823de8", "reviewed": true, "sha256": "d7131cbb39d1a992", "target": "docs/specs/router/gpu-routing.md#gpu-routing"}
 {"pinned_at": "26e83f4ae5c1", "reviewed": true, "sha256": "efd627b6ac81fcbc", "target": "docs/specs/router/gpu-routing.md#gpu-work-is-opt-in"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "cbee95b6236ac24c", "target": "docs/specs/router/placement.md#reservation"}

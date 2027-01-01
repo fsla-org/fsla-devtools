@@ -399,8 +399,7 @@ class Platforms(_Config):
         agent_dir, host = self.root / "agent", self.root / "machine"
         agent_dir.mkdir()
         store = self.root / "fsla-results"
-        mounts = {f"host:{agent_dir}": "test", f"host:*/records:{platforms.RESULTS_RECORDS}": "test",
-                  f"host:*.artifacts:{platforms.RESULTS_ARTIFACTS}": "test"}
+        mounts = {f"host:{agent_dir}": "test", f"host:*/records:{platforms.RESULTS_RECORDS}": "test"}
         #: no store named, or a checkout without records/: nothing of it is mounted, no platform carries the constraint
         self.assertIsNone(platforms.results_mount(host))
         (self.root / "store.json").write_text(json.dumps({"root": str(store)}))
@@ -411,8 +410,6 @@ class Platforms(_Config):
         lines = platforms.sandbox_lines([], mounts, host)
         self.assertIn(f"build --sandbox_add_mount_pair={store}/records:{platforms.RESULTS_RECORDS}", lines)
         self.assertIn(f"build --sandbox_writable_path={platforms.RESULTS_RECORDS}", lines)
-        self.assertIn(f"build --sandbox_add_mount_pair={store}.artifacts:{platforms.RESULTS_ARTIFACTS}", lines)
-        self.assertIn(f"build --sandbox_writable_path={platforms.RESULTS_ARTIFACTS}", lines)
         #: the placeholder Bazel mounts onto, made on the machine
         self.assertTrue((host / platforms.RESULTS_RECORDS.lstrip("/")).is_dir())
         #: the real allowlist names it wherever the store's checkout is, and at the fixed path alone
@@ -463,8 +460,7 @@ class Platforms(_Config):
         (host / str(store).lstrip("/") / "records").mkdir(parents=True)
         (self.root / "store.json").write_text(json.dumps({"root": str(store)}))
         config.reload()
-        mounts = {f"host:{agent_dir}": "test", f"host:*/records:{platforms.RESULTS_RECORDS}": "test",
-                  f"host:*.artifacts:{platforms.RESULTS_ARTIFACTS}": "test"}
+        mounts = {f"host:{agent_dir}": "test", f"host:*/records:{platforms.RESULTS_RECORDS}": "test"}
         #: the rc's order: the workspace's, then the front door's under the router (its spawn strategies, the platforms)
         workspace = (ROOT / ".bazelrc").read_text().splitlines()
         lines = workspace + [f"build {front_door.REMOTE_STRATEGY}", *platforms.rc_lines(self.root / "platforms", host,

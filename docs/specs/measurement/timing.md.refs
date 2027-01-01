@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "df229a960ea1", "reviewed": true, "sha256": "e74a2c738a5d2471", "target": "docs/specs/graph/build-graph.md#bazel-run"}
-{"pinned_at": "c496de4da538", "reviewed": true, "sha256": "c66f6056be567ec1", "target": "docs/specs/measurement/instruments.md#the-store-step"}
+{"pinned_at": "97c852823de8", "reviewed": true, "sha256": "c47d48ec7d0ec1cb", "target": "docs/specs/measurement/instruments.md#the-store-step"}
 {"pinned_at": "df229a960ea1", "reviewed": true, "sha256": "7fddbc540df89f6e", "target": "docs/specs/measurement/timing.md#isolation"}
 {"pinned_at": "df229a960ea1", "reviewed": true, "sha256": "6ba9e94a2e586ba8", "target": "docs/specs/measurement/timing.md#the-stopwatch"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "dd52d82e3473a717", "target": "docs/specs/router/gpu-routing.md#device-actions"}

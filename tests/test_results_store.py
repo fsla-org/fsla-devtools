@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fsla_devtools import config
 from fsla_devtools.results import Store, backend, check, checkout, key, label_path, labels, outputs, portable
@@ -71,28 +72,71 @@ class StoreContract(unittest.TestCase):
             self.store.put({"cell": "a"}, output=2, run="tuesday")
         self.assertEqual(json.loads(self.store.output(self.store.samples()[0]).read_text()), 1)
 
-    def test_large_files_survive_action_cleanup_outside_records(self):
+    def test_checkpoint_is_recorded_only_after_release_verification(self):
+        from fsla_devtools.graph import front_door, platforms
         from fsla_devtools.results import artifacts, store_step
 
-        with tempfile.TemporaryDirectory() as action:
-            directory = Path(action)
-            weights = directory / "weights"
-            weights.write_bytes(b"original")
-            descriptor = artifacts.describe(weights)
-            (directory / "out.json").write_text(json.dumps(descriptor))
-            store_step.write_sample(directory, label=LABEL, semantics={"step": 1}, provenance=COMMITTED,
-                                    artifacts={"weights": descriptor}, output="out.json")
-            receipt = store_step.store(directory, self.root / "records", next(self.runs))
-        root = self.root / "artifacts"
-        held = artifacts.verified(root, receipt["artifacts"]["weights"])
-        self.assertEqual(held.read_bytes(), b"original")
-        self.assertEqual(check(self.root / "records"), [])
-        artifacts.publish(root, held, descriptor)
-        held.write_bytes(b"corrupt")
-        with self.assertRaises(ValueError):
-            artifacts.verified(root, descriptor)
-        with self.assertRaises(ValueError):
-            artifacts.publish(root, held, descriptor)
+        run = next(self.runs)
+        base = self.root / ".bazel/bin/tool/sub"
+        source = base / "store_it.sample.product"
+        source.mkdir(parents=True)
+        weights = source / "weights.pt"
+        weights.write_bytes(b"original")
+        descriptor = artifacts.checkpoint(weights)
+        (source / "out.json").write_text(json.dumps(descriptor))
+        store_step.write_sample(source, label=LABEL, semantics={"step": 1}, provenance=COMMITTED, run=run,
+                                artifacts={weights.name: descriptor}, output="out.json")
+        records = self.root / "records"
+        records.mkdir()
+        receipt = base / "store_it.stored.json"
+        store_step.main(["--release", "--records", str(records), "--receipt", str(receipt), str(source)])
+        self.assertEqual(list(records.iterdir()), [])
+        signal = f"release-ready: {LABEL} sample {run}\n"
+        args = (signal, self.root, ["//tool/sub:store_it"])
+        with mock.patch.object(platforms, "results_mount", return_value=(str(records), "records")), \
+                mock.patch.object(artifacts, "publish") as publish:
+            with self.assertRaisesRegex(ValueError, "explicitly named"):
+                front_door.publish_releases(signal, self.root, ["//..."])
+            publish.side_effect = RuntimeError("upload failed")
+            with self.assertRaisesRegex(RuntimeError, "upload failed"):
+                front_door.publish_releases(*args)
+            self.assertEqual(list(records.iterdir()), [])
+            publish.side_effect = None
+            publish.return_value = dict(descriptor, asset_id=42)
+            self.assertEqual(front_door.publish_releases(*args), [LABEL])
+            self.assertEqual(front_door.publish_releases(*args), [LABEL])
+            self.assertEqual(publish.call_count, 2)
+        row = Store(LABEL, records).samples()[0]
+        self.assertEqual(row["artifacts"]["weights.pt"], dict(descriptor, asset_id=42))
+        self.assertFalse(list(records.rglob("*.pt")))
+        self.assertEqual(check(records), [])
+
+    def test_release_asset_is_content_addressed_and_downloaded_before_reuse(self):
+        from fsla_devtools.results import artifacts
+
+        weights = self.root / "weights.pt"
+        weights.write_bytes(b"original")
+        descriptor = artifacts.checkpoint(weights)
+        asset = {"name": descriptor["sha256"] + ".pt", "state": "uploaded", "id": 123,
+                 "size": weights.stat().st_size, "browser_download_url": descriptor["url"]}
+        release = {"id": 1, "assets": []}
+
+        def upload(*args):
+            release["assets"].append(asset)
+
+        with mock.patch.object(artifacts, "_release", return_value=release), \
+                mock.patch.object(artifacts, "_api", side_effect=upload) as api, \
+                mock.patch.object(artifacts, "_download", side_effect=lambda a, p: p.write_bytes(b"original")) as fetch:
+            for _ in range(2):
+                self.assertEqual(artifacts.publish(weights, descriptor)["asset_id"], 123)
+            self.assertEqual(api.call_count, 1)
+            fetch.side_effect = lambda a, p: p.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                artifacts.publish(weights, descriptor)
+            weights.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                artifacts.publish(weights, descriptor)
+            self.assertEqual(fetch.call_count, 3)
 
     def test_unless_stored_asks_the_label_whether_it_holds_the_outcome(self) -> None:
         """A build output stored again stores nothing; a changed output, or a failure not yet held, is a new sample."""

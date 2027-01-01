@@ -56,7 +56,7 @@ def store_routing(kwargs = {}):
         "tags": tags + ([] if "manual" in tags else ["manual"]),
     }
 
-def store_action(ctx, samples, venv = None):
+def store_action(ctx, samples, venv = None, release = False):
     """THE STORE STEP over `samples` (sample directories, or directories of them): `<name>.stored.json`, the receipt of
     what it stored, returned. Run on the environment (`venv`'s, else the rule's), in the `store` exec group, the store's
     identity an input (the rule's `STORE_ATTRS`) and so is each file its `requires` names."""
@@ -64,6 +64,8 @@ def store_action(ctx, samples, venv = None):
     env = environment(ctx, venv)
     args = ctx.actions.args()
     args.add_all(["-I", "-m", "fsla_devtools.results.store_step", "--records", RECORDS, "--receipt", receipt])
+    if release:
+        args.add("--release")
     args.add_all(samples, expand_directories = False)
     ctx.actions.run(
         #: the environment's interpreter, its launcher with its runfiles
@@ -82,12 +84,16 @@ def _store_samples_impl(ctx):
     samples = [f for t in ctx.attr.samples for f in t[DefaultInfo].files.to_list()]
     if not samples:
         fail("%s: `samples` builds no sample directory" % ctx.label)
-    return [DefaultInfo(files = depset([store_action(ctx, samples)]))]
+    if ctx.attr.release and (len(samples) != 1 or samples[0].basename != ctx.label.name + ".sample.product"):
+        fail("a release target requires its own sample product")
+    receipt = store_action(ctx, samples, release = ctx.attr.release)
+    return [DefaultInfo(files = depset([receipt] + (samples if ctx.attr.release else [])))]
 
 _store_samples = rule(
     implementation = _store_samples_impl,
     exec_groups = STORE_EXEC_GROUPS,
     attrs = STORE_ATTRS | {
+        "release": attr.bool(default = False, doc = "Hand verified assets to the host before recording."),
         "samples": attr.label_list(mandatory = True, doc = "the targets whose files are sample directories (or " +
                                                            "directories of them): a measuring action's outputs"),
         "venv": VENV_ATTR,
