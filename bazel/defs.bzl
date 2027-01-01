@@ -16,7 +16,7 @@ macro with a `private/build/` file, the macro is in `private/macro/` and the rul
 - a repository's standard checks and its `//:checks.results`, declared once (`repo_checks`): `private/macro/checks.bzl`
 - the pytest tiers, device lanes and a kernel's sanitizer lane (`pytest_tier`, `device_lane`, `device_sanitize`, `GPU`): `private/build/tier.bzl`
 - a device action, a build action routed by its needs (`NEEDS`, `DEVICE`, `DEVICE_EXEC_GROUPS`, `device_routing`,
-  `device_backend`): `private/build/device.bzl`
+  `device_backend`, `device_jit`): `private/build/device.bzl`
 - the store step, the one action that writes into the store (`STORE`, `STORE_EXEC_GROUPS`, `STORE_ATTRS`, `RECORDS`,
   `store_action`, `store_routing`, `store_samples`): `private/build/store.bzl`
 - the lints a repository declares (`ratchet_test`, `graph_only_test`, `py_targets_test`): `private/macro/lints.bzl`
@@ -77,6 +77,7 @@ load(
     _DEVICE = "DEVICE",
     _DEVICE_EXEC_GROUPS = "DEVICE_EXEC_GROUPS",
     _device_backend = "device_backend",
+    _device_jit = "device_jit",
     _device_routing = "device_routing",
 )
 load("//bazel/private/build:gpu.bzl", _NEEDS = "NEEDS")
@@ -154,6 +155,7 @@ DEVICE = _DEVICE
 DEVICE_EXEC_GROUPS = _DEVICE_EXEC_GROUPS
 device_routing = _device_routing
 device_backend = _device_backend
+device_jit = _device_jit
 
 STORE = _STORE
 STORE_EXEC_GROUPS = _STORE_EXEC_GROUPS
