@@ -50,7 +50,7 @@ A different tensor shape does not guarantee an identical prefix of random number
 
 For a controlled parameter sweep, hold the random draws fixed wherever the geometry permits.
 Declare a shared seed and vary the parameter in a single cell family. The layer gain control
-uses the centre seed 7401 for gains 0.25, 0.5, 1, 2 and 4. The systems cells use native gain 1
+uses the centre seed 7401 for gains 0.25, 0.5, 1, 2 and 4. The primary systems cells use gain 2
 for alternating sparsemax (entmax 2) and softmax, and for the dense softmax control. The layer initializes the same weights and
 scales only its routing projection. Hidden inputs and values have separate streams.
 
@@ -71,6 +71,6 @@ Blake (2026-12-09): "i think a sonnet agent could handle that and whatever backf
 
 Blake (2026-12-09): "its not clear to me why the cell system needs to declare expected disturbitons and such. that should be a unit test of the cells generator, not a test on the cell itself after its generated".
 
-The single-term stateless prefill sweep pairs four write heads at gain 1 and seed 7401
+The single-term stateless prefill sweep pairs four write heads at gain 2 and seed 7401
 with four query and four KV heads at seed 0. Both registries double the prompt length
 from 4,096 through 1,048,576 tokens, preserving the 65,536-token read-term control.

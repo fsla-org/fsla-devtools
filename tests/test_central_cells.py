@@ -142,7 +142,7 @@ class Names(unittest.TestCase):
         self.assertEqual(cell("carry-alt-k4-256x256-T65536-h4-s28843").H, 4)
         decode = cell("layer-alt-entmax1.5-16x16-T128-w128-b2-h2-dec8-fp32-s4")
         self.assertEqual((decode.H, decode.decode_steps, decode.dtype, decode.gain), (2, 8, "fp32", 1.0))
-        continued = cell("layer-alt-entmax2-16x16x16x16-T4096-w2048-q4-h4-ctx65536-s7431")
+        continued = cell("layer-alt-entmax2-16x16x16x16-T4096-w2048-q4-h4-g2-ctx65536-s7431")
         self.assertEqual((continued.context, continued.tokens, continued.decode_steps), (65536, 4096, 0))
         self.assertEqual(cell("layer-dense-softmax-256-T128-w128-b2-h2-dec8-fp32-s10").routing.write, ("softmax",))
         self.assertEqual(cell("layer-alt-entmax1.5-8x8x8x8-T512-w512-b2-g8-s3").gain, 8.0)
@@ -150,9 +150,9 @@ class Names(unittest.TestCase):
         for power in range(12, 21):
             tokens = 1 << power
             qkv = cell(f"qkv-L{tokens}-dv64-h4")
-            layer = cell(f"layer-alt-entmax2-16x16x16x16-T{tokens}-w2048-h4-s7401")
+            layer = cell(f"layer-alt-entmax2-16x16x16x16-T{tokens}-w2048-h4-g2-s7401")
             self.assertEqual((qkv.H, qkv.tokens, qkv.seed), (4, tokens, 0))
-            self.assertEqual((layer.H, layer.group, layer.tokens, layer.gain, layer.seed), (4, 1, tokens, 1, 7401))
+            self.assertEqual((layer.H, layer.group, layer.tokens, layer.gain, layer.seed), (4, 1, tokens, 2, 7401))
         step = cell("decode-alt-k4-256x256-q4-carried-h4-s7106")
         self.assertEqual((step.group, step.H, step.state, step.tokens, step.dv), (4, 4, "carried", 1, 64))
         self.assertEqual(cell("decode-alt-k4-64x64-q2-dv32-s7102").dv, 32)
@@ -359,7 +359,7 @@ class PairedInputs(unittest.TestCase):
         self.assertEqual(len(set(seeds)), len(seeds))
 
     def test_forward_draws_are_independent_of_unrelated_geometry(self):
-        base = cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401")
+        base = cell("layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-g2-s7401")
 
         def draw(**kwargs):
             return layer.realize(dataclasses.replace(base, tokens=16, **kwargs), device="cpu")
@@ -400,7 +400,7 @@ class PairedInputs(unittest.TestCase):
 
     def test_populated_decode_pairs_differ_only_in_routing_and_note(self):
         for tokens in (4096, 16384, 65536, 262144, 1048576):
-            dense, alt = (build(central().cells[f"layer-{kind}-16x16x16x16-T{tokens}-w2048-q4-h4-dec1-s7430"])
+            dense, alt = (build(central().cells[f"layer-{kind}-16x16x16x16-T{tokens}-w2048-q4-h4-g2-dec1-s7430"])
                           for kind in ("dense-softmax", "alt-entmax2"))
             self.assertEqual(dataclasses.replace(dense, routing=alt.routing, note=alt.note), alt)
             self.assertEqual(dense.routing.topology, alt.routing.topology)
