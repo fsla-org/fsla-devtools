@@ -128,7 +128,7 @@ def _time_one(worker: EntryWorker, manifest: dict, entry: dict, cell: dict, root
     if ready.get("protocol") != stopwatch.protocol():
         raise Refused(f"{ident} worker times under {ready.get('protocol')}, expected {stopwatch.protocol()}: "
                       "one session, one timing protocol")
-    record.update(built=ready["built"], instrument=ready["instrument"])
+    record.update(built=ready["built"], instrument=ready["instrument"], warm=ready.get("warm", {}))
     if ready["draw"] != cell["draw"]:
         raise _Failure("the entry's worker draws cells with other code than its cell's description names")
     loaded = ready.get("loaded", {})

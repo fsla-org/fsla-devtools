@@ -310,7 +310,8 @@ class Replay:
 
 
 def stopwatch(launch: Callable[[], object], reset: Callable[[], None] | None = None,
-              around: Callable[[Callable[[], object]], object] | None = None) -> tuple[Replay, str]:
+              around: Callable[[Callable[[], object]], object] | None = None, *,
+              before_capture: Callable[[], None] | None = None) -> tuple[Replay, str]:
     """The timed callable of an entry's `launch` (its `reset` between the eager warm-up calls; `around` each of them) and
     its instrument's name."""
-    return Replay(launch, reset, around), INSTRUMENT
+    return Replay(launch, reset, around, before_capture=before_capture), INSTRUMENT

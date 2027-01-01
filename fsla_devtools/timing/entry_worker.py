@@ -39,9 +39,9 @@ window, its seconds the reply's `checks_s`: a set-up, reset or call that raises 
 Around each call: the allocator's footprint before its reset and
 after it (`memory`, the two deltas, allocated and reserved), and the process-wide settings just before it and just after
 (`state`, each one the call moved), each moved one written back at once (`unrestored`, those that could not be); `after_s` is
-the stopwatch's drain. The set-up's eager warm-up calls are read the same way: a moved setting is written back and fails
-the set-up before the capture (`poisoned` where it could not be written back), and each one's drain is timed, the ready
-reply's `warm` (`after_s`, a list a call). A set-up digests the member's inputs (`isolation.Inputs`); a call asked to
+the stopwatch's drain. Only an eager warm-up launch may grow the CUDA stack. The ready reply's `warm` records each
+increase and the frozen limit alongside the per-call drains. Resets, capture and replays must preserve that limit.
+A set-up digests the member's inputs (`isolation.Inputs`); a call asked to
 `learn` (a warm-up call) digests them around its reset and its call, and what those wrote is left out of the check;
 `inputs` names, for each member asked, the inputs that moved since its set-up.
 """
@@ -94,16 +94,16 @@ def _release() -> None:
         torch.cuda.empty_cache()
 
 
-def _timer(timed, around=None):
+def _timer(timed, around, before_capture):
     """The timed call and its instrument's name, from the entry's launch and reset by the stopwatch (`around` each of its
     eager warm-up calls): the one way an entry is timed."""
     from . import stopwatch
 
-    return stopwatch.stopwatch(timed.launch, timed.reset, around)
+    return stopwatch.stopwatch(timed.launch, timed.reset, around, before_capture=before_capture)
 
 
 class Moved(Exception):
-    """An eager warm-up call of a member's set-up moved a process-wide setting: the set-up fails before its capture."""
+    """A worker changed a guarded setting outside its allowed initialization phase."""
 
     def __init__(self, state: list[dict], unrestored: list[str]):
         super().__init__("its call changed process-wide state: " + "; ".join(
@@ -111,23 +111,42 @@ class Moved(Exception):
         self.unrestored = unrestored
 
 
-def _warm_reads() -> tuple[dict, object]:
-    """What the set-up's eager warm-up calls did to the process, and the stopwatch's `around` that reads it: each call's
-    drain (`after_s`, where the process holds a device context), and the process-wide settings around each, a moved one
-    written back at once and the set-up failed (`Moved`) before the capture."""
-    warm: dict = {"after_s": []}
+_STACK = "cuda limit stack_size"
+
+
+def _stable(baseline, snapshot=None):
+    """Check at the boundary, never inside a capture or its timed interval."""
+    current = isolation.snapshot() if snapshot is None else snapshot
+    state = isolation.changed(baseline, current)
+    if _STACK in baseline and _STACK not in current:
+        raise RuntimeError("CUDA stack limit became unreadable")
+    if state:
+        raise Moved(state, isolation.restore(baseline, [s["setting"] for s in state]))
+    return current
+
+
+def _warm_reads():
+    """Only eager launches may grow the per-thread CUDA stack. Resets must preserve the preceding limit."""
+    baseline = isolation.snapshot()
+    warm = {"after_s": [], "stack_growth": [], "stack_bytes": baseline.get(_STACK)}
+    calls = 0
 
     def around(launch) -> None:
-        settings = isolation.snapshot()
+        nonlocal calls
+        calls += 1
+        before = _stable(baseline)
         launch()
-        state = isolation.changed(settings, isolation.snapshot())
-        if state:
-            raise Moved(state, isolation.restore(settings, [s["setting"] for s in state]))
+        after = isolation.snapshot()
+        if _STACK in before and _STACK in after and after[_STACK] > before[_STACK]:
+            warm["stack_growth"].append({"call": calls, "before": before[_STACK], "after": after[_STACK]})
+            warm["stack_bytes"] = baseline[_STACK] = after[_STACK]
+            before[_STACK] = after[_STACK]
+        _stable(before, after)
         after_s = isolation.late()
         if after_s is not None:
             warm["after_s"].append(after_s)
 
-    return warm, around
+    return warm, around, baseline
 
 
 def _failed() -> dict:
@@ -146,6 +165,7 @@ class _Member:
     timed: object
     call: object
     inputs: isolation.Inputs
+    baseline: dict
     called: bool = False
 
 
@@ -168,12 +188,11 @@ def _call(member: _Member, learn: bool, trace: bool = False) -> dict:
     if digested is not None:
         reset_digests = inputs.digests()
         inputs.written |= inputs.moved(digested, reset_digests)
-    settings = isolation.snapshot()
+    settings = _stable(member.baseline)
     checks += time.perf_counter() - began
     took = call()
     began = time.perf_counter()
-    state = isolation.changed(settings, isolation.snapshot())
-    unrestored = isolation.restore(settings, [s["setting"] for s in state]) if state else []
+    _stable(settings)
     if digested is not None:
         inputs.written |= inputs.moved(reset_digests, inputs.digests())
     after = isolation.footprint()
@@ -182,14 +201,16 @@ def _call(member: _Member, learn: bool, trace: bool = False) -> dict:
     #: the SM clock the call ran at (the stopwatch's stamps), and the card's default it is judged against
     ghz, default_ghz = took[1] if len(took) > 1 else (None, None)
     reply = {"gpu_ms": float(took[0]), "reset_s": reset_s, "sm_ghz": ghz, "sm_default_ghz": default_ghz,
-             "after_s": took[2] if len(took) > 2 else None, "state": state, "unrestored": unrestored, "memory": memory,
+             "after_s": took[2] if len(took) > 2 else None, "state": [], "unrestored": [], "memory": memory,
              "checks_s": checks}
     if trace:
         if timed.reset:
             began = time.perf_counter()
             timed.reset()
             reply["reset_s"] += time.perf_counter() - began
+        _stable(member.baseline)
         traced_ms, ran = call.traced()
+        _stable(member.baseline)
         reply.update(traced_ms=float(traced_ms), kernels=[list(k) for k in ran])
     return reply
 
@@ -200,15 +221,16 @@ def _setup(request, resources: ExitStack) -> tuple[_Member, dict]:
     # The one live configuration spans setup, calls, trace and input checks across requests.
     resources.enter_context(stopwatch.configuration_stream())
     timed = executor(_cell(request["cell"]), request["params"])
-    warm, around = _warm_reads()
-    call, instrument = _timer(timed, around)
+    warm, around, baseline = _warm_reads()
+    call, instrument = _timer(timed, around, lambda: _stable(baseline))
+    _stable(baseline)
     #: return the build's temporary blocks to the device before digesting the live inputs
     _release()
     tracked = isolation.Inputs(timed)
     ready = {"built": timed.built, "instrument": instrument,
              "protocol": {**stopwatch.protocol(), "instrument": instrument},
              "draw": draw_digest(), "loaded": _loaded(request.get("binds", ())), "warm": warm}
-    return _Member(timed, call, tracked), {"ready": ready}
+    return _Member(timed, call, tracked, baseline), {"ready": ready}
 
 
 def serve() -> None:
@@ -251,6 +273,8 @@ def _serve(replies, resources: ExitStack) -> None:
             elif op == "call":
                 try:
                     reply = _call(live, request.get("learn", False), request.get("trace", False))
+                except Moved as moved:
+                    reply = {"failed": str(moved), "poisoned": bool(moved.unrestored)}
                 except Exception:  # noqa: BLE001 -- the entry's domain failure: this entry stops, the session goes on
                     reply = _failed()
             elif op == "inputs":

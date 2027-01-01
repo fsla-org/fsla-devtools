@@ -272,6 +272,17 @@ class Session(SessionCase):
         self.assertEqual((doc["rounds"], doc["members"][0]["throttled"], {s["round"] for s in doc["samples"]}),
                          (2, 3, {1}))
 
+    def test_each_worker_keeps_its_own_eager_stack_growth_outside_the_samples(self):
+        entry = self.entry("growth", "grow_stack")
+        doc, _, _ = self.measure(self.manifest([entry], processes=2))
+        member, = doc["members"]
+        self.assertEqual(member["pooled"]["calls"], [6, 6])
+        self.assertEqual(len(member["workers"]), 2)
+        for worker in member["workers"]:
+            self.assertEqual(worker["warm"]["stack_bytes"], 1408)
+            self.assertEqual(worker["warm"]["stack_growth"], [
+                {"call": 2, "before": 1024, "after": 1152}, {"call": 3, "before": 1152, "after": 1408}])
+
     def test_two_fresh_processes_each_run_every_round_and_reverse_configuration_order(self):
         os.environ["FAKE_BIAS_DIR"] = str(self.tmp)
         self.addCleanup(os.environ.pop, "FAKE_BIAS_DIR", None)

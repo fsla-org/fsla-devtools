@@ -249,9 +249,17 @@ Other configurations can finish. A broken worker connection or a stopwatch misma
 
 The checks run outside the stamped interval. Warmup identifies the inputs that reset and launch
 intentionally modify. At round boundaries the worker checks the remaining input digests and
-allocator growth. A changed process setting, persistent work outside the captured stream, or a
+allocator growth. An unauthorized change to a process setting, persistent work outside the captured stream, or a
 leak over the configured bound fails the entry. The record keeps per-worker allocation history,
 setup and reset costs, clock observations, accepted samples, throttle counts and stopping outcomes.
+
+During untimed eager warmup the CUDA driver can increase the per-thread stack limit on a
+kernel launch. The worker keeps each increase and records the one-based launch number
+and both byte counts in `warm.stack_growth`. The last limit is `warm.stack_bytes`. A lower
+limit or a change to any other guarded setting fails the worker. Resets must preserve the
+preceding limit. The worker checks the final baseline before capture, after graph setup
+and around measured and traced replays. All checks run outside the stamps. Each fresh
+worker establishes its own baseline. Warmup counts and sampling rules are unchanged.
 
 ## Why
 

@@ -46,8 +46,10 @@ class _Fake:
         return ms, [("k", ms * 500, ms * 1000)]
 
 
-def _fake_stopwatch(launch, reset=None, around=None):
+def _fake_stopwatch(launch, reset=None, around=None, *, before_capture=None):
     timer = _Fake(launch, around)
+    if before_capture:
+        before_capture()
     if launch in _resources:
         _resources.add(timer)
     return timer, _instrument[0]
@@ -328,3 +330,17 @@ def lingers_eagerly(cell, params) -> Timed:
         return both(1.0)
 
     return timed(call, warm=len(late), built={})
+
+
+def grow_stack(cell, params) -> Timed:
+    """Simulate lazy per-thread stack growth in a private worker."""
+    setting = [1024]
+    settings = isolation.settings
+    isolation.settings = lambda: [*settings(), ("cuda limit stack_size", lambda: setting[0], _refuse)]
+    launches = iter([1024, 1152, 1408])
+
+    def launch():
+        setting[0] = next(launches, setting[0])
+        return both(1.0)
+
+    return timed(launch, warm=3)

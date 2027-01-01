@@ -501,3 +501,62 @@ class Throttle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WarmupSettings(unittest.TestCase):
+    def setUp(self):
+        from fsla_devtools.timing import entry_worker
+
+        self.worker = entry_worker
+        self.stack = "cuda limit stack_size"
+        self.values = {self.stack: 1024, "mode": False}
+        patches = ExitStack()
+        self.addCleanup(patches.close)
+        patches.enter_context(patch.object(entry_worker.isolation, "snapshot", side_effect=self.values.copy))
+        patches.enter_context(patch.object(entry_worker.isolation, "late", return_value=None))
+        self.restore = patches.enter_context(patch.object(entry_worker.isolation, "restore", return_value=[]))
+
+    def test_stack_can_grow_on_multiple_eager_calls_and_is_frozen_after_warmup(self):
+        warm, around, baseline = self.worker._warm_reads()
+        for size in (1024, 1152, 1152, 1408):
+            around(lambda size=size: self.values.update({self.stack: size}))
+        self.assertEqual(warm["stack_growth"], [{"call": 2, "before": 1024, "after": 1152},
+                                               {"call": 4, "before": 1152, "after": 1408}])
+        self.assertEqual(warm["stack_bytes"], 1408)
+        self.restore.assert_not_called()
+        self.worker._stable(baseline)
+        self.values[self.stack] = 1536
+        with self.assertRaisesRegex(self.worker.Moved, "1408 -> 1536"):
+            self.worker._stable(baseline)
+        self.restore.assert_called_once_with(baseline, [self.stack])
+
+    def test_decrease_and_mixed_change_still_fail(self):
+        _, around, _ = self.worker._warm_reads()
+        with self.assertRaisesRegex(self.worker.Moved, "1024 -> 512"):
+            around(lambda: self.values.update({self.stack: 512}))
+        self.values[self.stack] = 1024
+        with self.assertRaisesRegex(self.worker.Moved, "mode"):
+            around(lambda: self.values.update({self.stack: 1408, "mode": True}))
+        self.assertEqual(self.restore.call_args.args[1], ["mode"])
+
+    def test_growth_in_reset_capture_or_replay_fails(self):
+        def grow():
+            self.values[self.stack] = 1408
+            return (1.0,)
+
+        for phase in ("warm_reset", "capture", "reset", "call"):
+            with self.subTest(phase=phase):
+                self.values[self.stack] = 1024
+                _, around, baseline = self.worker._warm_reads()
+                around(lambda: None)
+                timed = types.SimpleNamespace(reset=grow if phase == "reset" else None)
+                member = self.worker._Member(timed, grow, None, baseline, called=True)
+                with self.assertRaisesRegex(self.worker.Moved, "1024 -> 1408"):
+                    if phase == "warm_reset":
+                        grow()
+                        around(lambda: None)
+                    elif phase == "capture":
+                        grow()
+                        self.worker._stable(baseline)
+                    else:
+                        self.worker._call(member, False)
