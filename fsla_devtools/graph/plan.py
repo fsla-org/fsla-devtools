@@ -88,6 +88,12 @@ def _value(rest: list[str], flag: str) -> str | None:
     return found
 
 
+def event_file(rest: list[str], workspace: Path) -> Path | None:
+    """The JSON build event stream requested by the caller, if any."""
+    given = _value(rest, BEP_FLAG)
+    return workspace / given if given else None
+
+
 def patterns(rest: list[str], workspace: Path | None = None) -> tuple[list[str], list[str]]:
     """The command's target patterns (its positive ones, its negative ones), read from its arguments: every word that is
     no option -- after `--` every word, a leading `-` a negative pattern -- and the lines of `--target_pattern_file`. A
@@ -424,14 +430,14 @@ def begin(head: list[str], command: str, rest: list[str], ident: str, pid: int, 
         #: A COMMAND RUNS ONLY ON ITS PLAN'S ADMISSION: a router that did not check it whole would start a box for its
         #: first step and could refuse a later one for money, the box up for nothing
         raise Refused(unadmitted(answer))
-    given = _value(rest, BEP_FLAG)
+    given = event_file(rest, workspace)
     if given:
-        return Planned(ident, steps, Path(given) if Path(given).is_absolute() else workspace / given, False)
+        return Planned(ident, steps, given, False)
     scratch = Path(config.machine("machine.scratch")) / "plans"
     scratch.mkdir(parents=True, exist_ok=True)
     return Planned(ident, steps, scratch / f"bep-{ident}-{os.getpid()}.json", True)
 
 
 __all__ = ["BEP_FLAG", "DEFAULT_SECS", "DEVICE_GROUP", "PLAN_SECS", "SIZE_TIMEOUTS", "TEST_GROUP", "TEST_TIMEOUTS", "Planned",
-           "Refused", "Settler", "Step", "begin", "check_run", "counts", "device_work", "expression", "parse", "patterns",
-           "query", "select", "step_secs", "timeouts", "unadmitted"]
+           "Refused", "Settler", "Step", "begin", "check_run", "counts", "device_work", "event_file", "expression", "parse",
+           "patterns", "query", "select", "step_secs", "timeouts", "unadmitted"]

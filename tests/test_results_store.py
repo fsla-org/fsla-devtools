@@ -89,14 +89,23 @@ class StoreContract(unittest.TestCase):
         records = self.root / "records"
         records.mkdir()
         receipt = base / "store_it.stored.json"
+        original = weights.rename(self.root / "input.pt")
+        weights.symlink_to(original)
         store_step.main(["--release", "--records", str(records), "--receipt", str(receipt), str(source)])
         self.assertEqual(list(records.iterdir()), [])
-        signal = f"release-ready: {LABEL} sample {run}\n"
+        signal = self.root / "build.json"
+        signal.write_text(json.dumps({"id": {"targetCompleted": {"label": "//tool/sub:store_it"}},
+                                      "completed": {"success": True, "tag": ["checkpoint-release"]}}) + "\n")
         args = (signal, self.root, ["//tool/sub:store_it"])
         with mock.patch.object(platforms, "results_mount", return_value=(str(records), "records")), \
                 mock.patch.object(artifacts, "publish") as publish:
             with self.assertRaisesRegex(ValueError, "explicitly named"):
                 front_door.publish_releases(signal, self.root, ["//..."])
+            with self.assertRaisesRegex(ValueError, "regular checkpoint"):
+                front_door.publish_releases(*args)
+            publish.assert_not_called()
+            weights.unlink()
+            original.rename(weights)
             publish.side_effect = RuntimeError("upload failed")
             with self.assertRaisesRegex(RuntimeError, "upload failed"):
                 front_door.publish_releases(*args)

@@ -17,7 +17,10 @@ results_store = macro(
 )
 
 def _store_samples_impl(name, visibility, **kwargs):
-    store_samples_rule(name = name, visibility = visibility, **store_routing(kwargs))
+    routing = store_routing(kwargs)
+    if kwargs.get("release"):
+        routing["tags"] = routing["tags"] + ["checkpoint-release"]
+    store_samples_rule(name = name, visibility = visibility, **routing)
 
 store_samples = macro(
     doc = """THE STORE STEP over `samples`' sample directories: `bazel build` stores each at its own label, once (a sample
@@ -25,6 +28,7 @@ store_samples = macro(
     implementation = _store_samples_impl,
     inherit_attrs = store_samples_rule,
     attrs = {
+        "release": attr.bool(default = False, configurable = False, doc = "Publish the sample checkpoint on the host."),
         "samples": attr.label_list(mandatory = True, doc = "the targets whose files are sample directories (or directories of them)"),
         "venv": VENV_ATTR,
     },

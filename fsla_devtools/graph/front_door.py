@@ -551,30 +551,45 @@ def stored_labels(text: str) -> list[str]:
     return list(dict.fromkeys(STORED.findall(text)))
 
 
-def publish_releases(text: str, workspace: Path, rest: list[str]) -> list[str]:
-    """Only a named top-level publication target may send its verified checkpoint to GitHub."""
-    import json
-
+def publish_releases(events: Path, workspace: Path, rest: list[str]) -> list[str]:
+    """Use successful BEP completions, including local cache hits, to retry a named publication."""
     from fsla_devtools.results import artifacts, store_step
     from fsla_devtools.results.store import label_path
 
+    targets = {}
+    with events.open("rb") as stream:
+        for line in stream:
+            if b"checkpoint-release" not in line:
+                continue
+            event = json.loads(line)
+            done = event.get("completed", {})
+            if done.get("success") and "checkpoint-release" in done.get("tag", []):
+                targets[event["id"]["targetCompleted"]["label"]] = None
+
     stored = []
-    for label, run in re.findall(r"^release-ready: (@\S+) sample (\S+)$", text, re.M):
-        relative = label_path(label)
-        target = label.split("//", 1)[1]
-        if "//" + target not in rest and label not in rest and ":" + relative.name not in rest:
+    for target in targets:
+        if not target.startswith("//"):
+            raise ValueError("expected a workspace checkpoint target")
+        relative = label_path("@local" + target)
+        base = workspace / ".bazel/bin" / Path(*relative.parts[1:])
+        receipt = json.loads(base.with_name(base.name + ".stored.json").read_bytes())
+        if isinstance(receipt, list):  # a failed fit has no checkpoint, the store handled its error
+            continue
+        label, run = receipt["release"], receipt["run"]
+        if label_path(label).parts[1:] != relative.parts[1:]:
+            raise ValueError("release receipt differs from the built target")
+        if target not in rest and label not in rest and ":" + relative.name not in rest:
             raise ValueError("release assets require an explicitly named publication target")
         mount = platforms.results_mount()
         if not mount:
             raise ValueError("release publication requires a configured results checkout")
-        base = workspace / ".bazel/bin" / Path(*relative.parts[1:])
-        receipt = base.with_name(base.name + ".stored.json")
         directory = base.with_name(base.name + ".sample.product")
-        if json.loads(receipt.read_bytes()) != {"release": label, "run": run}:
-            raise ValueError("release receipt differs from the requested sample")
         sample = store_step.read(directory)
         if sample["label"] != label or sample["run"] != run or not sample.get("artifacts"):
             raise ValueError("release request differs from the declared sample")
+        # Bazel presents declared sandbox inputs as symlinks. Check the materialized host outputs here.
+        if any((directory / name).is_symlink() for name in sample["artifacts"]):
+            raise ValueError("expected a regular checkpoint file on the host")
         result = store_step.store(directory, Path(mount[0]), run, publisher=artifacts.publish)
         if result["stored"]:
             print(f"stored: {label} sample {run}", flush=True)
@@ -619,14 +634,22 @@ def building(head: list[str], command: str, rest: list[str], announce: str | Non
     again with that session's rounds keyed anew -- the whole group together, on the group's one box, no cache serving
     the lost box's rounds -- at most `epochs.RESTARTS` times (`fsla_devtools.graph.epochs`)."""
     for attempt in range(epochs.RESTARTS + 1):
-        code, text = _run([*head, command, *rest], command=announce)
-        labels = stored_labels(text)
-        if not code and workspace and "release-ready: " in text:
-            try:
-                labels.extend(publish_releases(text, workspace, rest))
-            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
-                print(f"front door: checkpoint publication failed: {exc}", file=sys.stderr)
-                return 1
+        # Reuse the router's or caller's event stream. Host builds otherwise need a temporary one.
+        with contextlib.ExitStack() as stack:
+            args, events = rest, None
+            if workspace and command == "build":
+                events = plan.event_file(rest, workspace)
+                if not events:
+                    events = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "build.json"
+                    args = with_flags(rest, [f"{plan.BEP_FLAG}={events}"])
+            code, text = _run([*head, command, *args], command=announce)
+            labels = stored_labels(text)
+            if not code and events:
+                try:
+                    labels.extend(publish_releases(events, workspace, rest))
+                except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+                    print(f"front door: checkpoint publication failed: {exc}", file=sys.stderr)
+                    code = 1
         landing = after_store(labels)
         keys = epochs.stale_keys(text) if code and restart else []
         if not keys or attempt == epochs.RESTARTS:

@@ -99,7 +99,7 @@ def store(directory: Path, records: Path, run: str, *, publisher=None) -> dict:
     if files and publisher is None:
         raise ValueError("artifact publication requires the host release step")
     for name, descriptor in files.items():
-        if Path(name).name != name or (directory / name).is_symlink():
+        if Path(name).name != name:
             raise ValueError("expected an artifact file in the sample")
         artifacts.verify(directory / name, descriptor)
     if not sample.get("unless_stored") and (target.dir / f"{named}.json").is_file():
@@ -143,7 +143,6 @@ def main(argv: list[str]) -> int:
             sample = read(found[0])
             receipt = store(found[0], Path(tmp), sample["run"], publisher=lambda _path, desc: desc)
         a.receipt.write_text(json.dumps({"release": receipt["label"], "run": receipt["run"]}) + "\n")
-        print(f"release-ready: {receipt['label']} sample {receipt['run']}")
         return 0
     run = run_id()
     rows = [store(d, a.records, run if len(found) == 1 else f"{run}.{i}") for i, d in enumerate(found)]

@@ -6,6 +6,6 @@
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "00347c0bcddecd07", "target": "docs/specs/router/scheduler.md#the-whole-plan"}
 {"pinned_at": "aeda6efeb424", "reviewed": true, "sha256": "4c324a24a1b8e8eb", "target": "fsla_devtools/graph/gpu.py::mind"}
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "41f33588968b37c7", "target": "fsla_devtools/graph/placement.py::Placer.schedule"}
-{"pinned_at": "b328351216fe", "reviewed": true, "sha256": "f2adc4843f6bd15c", "target": "fsla_devtools/graph/plan.py::begin"}
+{"pinned_at": "eda000840481", "reviewed": true, "sha256": "394dc76208051339", "target": "fsla_devtools/graph/plan.py::begin"}
 {"pinned_at": "632a448b4907", "reviewed": true, "sha256": "b422d58836ffe860", "target": "fsla_devtools/needs.py::TERMINAL"}
 {"pinned_at": "632a448b4907", "reviewed": true, "sha256": "c010d544372a251f", "target": "fsla_devtools/needs.py::unmet"}
