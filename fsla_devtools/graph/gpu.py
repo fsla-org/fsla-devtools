@@ -80,6 +80,7 @@ import contextlib
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -1627,7 +1628,19 @@ def _start_once(minutes: int | None, kind: str | None = None, for_secs: int | No
                      "minutes": minutes, "command": command, "recipe": saved_recipe(kind)}
         write_state(state, name)
         #: RUNNING: its billing begins, and its session (`spend.LOG`) with it
-        _session(kind, name, provider, box, "running")
+        try:
+            _session(kind, name, provider, box, "running")
+        except sqlite3.Error:
+            # This start paid for a box before accounting failed. Release it before returning a failed start.
+            if cold_now:
+                if provider.stops:
+                    provider.stop(box)
+                    state["state"], state["box"] = "stopped", box.to_json()
+                    write_state(state, name)
+                else:
+                    provider.destroy(box)
+                    write_state(None, name)
+            raise
         boxpool.cold_mark(getattr(_COLD, "row", None), box=box.id, billing_began=time.time())
         boxlog.event("start", kind, box.id, box.name, command=command, pid=pid, minutes=minutes,
                      resumed=resumed)

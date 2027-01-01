@@ -9,6 +9,7 @@ import io
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -842,6 +843,14 @@ class Lifecycle(_Box):
         commands = [c.args[2] for c in self.ssh.call_args_list]
         self.assertIn(f"mkdir -p /etc/fsla-box && echo {box_nebius.IDLE_SECS} > {boxes.HOLD_FILE}", commands)
 
+    def test_a_start_with_failed_accounting_stops_its_box_before_returning(self):
+        with mock.patch.object(spend.LOG, "begin", side_effect=sqlite3.OperationalError("disk I/O error")):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "disk I/O error"):
+                gpu.start(30, command="Abc123", pid=77)
+        self.assertEqual(self.fake.calls[-1], ("stop", "vm-1"))
+        self.assertEqual(gpu.read_state()["state"], "stopped")
+        self.reach.assert_not_called()
+
     def test_a_start_names_its_command_not_a_task_and_is_logged_in_the_routers_log(self):
         self.assertEqual(gpu.start(30, command="Abc123", pid=77), 0)
         self.assertEqual((gpu.read_state()["command"], self.fake.command), ("Abc123", "Abc123"))
@@ -1411,9 +1420,31 @@ class Spend(unittest.TestCase):
     def report(self, dollars, as_of, read_at):
         spend.REPORTS["modal"] = spend.Report(dollars, as_of, "a report", read_at=read_at)
 
-    def test_a_session_is_a_row_closed_once_and_a_box_has_one_open_session(self):
-        import sqlite3
+    def test_transition_retries_busy_once_and_preserves_the_previous_session_on_failure(self):
+        args = ("nebius", "nebius", "vm-1", "name")
+        self.log.begin(*args, "stopped", 1.0, "rate")
+        original = self.log._open
+        busy = sqlite3.OperationalError("database is locked")
+        with mock.patch.object(self.log, "_open", side_effect=busy) as failed:
+            with self.assertRaises(sqlite3.OperationalError):
+                self.log.begin(*args, "running", 2.0, "rate")
+            self.assertEqual(failed.call_count, 2)
+        self.assertEqual(spend.SessionLog(self.log.folder)._db().execute(
+            "SELECT kind FROM sessions WHERE ended IS NULL").fetchone()[0], "stopped")
+        with mock.patch.object(self.log, "_open", side_effect=[busy, mock.DEFAULT], wraps=original):
+            self.assertTrue(self.log.begin(*args, "running", 2.0, "rate"))
+        self.assertEqual(len(self.log.closed), 1)
+        self.assertEqual(self.log.open["vm-1"]["kind"], "running")
 
+    def test_controller_can_record_the_resume_before_the_starter(self):
+        args = ("nebius", "nebius", "vm-1", "name")
+        self.log.begin(*args, "stopped", 1.0, "rate")
+        peer = spend.SessionLog(self.log.folder, now=lambda: self.now[0])
+        self.assertTrue(peer.begin(*args, "running", 2.0, "rate"))
+        self.assertFalse(self.log.begin(*args, "running", 2.0, "rate"))
+        self.assertEqual(self.log.open["vm-1"], peer.open["vm-1"])
+
+    def test_a_session_is_a_row_closed_once_and_a_box_has_one_open_session(self):
         from fsla_devtools.graph import routerdb
 
         self.log.begin("modal", "modal", "sb-1", "a", "running", 3.6, "a rate")

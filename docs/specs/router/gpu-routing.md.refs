@@ -3,7 +3,7 @@
 {"pinned_at": "df229a960ea1", "reviewed": true, "sha256": "6027aebdf1d84406", "target": "docs/specs/graph/build-graph.md#the-hermetic-check"}
 {"pinned_at": "23c6daa6c9e7", "reviewed": true, "sha256": "583d3d31cc71f3bd", "target": "docs/specs/machine/host-agent.md#the-host-agent"}
 {"pinned_at": "97c852823de8", "reviewed": true, "sha256": "c47d48ec7d0ec1cb", "target": "docs/specs/measurement/instruments.md#the-store-step"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "2f067e890726", "reviewed": true, "sha256": "632f6e2ed862f811", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "2a09cefed63e", "reviewed": true, "sha256": "3a0636a9f9b3cf83", "target": "docs/specs/router/router.md#the-desk-s-cards"}
 {"pinned_at": "2a09cefed63e", "reviewed": true, "sha256": "1a22455b35fac82d", "target": "docs/specs/router/router.md#the-router"}
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "16741a85f84e84ea", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}

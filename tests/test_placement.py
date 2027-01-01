@@ -8,6 +8,7 @@ truth. Every provider
 here is a fake: no test rents, spends or calls a provider."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -1891,6 +1892,17 @@ class Burst(_Placement):
         self.assertLess(time.perf_counter() - began, 2.0)
         self.assertTrue(slow.is_alive())
 
+    def test_history_can_refresh_while_another_connection_owns_the_writer(self):
+        history = self.placer.history
+        history.record({"command_digest": "observed", "executor": "NEBIUS_1", "secs": 3.0, "outcome": "result"})
+        history.flush()
+        with contextlib.closing(routerdb.connect(history.folder)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            history.estimates.clear()
+            history.flush()
+            self.assertEqual(history.estimates[routerdb.DIGEST, "observed"]["NEBIUS_1"], (3.0, 1))
+            self.assertFalse(routerdb.estimates(history.db, history.now() + routerdb.WINDOW_SECS + 1))
+
     def test_a_history_write_holds_no_place(self):
         """The property, not a runner's milliseconds: a place is answered while the write is held mid-serialize."""
         self.warm("nebius")
@@ -1899,16 +1911,16 @@ class Burst(_Placement):
         self.placer.history.record({"command_digest": "old", "executor": "NEBIUS_1", "secs": 3.0, "outcome": "result"})
         inside, gate = threading.Event(), threading.Event()
         self.addCleanup(gate.set)
-        real = routerdb.rebuild
+        real = routerdb.insert_steps
 
-        def held(db, now):
+        def held(db, rows):
             if threading.current_thread().name == "router writer":
                 inside.set()
                 gate.wait(30)
-            return real(db, now)
+            return real(db, rows)
 
         write = threading.Thread(target=self.placer.history.flush)
-        with mock.patch.object(routerdb, "rebuild", held):
+        with mock.patch.object(routerdb, "insert_steps", held):
             write.start()
             self.assertTrue(inside.wait(10))
             self.assertIn("scheduler", self.place(operation="during"))

@@ -1,6 +1,6 @@
 {"python": "3.11"}
-{"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "c5208dc0eb79d916", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "2f067e890726", "reviewed": true, "sha256": "0a82cdf8f1aaacfc", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "2f067e890726", "reviewed": true, "sha256": "632f6e2ed862f811", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "cbee95b6236ac24c", "target": "docs/specs/router/placement.md#reservation"}
 {"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fddfd53143956d90", "target": "docs/specs/router/router.md#affinity"}
 {"pinned_at": "b328351216fe", "reviewed": true, "sha256": "16741a85f84e84ea", "target": "docs/specs/router/scheduler.md#the-machine-scheduler"}

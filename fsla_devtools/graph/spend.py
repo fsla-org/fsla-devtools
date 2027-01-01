@@ -140,7 +140,10 @@ class SessionLog:
         if self.loaded == folder:
             return
         routerdb.import_sessions(folder, self.now())
-        self.loaded, self.open, self.closed = folder, {}, []
+        self._reload()
+
+    def _reload(self) -> None:
+        self.loaded, self.open, self.closed = self.folder, {}, []
         for row in self._db().execute("SELECT * FROM sessions ORDER BY id"):
             session = {k: row[k] for k in ("id", "provider", "instance", "box", "name", "kind", "start", "dph",
                                            "dph_source")}
@@ -178,17 +181,32 @@ class SessionLog:
         """The box reads `kind` (`running`, or `stopped`) from now: its open session of the other kind closed and one of
         this kind opened (none where it bills nothing so: a stopped box with no disk); nothing where one of this kind is
         open. Whether it changed the log."""
+        from fsla_devtools.graph import routerdb
+
         with self.lock:
-            self._load()
             now = self.now()
-            held = self.open.get(box)
-            if held and held["kind"] == kind:
-                return False
-            if held:
-                self._close(box, f"now {kind}", now, corrected)
-            if dph > 0:
-                self._open(provider, instance, box, name, kind, dph, source, now, corrected)
-            return True
+            for attempt in range(2):
+                try:
+                    self._load()
+                    db = self._db()
+                    with routerdb.Transaction(db):
+                        held = self.open.get(box)
+                        row = db.execute("SELECT id FROM sessions WHERE box = ? AND ended IS NULL", (box,)).fetchone()
+                        if (row["id"] if row else None) != (held["id"] if held else None):
+                            # The controller may already have observed the transition from another process.
+                            self._reload()
+                            held = self.open.get(box)
+                        if held and held["kind"] == kind:
+                            return False
+                        if held:
+                            self._close(box, f"now {kind}", now, corrected)
+                        if dph > 0:
+                            self._open(provider, instance, box, name, kind, dph, source, now, corrected)
+                    return True
+                except sqlite3.Error as error:
+                    self.loaded = None
+                    if attempt or not isinstance(error, sqlite3.OperationalError) or str(error) != "database is locked":
+                        raise
 
     def end(self, box: str, why: str, corrected: str | None = None) -> bool:
         """The box's open session closed now (our destroy, the box gone); whether one was open."""

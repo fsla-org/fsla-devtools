@@ -9,11 +9,8 @@ Its tables (`SCHEMA`):
   digest, its program, its executor, its seconds on its worker (`secs`, the estimates' sample), its command's own and its
   staging's seconds, its memory need, its outcome, whether its box's end cut it (`cut`: a bound, never a sample) and when.
   The router's placer is its one writer (`placement.History`).
-- `estimates`: REBUILT from `steps` (SQLite has no materialized view) by the placer's upkeep thread (`rebuild`): one row
-  a (level, key, executor) with its median and its count over the recent window (`WINDOW_SECS`), and a `cut` row a step
-  with the longest of its cut runs. The levels (`LEVELS`), most specific first: the command's digest, the target (under its
-  workspace) and its mnemonic, the mnemonic, the program. The placer loads it into memory after each rebuild (`load`); a
-  placement never queries the database.
+  The upkeep thread reads the windowed median and count per level, key and executor, plus cut bounds, directly
+  into the placer's memory. The aggregation takes no write lock and a placement never queries the database.
 - `sessions` and `session_fixes`: THE MONEY'S SESSIONS (fsla_devtools.graph.spend.SessionLog): a row a session of a box
   billed as running or as stopped, opened with its rate and closed once (a trigger refuses a second close, a unique
   index a second open session of one box), and a row a fix the poll made to them with why (`spend.corrections`).
@@ -195,21 +192,11 @@ CREATE TABLE IF NOT EXISTS cold_starts (
     outcome TEXT
 );
 CREATE INDEX IF NOT EXISTS cold_starts_kind ON cold_starts (provider, kind, release, id);
-CREATE TABLE IF NOT EXISTS estimates (
-    level TEXT NOT NULL,
-    key TEXT NOT NULL,
-    executor TEXT NOT NULL,
-    secs REAL NOT NULL,
-    n INTEGER NOT NULL,
-    PRIMARY KEY (level, key, executor)
-);
 """
 
 #: THE REBUILD: each level's key of every recent whole run (a result or a timeout, not cut), its executor's median by the
 #: middle row (or the two middle rows' mean) of each group, ranked by window functions; and each step's cut bound
-REBUILD = f"""
-DELETE FROM estimates;
-INSERT INTO estimates (level, key, executor, secs, n)
+ESTIMATES = f"""
 WITH recent AS (
     SELECT * FROM steps WHERE at >= :since AND cut = 0 AND outcome IN ('result', 'timeout')
 ), keyed AS (
@@ -280,29 +267,21 @@ def insert_steps(db: sqlite3.Connection, rows: list[dict]) -> None:
         return
     names = ", ".join(STEP_COLUMNS)
     marks = ", ".join(f":{c}" for c in STEP_COLUMNS)
-    with _transaction(db):
+    with Transaction(db):
         db.executemany(f"INSERT INTO steps ({names}) VALUES ({marks})",
                        [{**{c: row.get(c) for c in STEP_COLUMNS}, **{c: row.get(c) or d for c, d in DEFAULTS.items()}}
                         for row in rows])
 
 
-def rebuild(db: sqlite3.Connection, now: float) -> None:
-    """The estimates rebuilt from the steps of the window ending `now`, in one transaction."""
-    with _transaction(db):
-        for statement in (s.strip() for s in REBUILD.split(";")):
-            if statement:
-                db.execute(statement, {"since": now - WINDOW_SECS})
-
-
-def load(db: sqlite3.Connection) -> dict[tuple[str, str], dict[str, tuple[float, int]]]:
-    """The estimates as the placer holds them: (level, key) -> executor -> (seconds, samples)."""
+def estimates(db: sqlite3.Connection, now: float) -> dict[tuple[str, str], dict[str, tuple[float, int]]]:
+    """Read one snapshot of the recent steps without taking the writer slot used by box accounting."""
     out: dict[tuple[str, str], dict[str, tuple[float, int]]] = {}
-    for row in db.execute("SELECT level, key, executor, secs, n FROM estimates"):
-        out.setdefault((row["level"], row["key"]), {})[row["executor"]] = (float(row["secs"]), int(row["n"]))
+    for level, key, executor, secs, n in db.execute(ESTIMATES, {"since": now - WINDOW_SECS}):
+        out.setdefault((level, key), {})[executor] = (float(secs), int(n))
     return out
 
 
-class _transaction:
+class Transaction:
     """`BEGIN IMMEDIATE` ... `COMMIT` (a rollback on an error): a write's lock taken at its start, so a writer that
     must wait waits there, inside the busy timeout."""
 
@@ -314,7 +293,12 @@ class _transaction:
         return self.db
 
     def __exit__(self, kind, *_) -> None:
-        self.db.execute("ROLLBACK" if kind else "COMMIT")
+        try:
+            if kind is None:
+                self.db.execute("COMMIT")
+        finally:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
 
 
 #: what a file of before is renamed to once its rows are in the database, so no outside reader takes a frozen file for live
@@ -374,7 +358,7 @@ def shared(folder: Path) -> sqlite3.Connection:
 class Writer:
     """THE ROUTER'S ONE WRITER of the steps' history and the journal (a thread of its own and one connection to the
     database in `folder`): every write of theirs is a job it runs in the order queued (`run`: the caller waits for its
-    result), so the history's flush -- its rows and the estimates' rebuild -- and the journal's rows never wait on each
+    result), so the history's inserts and the journal's rows never wait on each
     other inside the database's busy timeout (`BUSY_SECS`): the one waits in memory, its caller not held."""
 
     def __init__(self, folder: Path):
@@ -498,7 +482,7 @@ class Journal:
             return
 
         def write(db: sqlite3.Connection) -> None:
-            with _transaction(db):
+            with Transaction(db):
                 for table in JOURNAL:
                     mine = [row for t, row in rows if t == table]
                     if mine:
@@ -574,7 +558,7 @@ def import_journal(folder: Path, now: float, db: sqlite3.Connection | None = Non
 
 
 def _import_journal(db: sqlite3.Connection, folder: Path, now: float, files: tuple[Path, ...]) -> int:
-    with _transaction(db):
+    with Transaction(db):
         if _imported(db, "journal_imported"):
             return 0
         batch: dict[str, list[dict]] = {}
@@ -615,7 +599,7 @@ def import_sessions(folder: Path, now: float, db: sqlite3.Connection | None = No
 
 
 def _import_sessions(db: sqlite3.Connection, folder: Path, now: float) -> int:
-    with _transaction(db):
+    with Transaction(db):
         if _imported(db, "sessions_imported"):
             return 0
         try:
@@ -659,5 +643,5 @@ def _start_of(db: sqlite3.Connection, sid: int) -> float:
 __all__ = ["ANY", "BOX_EVENTS", "BUSY_SECS", "COLUMNS", "CUT", "DIGEST", "GROUPS", "IMPORTED", "JOURNAL", "JOURNAL_KEEP_SECS",
            "JOURNAL_SECS", "LEVELS", "MIN_SAMPLES", "MNEMONIC", "NAME", "PLACEMENTS", "PLANS", "PROGRAM", "STEP_COLUMNS",
            "TABLE_OF", "TARGET", "WINDOW_SECS", "Journal", "Writer", "append", "connect", "import_history", "import_journal",
-           "import_sessions", "insert_steps", "journal_row", "last_ids", "load", "path", "prune", "rebuild", "records",
-           "retire", "shared", "writer", "writing"]
+           "import_sessions", "insert_steps", "journal_row", "last_ids", "estimates", "path", "prune", "records",
+           "retire", "shared", "Transaction", "writer", "writing"]

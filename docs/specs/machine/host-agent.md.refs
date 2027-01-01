@@ -1,8 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "9205ae5af39e22fd", "target": "docs/guides/build-limit.md#the-builds-limit"}
 {"pinned_at": "5c9e3a9c0c51", "reviewed": true, "sha256": "c4a3b52934fe9fbf", "target": "docs/specs/machine/config-and-locks.md#the-dev-config-and-the-machines-locks"}
-{"pinned_at": "a35d6a155043", "reviewed": true, "sha256": "c5208dc0eb79d916", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
-{"pinned_at": "f0e7c02dd86a", "reviewed": true, "sha256": "fd78a0e6735a6cd3", "target": "docs/specs/router/placement.md#placement"}
+{"pinned_at": "2f067e890726", "reviewed": true, "sha256": "0a82cdf8f1aaacfc", "target": "docs/specs/router/gpu-boxes.md#gpu-boxes"}
+{"pinned_at": "2f067e890726", "reviewed": true, "sha256": "632f6e2ed862f811", "target": "docs/specs/router/placement.md#placement"}
 {"pinned_at": "75487287841f", "reviewed": true, "sha256": "9ce18e3540d935b4", "target": "docs/specs/router/worker.md#the-one-worker"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "", "target": "fsla_devtools/agent/__init__.py"}
 {"pinned_at": "a81c747ead73", "reviewed": true, "sha256": "518d33c14e32376a", "target": "fsla_devtools/agent/__init__.py::checks"}

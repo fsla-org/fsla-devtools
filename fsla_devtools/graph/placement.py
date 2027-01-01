@@ -451,7 +451,7 @@ def hold_in_force(asked: int, event: dict) -> str:
 class History:
     """THE STEPS' HISTORY AND THEIR ESTIMATES (fsla_devtools.graph.routerdb): each finished attempt a row of the router's
     database's `steps`, queued in memory by `record` and written with the estimates' rebuild by `flush` -- the upkeep
-    thread's, every `HISTORY_WRITE_SECS`, never a request's -- after which the estimates (`routerdb.load`) are this
+    thread's, every `HISTORY_WRITE_SECS`, never a request's -- after which the estimates (`routerdb.estimates`) are this
     object's memory, all a placement reads (`expected`, `expected_all`)."""
 
     def __init__(self, folder: Path, now: Callable[[], float] = time.time):
@@ -484,17 +484,14 @@ class History:
             with self.queued:
                 rows, self.pending = self.pending, []
 
-            def write(db: sqlite3.Connection) -> None:
-                routerdb.insert_steps(db, rows)
-                routerdb.rebuild(db, self.now())
-
-            try:
-                routerdb.writer(self.folder).run(write)
-            except Exception:
-                with self.queued:
-                    self.pending[:0] = rows
-                raise
-            self.estimates = routerdb.load(self.db)
+            if rows:
+                try:
+                    routerdb.writer(self.folder).run(lambda db: routerdb.insert_steps(db, rows))
+                except Exception:
+                    with self.queued:
+                        self.pending[:0] = rows
+                    raise
+            self.estimates = routerdb.estimates(self.db, self.now())
             self.written = self.now()
 
     @staticmethod

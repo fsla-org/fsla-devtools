@@ -257,10 +257,13 @@ where the placer refused with $0.20 left, $9.58 held, which status did not count
 An entry with no cap, or whose report was never read or never answered -- a Nebius entry naming no `billing_contract`
 among them (Blake, 2026-12-10: "Ok") -- refuses every start.
 
-THE SESSION LOG is append-only and the router's process its one writer: an `open` line `{provider, instance, box, name,
-kind, start, dph, dph_source}` when a box reads RUNNING, where its billing begins (`running`, at the provider's price
-of a running hour as `price` last read it for the pool, whichever session or poll opens it (`spend.PRICES`, `spend.rates`), its cap prices only where none was ever read), or is stopped (`stopped`, at its disk's hour: a Nebius
-box), and a `close` line `{box, end, why}` at our stop, our destroy and the box gone. At each poll the log is held to
+The session log records each billed interval in SQLite. A box's transition closes the old interval and
+opens the new one in one transaction. The starter checks whether the controller already observed it.
+A busy writer permits one retry of that same transition at the original observation time. If startup
+accounting still fails after a create or resume, the starter stops the rented machine or destroys
+a provider instance that cannot stop before returning the failure. The worker has not registered yet.
+
+At each poll the log is held to
 the listing (`SessionLog.hold`): a session open for a box the listing lacks, which the provider's status read confirms
 gone, is closed; one whose box lists in the other state is closed and the other opened; a box of this router the
 listing has with no open session gets one opened now. Each fix is a line with `corrected` (why) and a line in the

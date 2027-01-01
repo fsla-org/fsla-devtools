@@ -92,7 +92,7 @@ route's first candidate), else on a box already up, never starting one; an execu
 **Fast enough for every action** (the budget, before the code: the placer's answer at most 2 ms at the median and 10 ms
 at the 99th percentile, the survey beyond the presence check at most 5 ms and 50 ms): the placer reads no file on
 the dispatch path (the boxes and the spend are the router's memory, a key file's row read every 10 s) and queries no
-database: the steps' estimates are its memory, loaded after each rebuild ([the steps' history](#the-steps-history)); the
+database: the steps' estimates are its memory, refreshed from one read snapshot ([the steps' history](#the-steps-history)); the
 fork logs each placement's `survey_us` and `placer_us`.
 
 <a id="the-steps-history"></a>**The steps' history** (Blake, 2026-12-13: "I prefer a real database, sqlite seems fine";
@@ -102,11 +102,11 @@ append-only, a row a finished attempt the placer heard end with a result, a time
 its mnemonic, target and configuration (from the place request), its workspace (the module's name the front door sends with each command, `x-fsla-workspace`), its command's digest, its program's name, its
 executor, its seconds on its worker (the fork's `duration_s`, the sample), its command's own and its staging's seconds
 (`run_s`, `staging_s` of the fork's `done`), its memory need, its outcome, whether its box's end cut it and when. The
-placer's process is its one writer: a `done` queues the row in memory and the upkeep thread writes the rows and REBUILDS
-THE ESTIMATES every `HISTORY_WRITE_SECS` (5 s; `History.flush`) -- the `estimates` table, SQLite having no
-materialized view: one row a (level, key, executor) with its median (window functions: the middle row of each group)
-and its count over the recent window (`routerdb.WINDOW_SECS`, three days), and a `cut` row a step with its longest run
-its box's end killed -- then loads it into the placer's memory. THE LOOKUP (`History.expected_all`), per executor: the
+placer's process is its one writer. Every `HISTORY_WRITE_SECS` (5 s), the upkeep thread appends pending
+steps in a short transaction. After the commit, a read-only query computes each key's median and count over
+the recent window (`routerdb.WINDOW_SECS`, three days) and the longest cut run per digest. It replaces the
+in-memory estimates in one assignment. The sort never holds the database writer needed by billing.
+THE LOOKUP (`History.expected_all`), per executor: the
 first level with `routerdb.MIN_SAMPLES` (three) recent runs there -- the exact command's digest; the target under its workspace and
 its mnemonic (`@<workspace>//<label> <mnemonic>`: a label such as `//:checks.ruff` is every repository's, so two
 workspaces' runs of it are never one key; a row with no workspace, from before it was recorded or from a front door that
