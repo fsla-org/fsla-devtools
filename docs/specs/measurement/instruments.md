@@ -54,7 +54,7 @@ the one action that writes into the store, and the machine's sandbox is all it r
 build output's record, a device session, a lab's run -- MEASURES in an action of its own, which writes a SAMPLE
 DIRECTORY as its output (`sample.json`: the label, semantics, provenance, run, the output's file or the error, its
 parts, `timing`, `unless_stored`; `write_sample`), and the store step reads those directories and puts each
-at its label in the store's records. Its only host input is THE RESULTS MOUNT: the records directory of the checkout the
+at its label in the store's records. Large files declared in `artifacts` travel in the sample directory. The local store step verifies their SHA256 and size, then publishes them atomically by digest in a sibling directory formed by appending `.artifacts` to the checkout path. Its sandbox path is `/var/tmp/fsla-results/artifacts`. Records carry the descriptor and receipts repeat it. Consumers verify pinned bytes before use. The results mount holds the records directory of the checkout the
 dev config's `store.root` names, which this machine's sandbox mounts at the fixed path `/var/tmp/fsla-results/records`,
 writable, where the dev config names a store (`fsla_devtools.graph.platforms.results_mount`; a `host:` entry of
 `bazel/hermetic.json`'s `mounts` with why). It runs in the `store` exec group (`STORE_EXEC_GROUPS`), whose constraint

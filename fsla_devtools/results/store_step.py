@@ -35,30 +35,33 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .artifacts import publish
 from .store import Store, run_id
 
 #: a sample directory's description, beside the files it names
 SAMPLE = "sample.json"
 #: its fields, the required ones first
 REQUIRED = ("label", "semantics", "provenance")
-OPTIONAL = ("run", "output", "error", "parts", "extra", "timing", "unless_stored")
+OPTIONAL = ("run", "output", "error", "parts", "extra", "timing", "unless_stored", "artifacts")
 
 
 def write_sample(directory: Path, *, label: str, semantics: dict, provenance: dict, run: str | None = None,
                  output: str | None = None, error: str | None = None, parts: list[str] | None = None,
-                 extra: dict | None = None, timing: bool = False, unless_stored: bool = False) -> Path:
+                 extra: dict | None = None, timing: bool = False, unless_stored: bool = False,
+                 artifacts: dict[str, dict] | None = None) -> Path:
     """`directory/sample.json`, describing a sample whose files the measuring action wrote into `directory` (`output`
     and `parts` by their names in it); the directory is made where it is missing."""
     if (output is None) == (error is None):
         raise ValueError(f"{label}: a sample is exactly one of an output or an error")
-    for name in [output, *(parts or [])]:
+    for name in [output, *(parts or []), *(artifacts or {})]:
         if name is not None and not (directory / name).is_file():
             raise ValueError(f"{label}: {name} is no file of the sample's directory")
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / SAMPLE
     path.write_text(json.dumps({"label": label, "semantics": semantics, "provenance": provenance, "run": run,
                                 "output": output, "error": error, "parts": sorted(parts or []), "extra": extra or {},
-                                "timing": timing, "unless_stored": unless_stored}, indent=1, sort_keys=True) + "\n")
+                                "timing": timing, "unless_stored": unless_stored,
+                                **({"artifacts": artifacts} if artifacts else {})}, indent=1, sort_keys=True) + "\n")
     return path
 
 
@@ -92,6 +95,10 @@ def store(directory: Path, records: Path, run: str) -> dict:
     label = sample["label"]
     named = sample.get("run") or run
     target = Store(label, records)
+    for name, descriptor in sample.get("artifacts", {}).items():
+        if Path(name).name != name or name in ("", ".", ".."):
+            raise ValueError("expected an artifact filename")
+        publish(records.parent / "artifacts", directory / name, descriptor)
     if not sample.get("unless_stored") and (target.dir / f"{named}.json").is_file():
         return {"label": label, "run": named, "stored": False, "why": "the label holds this run"}
     with tempfile.TemporaryDirectory(prefix="store-step-") as scratch:
@@ -110,7 +117,8 @@ def store(directory: Path, records: Path, run: str) -> dict:
                          **outcome, **(sample.get("extra") or {}))
     if put is None:
         return {"label": label, "run": named, "stored": False, "why": "the label holds this outcome"}
-    return {"label": label, "run": put["run"], "stored": True, "ok": put["ok"]}
+    return {"label": label, "run": put["run"], "stored": True, "ok": put["ok"],
+            **({"artifacts": sample["artifacts"]} if sample.get("artifacts") else {})}
 
 
 def main(argv: list[str]) -> int:

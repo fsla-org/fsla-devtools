@@ -71,6 +71,29 @@ class StoreContract(unittest.TestCase):
             self.store.put({"cell": "a"}, output=2, run="tuesday")
         self.assertEqual(json.loads(self.store.output(self.store.samples()[0]).read_text()), 1)
 
+    def test_large_files_survive_action_cleanup_outside_records(self):
+        from fsla_devtools.results import artifacts, store_step
+
+        with tempfile.TemporaryDirectory() as action:
+            directory = Path(action)
+            weights = directory / "weights"
+            weights.write_bytes(b"original")
+            descriptor = artifacts.describe(weights)
+            (directory / "out.json").write_text(json.dumps(descriptor))
+            store_step.write_sample(directory, label=LABEL, semantics={"step": 1}, provenance=COMMITTED,
+                                    artifacts={"weights": descriptor}, output="out.json")
+            receipt = store_step.store(directory, self.root / "records", next(self.runs))
+        root = self.root / "artifacts"
+        held = artifacts.verified(root, receipt["artifacts"]["weights"])
+        self.assertEqual(held.read_bytes(), b"original")
+        self.assertEqual(check(self.root / "records"), [])
+        artifacts.publish(root, held, descriptor)
+        held.write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            artifacts.verified(root, descriptor)
+        with self.assertRaises(ValueError):
+            artifacts.publish(root, held, descriptor)
+
     def test_unless_stored_asks_the_label_whether_it_holds_the_outcome(self) -> None:
         """A build output stored again stores nothing; a changed output, or a failure not yet held, is a new sample."""
         sem = {"source": "//:manifest", "inputs": {"//:library": "a"}}

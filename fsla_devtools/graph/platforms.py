@@ -162,6 +162,7 @@ WSL_DEVICE = "/dev/dxg"
 #: door makes the empty directory there; it is writable in the sandbox, where `RESULTS_CONSTRAINT` routes the store step
 RESULTS_DIR = "/var/tmp/fsla-results"
 RESULTS_RECORDS = f"{RESULTS_DIR}/records"
+RESULTS_ARTIFACTS = f"{RESULTS_DIR}/artifacts"
 #: the constraint value this machine's platform carries while the records are mounted, and the flag that says so
 #: (`//platforms:results_served`), by which a store target is compatible
 RESULTS_CONSTRAINT = "results_mounted"
@@ -592,6 +593,9 @@ def sandbox_lines(found: list[dict], mounts: dict[str, str] | None = None, host:
     results = results_mount(host)
     if results:
         pairs.append(results)
+        # Large, immutable artifacts survive the action cache and stay outside the data repository.
+        artifacts = Path(str(Path(results[0]).parent) + ".artifacts")
+        pairs.append((str(artifacts), RESULTS_ARTIFACTS))
     undeclared = [f"{s}:{t}" for s, t in pairs if not declared((s, t), allow)]
     if undeclared:
         raise SystemExit(f"the local sandbox would mount {undeclared}, which no `mounts` entry of fsla-devtools' "
@@ -606,9 +610,12 @@ def sandbox_lines(found: list[dict], mounts: dict[str, str] | None = None, host:
             placeholder.parent.mkdir(parents=True, exist_ok=True)
             placeholder.touch()
     if results:
-        (host / RESULTS_RECORDS.lstrip("/")).mkdir(parents=True, exist_ok=True)
+        (host / str(artifacts).lstrip("/")).mkdir(parents=True, exist_ok=True)
+        for target in (RESULTS_RECORDS, RESULTS_ARTIFACTS):
+            (host / target.lstrip("/")).mkdir(parents=True, exist_ok=True)
     return ([f"build --sandbox_add_mount_pair={s}:{t}" for s, t in pairs]
-            + ([f"build --sandbox_writable_path={RESULTS_RECORDS}"] if results else []) + strategies)
+            + ([f"build --sandbox_writable_path={p}" for p in (RESULTS_RECORDS, RESULTS_ARTIFACTS)] if results else [])
+            + strategies)
 
 
 def repository(root: Path, host: Path = Path("/")) -> Path:
